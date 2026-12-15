@@ -3,6 +3,10 @@
 Ventrilo Browser Control builds its Chrome extension deterministically (static
 pre-rendered PNG icons, sorted ZIP entries, fixed UTC timestamp `1980-01-01`).
 
+The ZIP includes `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt` at its root.
+The last file includes the PDF.js and Zod license texts. All three files are
+covered by the release checksums and the comparison below.
+
 First check
 [GitHub Releases](https://github.com/Ventrilo-ai/ventrilo-browser-control/releases)
 for the exact store version. If the matching ZIP or attestation is missing, you

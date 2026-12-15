@@ -174,14 +174,20 @@ async function main(): Promise<void> {
       isolatedEnv,
     );
 
-    const cliJs = join(
+    const installed = join(
       installDir,
       'node_modules',
       '@ventrilo-ai',
       'browser-control',
-      'bin',
-      'ventrilo.js',
     );
+    const workerFiles = await readdir(join(installed, 'worker'), {
+      recursive: true,
+    });
+    assert.deepEqual(
+      workerFiles.filter((file) => file.endsWith('.map')),
+      [],
+    );
+    const cliJs = join(installed, 'bin', 'ventrilo.js');
 
     // 3. Verify --version and setup from isolated install.
     const versionOut = exec(

@@ -332,10 +332,17 @@ export async function buildExtension(
     bundle: true,
     minify: true,
   });
+  // PDF.js uses @licstart, which esbuild does not retain when minifying.
+  const pdfNotice = 'PDF.js (pdfjs-dist) — Copyright 2024 Mozilla Foundation';
+  const pdfChanges =
+    'Bundled and minified by Ventrilo with timer-based frame scheduling.';
   // Hidden tabs suspend animation frames. Only the PDF bundle schedules
   // display-intent rendering via timers. Never change the page's own globals.
   await build({
     entryPoints: ['extension/dom-capture/pdf.ts'],
+    banner: {
+      js: `/*! ${pdfNotice}. Apache-2.0. ${pdfChanges} See THIRD_PARTY_NOTICES.txt. */`,
+    },
     outbase: 'extension',
     outdir: output,
     bundle: true,
@@ -387,6 +394,21 @@ export async function buildExtension(
       path.join('extension/dom-capture', page),
       path.join(output, 'dom-capture', page),
     );
+
+  // Include the same notices in unpacked, self-hosted and store builds.
+  const notices = [
+    pdfNotice,
+    pdfChanges,
+    await readFile('node_modules/pdfjs-dist/LICENSE', 'utf8'),
+    'Zod (zod)',
+    await readFile('node_modules/zod/LICENSE', 'utf8'),
+  ];
+  await copyFile('LICENSE', path.join(output, 'LICENSE'));
+  await copyFile('NOTICE', path.join(output, 'NOTICE'));
+  await writeFile(
+    path.join(output, 'THIRD_PARTY_NOTICES.txt'),
+    notices.join('\n\n'),
+  );
 
   // The key and the entries naming the Worker follow the same target as the code.
   const baseManifest = baseManifestSchema.parse(
