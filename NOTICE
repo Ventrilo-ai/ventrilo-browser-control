@@ -4,6 +4,9 @@ Copyright 2026 Ventrilo.ai
 This product includes software developed by Ventrilo.ai (https://ventrilo.ai/mcp).
 
 Third-party components and assets included or referenced:
+- PDF.js (pdfjs-dist): Apache License 2.0, Copyright 2024 Mozilla Foundation.
+- Zod: MIT License, Copyright (c) 2025 Colin McDonnell.
+  See THIRD_PARTY_NOTICES.txt in the built extension for both license texts.
 - Modern Web Guidance skill (.agents/skills/modern-web-guidance):
   GoogleChrome/modern-web-guidance, Apache License 2.0
   (see .agents/skills/modern-web-guidance/LICENSE and skills-lock.json).

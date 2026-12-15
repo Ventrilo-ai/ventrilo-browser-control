@@ -413,6 +413,20 @@ void describe('deterministic extension build and strict CRX3 verification', () =
         await readFile(sumsB, 'utf8'),
       );
       const entries = readZipStrict(await readFile(zipA));
+      for (const name of ['LICENSE', 'NOTICE']) {
+        assert.deepEqual(entries.get(name), await readFile(name));
+      }
+      const notices = entries.get('THIRD_PARTY_NOTICES.txt')?.toString('utf8');
+      assert.ok(notices?.includes('Copyright 2024 Mozilla Foundation'));
+      for (const dep of ['pdfjs-dist', 'zod']) {
+        const license = await readFile(`node_modules/${dep}/LICENSE`, 'utf8');
+        assert.ok(notices?.includes(license));
+      }
+      assert.ok(
+        entries
+          .get('dom-capture/pdf.js')
+          ?.includes('Copyright 2024 Mozilla Foundation'),
+      );
       const storeManifestBytes = entries.get('manifest.json');
       assert.ok(storeManifestBytes);
       const parsedManifest = z

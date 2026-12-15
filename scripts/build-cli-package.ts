@@ -199,7 +199,22 @@ export async function buildCliPackage(
       },
     );
   }
-  const workerFiles = await walkRegularFiles(workerDir, workerWalkOptions);
+  // Wrangler's source maps contain build paths and embedded sources. Clean
+  // only the staging copy, before hashing it or including worker/ in npm.
+  const staged = await walkRegularFiles(workerDir, workerWalkOptions);
+  for (const file of staged) {
+    if (file.rel.endsWith('.map')) {
+      await rm(file.full);
+    } else if (classifyWorkerModule(file.rel) === 'esm') {
+      const source = await readFile(file.full, 'utf8');
+      const clean = source.replace(
+        /(?<=\n)\/\/[#@] sourceMappingURL=[^\r\n]*(?:\r?\n)?$/u,
+        '',
+      );
+      if (clean !== source) await writeFile(file.full, clean);
+    }
+  }
+  const workerFiles = staged.filter((file) => !file.rel.endsWith('.map'));
   if (!workerFiles.some((file) => file.rel === 'main.js'))
     throw new Error(`Worker bundle missing main.js in ${workerDir}`);
   const workerModules = await Promise.all(

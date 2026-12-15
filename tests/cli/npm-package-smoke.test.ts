@@ -55,8 +55,14 @@ void describe('CLI package build, setup, extension integrity, and installers', (
     await mkdir(fakeWorkerDir, { recursive: true });
     await writeFile(
       join(fakeWorkerDir, 'main.js'),
-      'export default { fetch() { return new Response("ok"); } };\n',
+      'export default { fetch() { return new Response("ok"); } };\n//# sourceMappingURL=main.js.map\n',
       'utf8',
+    );
+    await writeFile(join(fakeWorkerDir, 'main.js.map'), 'private build path');
+    await mkdir(join(fakeWorkerDir, 'chunks'));
+    await writeFile(
+      join(fakeWorkerDir, 'chunks', 'vendor.js.map'),
+      'embedded source',
     );
     const built = await buildCliPackage({
       outDir: pkgDir,
@@ -80,6 +86,24 @@ void describe('CLI package build, setup, extension integrity, and installers', (
     }
     return sharedPkg;
   }
+
+  void it('excludes source maps from the staged Worker and its manifest without changing the input', async () => {
+    const { root, pkgDir } = requireSharedPkg();
+    const worker = join(pkgDir, 'worker');
+    const files = await readdir(worker, { recursive: true });
+    for (const file of files) assert.ok(!file.endsWith('.map'), file);
+    assert.doesNotMatch(
+      await readFile(join(worker, 'main.js'), 'utf8'),
+      /sourceMappingURL/u,
+    );
+    const { manifest } = await loadVerifiedWorkerBundle(pkgDir);
+    assert.equal(manifest.modules.length, 1);
+    assert.equal(manifest.modules[0]?.path, 'main.js');
+    assert.equal(
+      await readFile(join(root, 'fake-worker', 'main.js.map'), 'utf8'),
+      'private build path',
+    );
+  });
 
   void it('builds dist/npm package, extracts SHA-verified extension, rejects tampering, and cleans up', async () => {
     const { built, pkgDir } = requireSharedPkg();
