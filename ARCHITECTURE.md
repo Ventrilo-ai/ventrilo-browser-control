@@ -1630,16 +1630,20 @@ routes (`/browser/deleted-accounts`, `/monitor/browser-uninstall`, and
 `/file-uploads/<bridge>/<token>`) verify a purpose-bound Worker HMAC across
 `[BRIDGE_ROUTING_SECRET, BRIDGE_ROUTING_SECRET_PREVIOUS]` before calling
 `DurableObjectNamespace.idFromString()`, preventing cross-route token replay and
-allowing zero-downtime secret rotation without orphaning local files. The
-erasure-only `/browser/deleted-accounts` check works without a sign-in cookie,
-requires the extension Origin, enforces a bounded 16-account batch cap and
-isolate-local per-client rate guard, and returns only completed-erasure tokens
-from the requested distinct set. The DO read never initializes Monitor state.
-Startup and existing 15-minute maintenance perform this check independently of
-authentication recovery; an ordinary 401 never causes local deletion. Confirmed
-erasure uses the existing serialized, resumable account-file cleanup and
-preserves other accounts. A switched-off browser cannot erase until it runs
-again. Exports and third-party AI-app chats remain outside these stores.
+allowing zero-downtime secret rotation without orphaning local files. Extensions
+before store 1.0.5 reject unknown `connector_ready` fields, so Bridge sends both
+routing tokens only to extensions that advertise `video-tools`; older extensions
+stay connected, and their token-based checks report unavailable until they
+update. The erasure-only `/browser/deleted-accounts` check works without a
+sign-in cookie, requires the extension Origin, enforces a bounded 16-account
+batch cap and isolate-local per-client rate guard, and returns only
+completed-erasure tokens from the requested distinct set. The DO read never
+initializes Monitor state. Startup and existing 15-minute maintenance perform
+this check independently of authentication recovery; an ordinary 401 never
+causes local deletion. Confirmed erasure uses the existing serialized, resumable
+account-file cleanup and preserves other accounts. A switched-off browser cannot
+erase until it runs again. Exports and third-party AI-app chats remain outside
+these stores.
 
 Shared deletion pairs each hosted account-service environment 1:1 with its
 matching Browser MCP Worker and Firebase project after cutover (production with

@@ -2637,18 +2637,31 @@ export class AccountBridge {
         );
       const bridgeId = this.#state.id.toString();
       const wantsUninstallKey = query.get(browserUninstallQuery) === '1';
-      const routingToken = await signBridgeRoutingToken(
-        bridgeId,
-        this.#routingKeys,
-        'deleted-accounts',
+      const capabilityTags = parseCapabilityTags(
+        query.get(browserCapabilitiesQuery),
       );
-      const uninstallRoutingToken = wantsUninstallKey
-        ? await signBridgeRoutingToken(
-            bridgeId,
-            this.#routingKeys,
-            'browser-uninstall',
-          )
-        : undefined;
+      // Extensions before store 1.0.5 disconnect on unknown connector_ready
+      // fields. video-tools is the capability that release added.
+      const routingTokens = capabilityTags.includes(
+        'cap:' + videoToolsCapability,
+      )
+        ? {
+            routingToken: await signBridgeRoutingToken(
+              bridgeId,
+              this.#routingKeys,
+              'deleted-accounts',
+            ),
+            ...(wantsUninstallKey
+              ? {
+                  uninstallRoutingToken: await signBridgeRoutingToken(
+                    bridgeId,
+                    this.#routingKeys,
+                    'browser-uninstall',
+                  ),
+                }
+              : {}),
+          }
+        : {};
       const failure = await this.#scheduleSocketExpiry(session);
       if (failure !== null) return failure;
       // Scheduling can yield to sign-out or a Monitor reset. Accept only after
@@ -2703,7 +2716,7 @@ export class AccountBridge {
         ...(reconnectAttempt === null
           ? []
           : ['retry:' + String(reconnectAttempt)]),
-        ...parseCapabilityTags(query.get(browserCapabilitiesQuery)),
+        ...capabilityTags,
       ]);
       pair[1].serializeAttachment(
         connectionSchema.parse({
@@ -2728,10 +2741,7 @@ export class AccountBridge {
             token,
             account: bridgeId,
             generation: store.generation(),
-            routingToken,
-            ...(uninstallRoutingToken === undefined
-              ? {}
-              : { uninstallRoutingToken }),
+            ...routingTokens,
           }),
         ),
       );
