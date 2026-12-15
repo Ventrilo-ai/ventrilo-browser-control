@@ -12,7 +12,7 @@ same codebase.
 - **Extension:**
   [Chrome Web Store](https://chromewebstore.google.com/detail/lmpoohfhlmpcnkhajlomnblkdaanncip),
   or build it yourself below
-- **CLI & local runtime:**
+- **CLI & local runtime (after publication):**
   [`@ventrilo-ai/browser-control`](https://www.npmjs.com/package/@ventrilo-ai/browser-control)
   on npm (requires Node.js `>=22.12.0`)
 
@@ -35,14 +35,14 @@ local Miniflare, self-hosted Cloudflare, or managed Cloud mode, the exact same
 Cloudflare Worker relays commands and keeps only task metadata in SQLite Durable
 Objects — never persistent screenshot or file bytes.
 
-| Folder                   | Responsibility                                                                               |
-| :----------------------- | :------------------------------------------------------------------------------------------- |
-| `extension/`             | MV3 service worker, background tab control, Native Messaging client, local IndexedDB storage |
-| `extension/dom-capture/` | Synthetic background DOM capture, sandboxed offscreen rasterizer, SSRF-proof resource fetch  |
-| `extension/agents/`      | Live Monitor, step Replay player, Settings, blocked sites, and Connected apps UI             |
-| `cli/`                   | `@ventrilo-ai/browser-control` CLI, Native Messaging host, local Miniflare server, stdio MCP |
-| `src/`                   | Cloudflare Worker: OAuth 2.1 MCP server (`src/mcp/`), relay (`src/browser-bridge/`), sign-in |
-| `tests/`                 | Unit and onboarding tests (`node:test`) mirroring each zone                                  |
+| Folder                   | Responsibility                                                                                       |
+| :----------------------- | :--------------------------------------------------------------------------------------------------- |
+| `extension/`             | MV3 service worker, background tab control, Native Messaging client, local IndexedDB storage         |
+| `extension/dom-capture/` | Synthetic background DOM capture, sandboxed offscreen rasterizer, private-network fetch restrictions |
+| `extension/agents/`      | Live Monitor, step Replay player, Settings, blocked sites, and Connected apps UI                     |
+| `cli/`                   | `@ventrilo-ai/browser-control` CLI, Native Messaging host, local Miniflare server, stdio MCP         |
+| `src/`                   | Cloudflare Worker: OAuth 2.1 MCP server (`src/mcp/`), relay (`src/browser-bridge/`), sign-in         |
+| `tests/`                 | Unit and onboarding tests (`node:test`) mirroring each zone                                          |
 
 ---
 
@@ -59,6 +59,12 @@ Any MCP client or CLI agent can drive Ventrilo Browser Control:
 ---
 
 ## Quick start (three ways in)
+
+The npm commands and bootstrap scripts below require a published CLI. To try the
+CLI from this checkout before publication, use Node.js 24.13.1 and pnpm 10.33.4,
+run `pnpm install --frozen-lockfile` and `pnpm build:cli`, then use
+`node dist/npm/bin/ventrilo.js` in place of
+`npx -y @ventrilo-ai/browser-control`.
 
 | Mode                                        | Accounts needed                   | Setup  | Best for                                                               |
 | :------------------------------------------ | :-------------------------------- | :----: | :--------------------------------------------------------------------- |
@@ -78,10 +84,21 @@ Works directly with the official Chrome Web Store extension
 `>=22.12.0`**. No accounts, no OAuth, no open TCP ports.
 
 ```bash
-# 1. Install the Chrome Native Messaging host (macOS, Linux, Windows — no sudo)
+# Install the Chrome Native Messaging host (macOS, Linux, Windows — no sudo)
 npx -y @ventrilo-ai/browser-control init
+```
 
-# 2. Install or reload Ventrilo Browser Control in Chrome, then test:
+Install or reload the extension in the Chrome profile you want to control. Open
+the [Local CLI page](https://mcp.ventrilo.ai/local-cli) printed by `init` in
+that profile. If access is off, click **Enable Local CLI** and approve Chrome’s
+permission prompt. If a confirmation tab opens, click **Enable Local CLI**
+there. Unpacked `--local` builds request this permission at install time.
+
+Verify the connection with `tabs`, then replace `<tab_id>` with a returned ID.
+The in-tab **Stop** button pauses local control. Use **Resume Local CLI** on the
+same settings page to allow commands again.
+
+```bash
 npx -y @ventrilo-ai/browser-control tabs
 npx -y @ventrilo-ai/browser-control see <tab_id>          # image mode (default) -> PNG + view ID
 npx -y @ventrilo-ai/browser-control see <tab_id> --mode text
@@ -189,6 +206,9 @@ Full deployment guide and emergency key rotation:
 ## Updating
 
 - **Chrome Web Store build:** Updates itself automatically.
+- **Local CLI host:** Run `init` with the updated CLI and reload the extension
+  to start the new host. The packaged CLI copies its host into the Ventrilo home
+  directory so it survives npm cache cleanup.
 - **Local unpacked build (`setup`):** Re-run
   `npx -y @ventrilo-ai/browser-control@latest setup` and click **Reload** on
   **Ventrilo Browser Control (Local)** in `chrome://extensions`.
@@ -209,8 +229,8 @@ from the same profile.
 - **Threat model & permissions:** Why `<all_urls>` and `document_start` are
   used, private-network SSRF protection, blocked sites, and financial guardrails
   are documented in [SECURITY.md](SECURITY.md).
-- **Verifying the Chrome Web Store build:** Every official CWS release can be
-  verified byte-for-byte against its SLSA-attested git tag using
+- **Verifying the Chrome Web Store build:** For releases with a matching
+  attested ZIP, verify its provenance first, then compare the store build using
   `npx @ventrilo-ai/browser-control verify --live --expected-zip <store.zip>`.
   See [VERIFICATION.md](VERIFICATION.md).
 - **MCP Tool Reference:** See [docs/TOOLS.md](docs/TOOLS.md) for the complete

@@ -591,6 +591,33 @@ function writeJsonLine(output: Writable, text: string): void {
   if (trimmed !== '') output.write(`${trimmed}\n`);
 }
 
+const rpcRequest = z.object({
+  jsonrpc: z.literal('2.0'),
+  method: z.string(),
+  id: z.union([z.string(), z.number()]),
+});
+
+function emitHttpError(output: Writable, line: string, message: string): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch (error) {
+    if (error instanceof SyntaxError) return;
+    throw error;
+  }
+  // Notifications and client responses must never receive a reply.
+  const request = rpcRequest.safeParse(parsed);
+  if (!request.success) return;
+  writeJsonLine(
+    output,
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: request.data.id,
+      error: { code: -32000, message },
+    }),
+  );
+}
+
 function emitSsePayloads(output: Writable, body: string): void {
   const events = body.split(/\r?\n\r?\n/u);
   for (const chunk of events) {
@@ -675,9 +702,9 @@ export async function runMcpStdio(
     const contentType = response.headers.get('Content-Type') ?? '';
     const body = await response.text();
     if (!response.ok) {
-      errorOutput.write(
-        `Local MCP request failed (HTTP ${String(response.status)}): ${body}\n`,
-      );
+      const message = `Local MCP request failed (HTTP ${String(response.status)})`;
+      errorOutput.write(`${message}: ${body}\n`);
+      emitHttpError(output, trimmed, message);
       return;
     }
     if (contentType.includes('text/event-stream')) {

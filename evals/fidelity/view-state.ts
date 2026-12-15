@@ -18,7 +18,7 @@ export interface ViewState {
  * evaluate or to chrome.scripting.executeScript.
  */
 export function viewState(): ViewState {
-  // The jetpack benchmark's ad markers and the hosts EasyList blocks most.
+  // The baseline benchmark's ad markers and the hosts EasyList blocks most.
   const adHosts = [
     '33across.com',
     '3lift.com',

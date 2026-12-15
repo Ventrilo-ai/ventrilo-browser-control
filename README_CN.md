@@ -1,7 +1,7 @@
 # Ventrilo Browser Control（简体中文）
 
 **把你本地已登录的 Chrome，安全地连接给任何本地或远程 AI Agent —
-100% 开源（Apache-2.0），支持实时监控回放、零配置本地直连与 Cloudflare 免费自托管。**
+100% 开源（Apache-2.0），支持实时监控回放、本地直连与 Cloudflare 免费自托管。**
 
 [English](README.md) · [官网与文档](https://ventrilo.ai/mcp) ·
 [自托管指南 (English)](SELF-HOSTING.md) · [工具参考 (English)](docs/TOOLS.md) ·
@@ -48,16 +48,31 @@
 
 ## 三种接入方式
 
+下方的 npm 命令和安装脚本需在 CLI 发布后使用。发布前可在源码目录中使用 Node.js
+24.13.1 和 pnpm 10.33.4，依次运行 `pnpm install --frozen-lockfile` 和
+`pnpm build:cli`，再用 `node dist/npm/bin/ventrilo.js` 替换下方的
+`npx -y @ventrilo-ai/browser-control`。更新 CLI 后，请重新运行 `init`
+并重新加载扩展以启用新版宿主。
+
 ### 方式 1：本地零账号直连（Chrome Native Messaging，零 TCP 监听端口）
 
-无需任何账号、无需 OAuth、不监听本地 TCP 端口，30 秒内接入任意本地 CLI 或 IDE
-Agent：
+无需任何账号、无需 OAuth、不监听本地 TCP 端口，可接入本地 CLI 或 IDE Agent：
 
 ```bash
 # 注册 Chrome Native Messaging 宿主（支持 macOS / Linux / Windows，无需 sudo）
 npx -y @ventrilo-ai/browser-control init
 
-# 安装或重载 Chrome 扩展后直接调用：
+```
+
+在需要控制的 Chrome 个人资料中安装或重新加载扩展，打开 `init` 输出的
+[本地 CLI 设置页](https://mcp.ventrilo.ai/local-cli)。如果尚未启用，点击
+**Enable Local CLI** 并批准 Chrome 权限请求。若弹出扩展确认页，请在该页再次点击
+**Enable Local CLI**。以 `--local` 构建的未打包扩展会在安装时请求此权限。
+
+先用 `tabs` 验证连接，再将 `<tab_id>` 替换为返回的标签页 ID。点击标签页中的
+**Stop** 可暂停本地控制，之后可在设置页点击 **Resume Local CLI** 恢复。
+
+```bash
 npx -y @ventrilo-ai/browser-control tabs
 npx -y @ventrilo-ai/browser-control see <tab_id>           # 默认返回图片 + view ID
 npx -y @ventrilo-ai/browser-control see <tab_id> --mode text

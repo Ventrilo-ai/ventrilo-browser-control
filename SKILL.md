@@ -30,8 +30,11 @@ Each input command (`click`, `write`, `scroll`, `press-key`, `run-steps`)
 returns a fresh `view` ID — pass the latest returned `view` ID to your next
 command, or batch consecutive actions into one `run-steps` call.
 
-If not initialized yet, run `npx -y @ventrilo-ai/browser-control init` once and
-reload the Ventrilo Chrome extension.
+For first use, run `npx -y @ventrilo-ai/browser-control init`. Have the user
+open the printed Local CLI URL in the intended Chrome profile with Ventrilo
+installed, click **Enable Local CLI** if prompted and approve Chrome’s
+permission request. Verify with `tabs`. If the user pressed **Stop**, wait for
+them to choose **Resume Local CLI** before sending more commands.
 
 ## Remote MCP (Any Web, Mobile, Desktop, or VPS Client)
 

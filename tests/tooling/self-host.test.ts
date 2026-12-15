@@ -16,6 +16,17 @@ import { prepareSelfHost } from '../../scripts/self-host.ts';
 import { generateAccessKey } from '../../src/sign-in/access-key.ts';
 
 void describe('self-host preparation hardening', () => {
+  void it('keeps the default and self-host Wrangler configurations identical', async () => {
+    const readConfig = async (name: string): Promise<unknown> =>
+      JSON.parse(
+        await readFile(new URL(`../../${name}`, import.meta.url), 'utf8'),
+      );
+    assert.deepEqual(
+      await readConfig('wrangler.self-host.json'),
+      await readConfig('wrangler.json'),
+    );
+  });
+
   void it('rejects SELF_HOST_ACCESS_KEY in --vars-file without writing wrangler.json', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ventrilo-self-host-vars-'));
     const outDir = join(dir, 'out');

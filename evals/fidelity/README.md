@@ -32,7 +32,7 @@ For each site, at the top of the page and about 1,800px down:
 Image scores:
 
 - `strict`: a pixel differs when its largest colour channel is off by more than
-  48 of 255. This is the jetpack page-snapshot benchmark's metric, so the two
+  48 of 255. This is the baseline page-snapshot benchmark's metric, so the two
   can be compared directly.
 - `shifted`: as `strict`, but a pixel that matches anything within 1px in the
   other image counts as the same. It separates sub-pixel text placement from
@@ -88,7 +88,7 @@ shift; orange: differs only by placement). `results.json` holds every site;
 Live pages change between runs, serve different content and ads, and some refuse
 automated browsers; results describe the pages as they were on the day. Eval
 Chrome runs with a fresh profile, without sign-in or consent cookies, so consent
-banners appear as a user would first see them. The masks follow the jetpack
+banners appear as a user would first see them. The masks follow the baseline
 benchmark; a mask can miss an ad that is not in a frame. Pixel scores weigh
 large flat regions and small text alike and do not measure whether a model can
 read the image or act on it.
@@ -135,12 +135,12 @@ browser and up to 6 failed to load. Top of page, share of pixels that differ:
 
 | Run                        | Measured | Within 1% | Within 2% | Median | Within 2%, 1px shift |
 | -------------------------- | -------- | --------- | --------- | ------ | -------------------- |
-| Side by side with jetpack  | 157      | 10        | 21        | 4.5%   | 72                   |
+| Side by side with baseline | 157      | 10        | 21        | 4.5%   | 72                   |
 | `pnpm eval:fidelity` rerun | 153      | 10        | 21        | 4.5%   | 73                   |
 
 Per-site scores agreed within one percentage point on 145 of the 152 pages both
-runs measured. On the same page loads, jetpack's Original page snapshot (jetpack
-main 0bbcdf99) came within 1% on 129 of 149 pages, median 0.02%.
+runs measured. On the same page loads, the original page snapshot implementation
+came within 1% on 129 of 149 pages, median 0.02%.
 
 Observed causes, from the saved images: page web fonts and icon fonts are not
 loaded by the offscreen renderer, so text uses fallback faces (the typical 2–5%
