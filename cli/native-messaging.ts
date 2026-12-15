@@ -694,13 +694,20 @@ export async function installNativeHost(options: {
   const paths = resolveVentriloPaths(options.homeDir);
   const { homeDir, nativeHostDir } = paths;
   const nodeExe = resolve(options.nodeExecutable ?? process.execPath);
-  const cliPath = resolve(options.cliEntrypoint);
+  const entrypoint = resolve(options.cliEntrypoint);
   rejectNullByte(homeDir, 'home directory path');
   rejectNullByte(nodeExe, 'node executable path');
-  rejectNullByte(cliPath, 'CLI entrypoint path');
+  rejectNullByte(entrypoint, 'CLI entrypoint path');
 
   await ensureOwnerOnlyDir(homeDir);
   await ensureOwnerOnlyDir(nativeHostDir);
+  // Keep the self-contained npm bundle across npx cache eviction. The source
+  // entrypoint needs its checkout for relative TypeScript imports.
+  let cliPath = entrypoint;
+  if (!entrypoint.endsWith('.ts')) {
+    cliPath = join(nativeHostDir, 'ventrilo.mjs');
+    await writeOwnerOnlyFile(cliPath, await readFile(entrypoint, 'utf8'));
+  }
   const nativeToken = await ensureNativeToken(homeDir);
 
   const isWin = process.platform === 'win32';

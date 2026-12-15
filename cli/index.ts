@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { z } from 'zod';
@@ -332,6 +333,7 @@ async function run(): Promise<void> {
   switch (resolved.name) {
     case 'init': {
       const result = await runInit({
+        cliEntrypoint: fileURLToPath(import.meta.url),
         homeDir: values.home,
         open: !values['no-open'],
       });

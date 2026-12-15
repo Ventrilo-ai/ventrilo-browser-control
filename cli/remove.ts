@@ -28,6 +28,7 @@ const nativeHostKnownFiles: ReadonlySet<string> = new Set([
   'run.sh',
   'run.cmd',
   'boot.mjs',
+  'ventrilo.mjs',
   'native-host-config.json',
   `${nativeHostName}.json`,
 ]);

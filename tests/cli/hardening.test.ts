@@ -397,6 +397,7 @@ void describe('CLI platform hardening: Windows opener, safe remove, manifest sco
     const manifestDirB = join(tempRoot, 'manifests-b');
     const dotDotManifest = join(tempRoot, 'manifests-dotdot.json');
     try {
+      await writeFile(join(tempRoot, 'cli.js'), '// test CLI');
       const installedA = await installNativeHost({
         homeDir: homeA,
         cliEntrypoint: join(tempRoot, 'cli.js'),

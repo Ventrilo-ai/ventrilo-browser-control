@@ -20,7 +20,7 @@ interface Pixels {
   readonly data: Buffer;
 }
 
-// The jetpack page-snapshot benchmark's threshold, kept so results compare.
+// The baseline page-snapshot benchmark's threshold, kept so results compare.
 const channelThreshold = 48;
 
 async function pixels(png: Buffer, masks: readonly Rect[]): Promise<Pixels> {

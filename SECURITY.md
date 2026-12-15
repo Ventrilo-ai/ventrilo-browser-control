@@ -22,10 +22,18 @@ cloud**:
   Privacy & data are excluded from listing, reading, and input across every
   browser on your account. Incognito tabs are never accessible
   (`"incognito": "not_allowed"`).
-- **Local Zero-Auth isolation:** Chrome Native Messaging
-  (`ai.ventrilo.browser_control`) communicates over stdin/stdout with Chrome and
-  exposes only an owner-only Unix domain socket (`0600`) or per-user Windows
-  named pipe — zero open TCP ports.
+- **Local CLI access:** The store extension requires explicit Native Messaging
+  approval in each Chrome profile. Unpacked `--local` builds request it at
+  install time. The extension enforces cached site exclusions offline. Click
+  **Stop** in the tab to pause local control. The
+  [Local CLI page](https://mcp.ventrilo.ai/local-cli) lets you resume control or
+  revoke optional access.
+- **Local transport:** Chrome uses stdin/stdout with
+  `ai.ventrilo.browser_control`. The host and CLI authenticate each other using
+  HMAC-SHA256 and a secret specific to the Ventrilo home directory. They
+  communicate over a Unix socket (`0600`) or a Windows named pipe with a salted,
+  home-specific name. This mode opens no TCP ports. Protect your Ventrilo home
+  directory from other programs running under your account.
 - **Hard extension controls vs. model-level financial guardrails:** The Chrome
   extension mechanically enforces sensitive-field masking (passwords, OTPs, and
   marked payment fields), blocked-domain exclusions, private-network SSRF
@@ -38,9 +46,9 @@ cloud**:
 
 ## Verifying the Chrome Web Store Extension
 
-Every official Chrome Web Store release can be cryptographically verified
-against its exact source commit using our fail-closed CRX3 verifier and GitHub
-SLSA build provenance attestations. See [VERIFICATION.md](VERIFICATION.md).
+For versions with an attested GitHub release ZIP, follow
+[VERIFICATION.md](VERIFICATION.md) to check the build provenance and compare the
+signed store package with that ZIP.
 
 ## Reporting a Vulnerability
 

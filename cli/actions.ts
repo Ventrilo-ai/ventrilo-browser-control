@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, readdir, rm, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
@@ -336,15 +335,13 @@ export async function sendNativeAction(
   );
 }
 
-export async function runInit(
-  options: {
-    readonly homeDir?: string | undefined;
-    readonly cliEntrypoint?: string | undefined;
-    readonly manifestDirOverride?: string | undefined;
-    readonly open?: boolean | undefined;
-    readonly openUrl?: ((url: string) => Promise<boolean>) | undefined;
-  } = {},
-): Promise<{
+export async function runInit(options: {
+  readonly homeDir?: string | undefined;
+  readonly cliEntrypoint: string;
+  readonly manifestDirOverride?: string | undefined;
+  readonly open?: boolean | undefined;
+  readonly openUrl?: ((url: string) => Promise<boolean>) | undefined;
+}): Promise<{
   readonly launcherPath: string;
   readonly manifestPaths: readonly string[];
   readonly socketPath: string;
@@ -352,14 +349,9 @@ export async function runInit(
   readonly opened: boolean;
 }> {
   const paths = resolveVentriloPaths(options.homeDir);
-  const entrypoint =
-    options.cliEntrypoint ??
-    (process.argv[1] !== undefined
-      ? resolve(process.argv[1])
-      : fileURLToPath(import.meta.url));
   const installed = await installNativeHost({
     homeDir: paths.homeDir,
-    cliEntrypoint: entrypoint,
+    cliEntrypoint: options.cliEntrypoint,
     manifestDirOverride: options.manifestDirOverride,
   });
   const opener = options.openUrl ?? openExternalUrl;

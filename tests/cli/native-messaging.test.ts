@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   chmod,
@@ -170,6 +171,7 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
     const homeDir = join(dir, 'home');
     const manifestDir = join(dir, 'manifests');
     try {
+      await writeFile(join(dir, 'ventrilo.js'), '// test CLI');
       const openedUrls: string[] = [];
       const result = await runInit({
         homeDir,
@@ -215,13 +217,29 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
         allowedExtensionOrigins.length + 1,
       );
 
-      // Re-running installNativeHost preserves the existing native-token.
+      // Re-init refreshes the installed bundle and preserves the native token.
+      const bundle = join(dir, 'ventrilo.js');
+      await writeFile(
+        bundle,
+        'console.log(JSON.stringify(process.argv.slice(2)));',
+      );
       await installNativeHost({
         homeDir,
         cliEntrypoint: join(dir, 'ventrilo.js'),
         manifestDirOverride: manifestDir,
       });
       assert.equal(await readNativeToken(homeDir), token);
+      await rm(bundle);
+      const output =
+        process.platform === 'win32'
+          ? execFileSync(process.execPath, [
+              join(homeDir, 'native-host', 'boot.mjs'),
+            ])
+          : execFileSync(result.launcherPath);
+      assert.equal(
+        output.toString().trim(),
+        JSON.stringify(['native-host', '--home', homeDir]),
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

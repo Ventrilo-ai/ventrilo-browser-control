@@ -3,6 +3,15 @@
 Ventrilo Browser Control builds its Chrome extension deterministically (static
 pre-rendered PNG icons, sorted ZIP entries, fixed UTC timestamp `1980-01-01`).
 
+First check
+[GitHub Releases](https://github.com/Ventrilo-ai/ventrilo-browser-control/releases)
+for the exact store version. If the matching ZIP or attestation is missing, you
+cannot verify provenance with this procedure. A tag alone is insufficient.
+Replace `X.Y.Z` below with the version being checked. Before the CLI is
+published, use the
+[source build instructions](README.md#quick-start-three-ways-in) and replace
+`npx @ventrilo-ai/browser-control` with `node dist/npm/bin/ventrilo.js`.
+
 ## Exact Verification Claim (and Its Limits)
 
 - **What this proves:** The signed `.crx` served by the Chrome Web Store for

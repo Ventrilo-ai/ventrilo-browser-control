@@ -483,7 +483,7 @@ const ingestionEventSchema = z.union([
 const singleOwnerAccount = 'owner';
 
 /**
- * Keep raw Firebase UIDs in Firebase mode for Jetpack PostHog GDPR deletion
+ * Keep raw Firebase UIDs in Firebase mode for account-wide PostHog GDPR deletion
  * parity, and pseudonymize the static `'owner'` account used in single-owner
  * access-key deployments.
  */

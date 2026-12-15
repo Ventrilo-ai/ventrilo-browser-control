@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { z } from 'zod';
 
 import {
@@ -449,6 +449,8 @@ export async function startLocalServer(
     if (errorCode(error) !== 'EEXIST') throw error;
   });
 
+  // Native Messaging runs the installed bundle outside node_modules.
+  const { Miniflare } = await import('miniflare');
   const mf = new Miniflare({
     host: localHost,
     port: localPort,

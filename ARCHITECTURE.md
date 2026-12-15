@@ -1,7 +1,6 @@
 # Architecture
 
-Dragging is deferred. Its implementation and reconsideration criteria are
-recorded under Dragging frontier in `RESEARCH-FRONTIER.md`.
+Dragging is deferred.
 
 Browser tools over authenticated remote MCP → account-scoped WebSocket bridge →
 Chrome extension. The model observes images or cleaned loaded-DOM text. MCP
@@ -1172,18 +1171,17 @@ later step whose request used that step's view, by view identity only, so
 interleaved tabs cannot be mismatched. `tape.tsx` draws the pointer and rings
 over the screenshot in an SVG whose viewBox is the image's pixel size.
 `pointer.tsx` draws the pointer from `extension/agent-pointer.ts`, whose artwork
-and motion follow Jetpack's on-page fill pointer (arrowhead, logo badge, glide
-and press); it is a copy, not a package shared with Jetpack. The pointer visits
-a batch's points in order, sped up to fit one replay step, with synced focus
-rings on multi-field `write_fields` targets, a `Next:` replay hint in the docked
-caption bar, and a gentle cycling animation while live in flight so it does not
-freeze while waiting for capture. A failed or unknown request gets dashed rings
-from `failedFrom` onward (defaulting to index 0 when absent) and omits the
-pointer on unconfirmed points: its input at those points may or may not have
-landed. Steps recorded before this change, monitor-only captures and views no
-loaded step acted on show no marker. The extension, its wire and MCP are
-unchanged; the Worker and its hosted monitor page ship together. Only
-`extension/agents/` imports `extension/agent-pointer.ts`.
+and motion reproduce the on-page fill pointer (arrowhead, logo badge, glide and
+press). The pointer visits a batch's points in order, sped up to fit one replay
+step, with synced focus rings on multi-field `write_fields` targets, a `Next:`
+replay hint in the docked caption bar, and a gentle cycling animation while live
+in flight so it does not freeze while waiting for capture. A failed or unknown
+request gets dashed rings from `failedFrom` onward (defaulting to index 0 when
+absent) and omits the pointer on unconfirmed points: its input at those points
+may or may not have landed. Steps recorded before this change, monitor-only
+captures and views no loaded step acted on show no marker. The extension, its
+wire and MCP are unchanged; the Worker and its hosted monitor page ship
+together. Only `extension/agents/` imports `extension/agent-pointer.ts`.
 
 The standalone web monitor has no task composer, agent replies, agent
 pause/resume, approvals, questions or execution command channel; its task
@@ -1314,15 +1312,15 @@ bridge checks the existing boolean preference at delivery and records no event
 for reading or changing it. History and file erasure clears daily connection
 markers and preserves the analytics preference. Full account deletion clears the
 preference, lets already-admitted egress settle within its normal timeout, and
-uses Jetpack's PostHog person and event deletion by Firebase UID.
+uses account-wide PostHog person and event deletion by Firebase UID.
 
-The Worker uses the Jetpack project's public ingestion token for its environment
-(development for developer Workers, production for the production Worker). The
-analytics zone in `src/analytics/index.ts` owns the payload allowlist and HTTPS
-batch transport. The extension adds its existing retry count to the socket
-handshake. It requires no new Chrome permissions. All delivery uses Worker or
-Durable Object `waitUntil`, with a five-second egress timeout. Delivery is best
-effort; outages can undercount activity.
+The Worker uses the shared analytics project's public ingestion token for its
+environment (development for developer Workers, production for the production
+Worker). The analytics zone in `src/analytics/index.ts` owns the payload
+allowlist and HTTPS batch transport. The extension adds its existing retry count
+to the socket handshake. It requires no new Chrome permissions. All delivery
+uses Worker or Durable Object `waitUntil`, with a five-second egress timeout.
+Delivery is best effort; outages can undercount activity.
 
 Every event has product `ventrilo_mcp` and the authenticated account ID as
 `distinct_id`. GeoIP enrichment is disabled. Never send page content, URLs,
@@ -1559,12 +1557,12 @@ verification records and remaining runtime limits are maintained per release.
 
 ### Shared Ventrilo account deletion
 
-Jetpack's Account lifecycle is the only coordinator and entry point for
-whole-account deletion (`Jetpack -> Browser MCP` one-way). Browser MCP holds no
-outbound `JETPACK_ACCOUNT` service binding and exposes no account-deletion
-submission endpoint. Monitor Settings across all surfaces (hosted web Monitor,
-embedded AI-app panels and personal developer Workers) links out to the
-environment-matched Jetpack portal `/delete-account` page via the
+The account service is the only coordinator and entry point for whole-account
+deletion (`Account service -> Browser MCP` one-way). Browser MCP holds no
+outbound account service binding and exposes no account-deletion submission
+endpoint. Monitor Settings across all surfaces (hosted web Monitor, embedded
+AI-app panels and personal developer Workers) links out to the
+environment-matched account portal `/delete-account` page via the
 account-neutral `ACCOUNT_DELETION_URL` configuration
 (`<meta name="ventrilo-account-deletion">`). Resource v27 replaces earlier
 embedded Monitor readers. The narrower Delete all browser data operation remains
@@ -1572,9 +1570,9 @@ independent inside Browser MCP.
 
 ```mermaid
 flowchart TD
-  Monitor[Monitor Settings] --> Portal[Jetpack portal /delete-account]
-  Jetpack[Jetpack Settings] --> Portal
-  Portal --> Account[Jetpack Account lifecycle]
+  Monitor[Monitor Settings] --> Portal[account portal /delete-account]
+  Settings[Account Settings] --> Portal
+  Portal --> Account[Account lifecycle]
   Account --> Durable[Persist request and retry alarm]
   Durable --> Erase[MCP private AccountDeletion entrypoint]
   Erase --> Fence[Permanent AccountBridge execution fence]
@@ -1582,8 +1580,8 @@ flowchart TD
   Erase --> Feedback[Erase feedback and fence late submissions]
   Erase --> Auth[Revoke OAuth grants and erase sign-in records]
   Durable --> Firebase[Delete shared Firebase identity]
-  Durable --> Cleanup[Existing retryable Jetpack cleanup]
-  Cleanup --> JetpackData[Erase Jetpack data]
+  Durable --> Cleanup[Existing retryable account cleanup]
+  Cleanup --> AccountData[Erase account data]
   Cleanup --> Erase
   Cloud --> Online[Connected extensions erase account files]
   Cloud -. next startup or maintenance .-> Offline[Offline extensions erase account files]
@@ -1595,16 +1593,17 @@ It sets the account's strongly consistent DO fence before erasure, preventing
 cookie sessions, MCP access, token refresh and fresh sign-in from restoring
 access. The fence survives all resets and late messages. The erasure operation
 is repeatable and returns `{deleted:true}` only after server content and
-credentials have been removed. Jetpack invokes it before Firebase cutoff and
-again during final cleanup; failure remains unfinished work in the existing
-lifecycle and queue. Permanent erasure also removes the account's connected-app
-access/use records; the fence precedes their ingress and prevents late requests
-recreating them. The feedback inbox erases the account's submissions and saves a
-content-free fence in one transaction, so a request already admitted at the MCP
-boundary cannot recreate feedback after erasure. Cloudflare's recovery history
-can retain earlier database states for up to 30 additional days. The operator
-recovery procedure leaves feedback history unrestored. The narrower browser-data
-reset retains connected-app records and feedback.
+credentials have been removed. The account service invokes it before Firebase
+cutoff and again during final cleanup; failure remains unfinished work in the
+existing lifecycle and queue. Permanent erasure also removes the account's
+connected-app access/use records; the fence precedes their ingress and prevents
+late requests recreating them. The feedback inbox erases the account's
+submissions and saves a content-free fence in one transaction, so a request
+already admitted at the MCP boundary cannot recreate feedback after erasure.
+Cloudflare's recovery history can retain earlier database states for up to 30
+additional days. The operator recovery procedure leaves feedback history
+unrestored. The narrower browser-data reset retains connected-app records and
+feedback.
 
 Sign-in owns OAuth revocation and paginated removal of hashed browser-session
 records, pending consent-account mappings, the shipped Terms acknowledgment and
@@ -1979,7 +1978,7 @@ Unit tests (`tests/`, `node:test`) cover pure Capture logic and run in
 screenshot fidelity and action accuracy on request; they are not part of
 `pnpm check` and gate nothing. `evals/fidelity` compares Chrome's own screenshot
 of 200 live sites with Capture's `seePage` image of the same tab, using the
-jetpack page-snapshot benchmark's pixel metric. For a grid of points on each
+baseline page-snapshot benchmark's pixel metric. For a grid of points on each
 captured view, it also compares the element the click path resolves and
 validates (Capture's `resolveViewPoint`, which sends no input) with the element
 the image shows there, and checks that the same view is refused, or still
@@ -2523,8 +2522,7 @@ from a click or write. The editing defaults use `execCommand`; whether every
 rich-text editor's own model observes them is not established. An editing
 default the browser declines is an explicit error after dispatch. The debugger
 permission, which would supply trusted keys, is not added. The key sequence and
-legacy codes follow the Jetpack form-filling primitives (`lib/dom/fill/act.ts`);
-its dispatcher, focus emulation and settling are not ported.
+legacy codes match the original form-filling controls.
 
 `run_steps(browser, view, steps)` runs one to eight ordered click, write and key
 steps against one view and observes once. It is `click_points` and
@@ -2687,19 +2685,19 @@ request. No debugger, CDP, value assignment or other input implementation is
 used, and the extension holds no clipboard permission.
 
 Native insertion differs from a browser paste in three ways, measured in
-headless Chromium 153 (see `RESEARCH-FRONTIER.md`). It reports `insertText`
-input events, one per line, instead of one `insertFromPaste`, and no
-`beforeinput`. In a contenteditable editor it types the text: a line break
-becomes the editor's own paragraph break, and runs of spaces collapse where the
-editor's white-space collapses. Chrome also performs it as one editing command
-per line over the whole field, so its time grows with the square of the line
-count (in a textarea, about 0.5 s for 1,000 lines, 2 s for 2,000 and 8 s for
-4,000, against under 50 ms for a paste). A native insertion therefore takes at
-most 1,000 line breaks, counting a carriage return as Chrome does; a longer text
-stops the write after the uncancelled paste event, with nothing inserted. The
-limit does not apply to an editor that handles paste. Native text fields and
-textareas otherwise receive the same value a paste gives them, including
-Chrome's own newline, length and numeric filtering.
+headless Chromium 153. It reports `insertText` input events, one per line,
+instead of one `insertFromPaste`, and no `beforeinput`. In a contenteditable
+editor it types the text: a line break becomes the editor's own paragraph break,
+and runs of spaces collapse where the editor's white-space collapses. Chrome
+also performs it as one editing command per line over the whole field, so its
+time grows with the square of the line count (in a textarea, about 0.5 s for
+1,000 lines, 2 s for 2,000 and 8 s for 4,000, against under 50 ms for a paste).
+A native insertion therefore takes at most 1,000 line breaks, counting a
+carriage return as Chrome does; a longer text stops the write after the
+uncancelled paste event, with nothing inserted. The limit does not apply to an
+editor that handles paste. Native text fields and textareas otherwise receive
+the same value a paste gives them, including Chrome's own newline, length and
+numeric filtering.
 
 Capture/input operations are exclusive per tab (`dom-capture/tab-lock.ts`);
 overlapping agent operations return `tab-busy` before dispatch without consuming
@@ -2775,12 +2773,10 @@ assignment or fabricated input events are introduced; browser constraints and
 application acceptance remain observable postconditions. Local activation on the
 deployed `a0c748c` baseline plus this numeric owner verified real
 write/write_fields in background Chrome 157, including native events, clearing,
-shadow roots, preflight rejection and stopping after target movement. Exact
-artifact identities and limits are recorded in `RESEARCH-FRONTIER.md`.
-Production activation at merged revision `6c30f286` independently renewed these
-native numeric claims on extension 0.75.0 and MCP 0.112.0; the exact release
-receipt is in `RESEARCH-FRONTIER.md`. Source/build checks alone do not establish
-runtime acceptance on another revision or application.
+shadow roots, preflight rejection and stopping after target movement. Production
+activation at merged revision `6c30f286` independently renewed these native
+numeric claims on extension 0.75.0 and MCP 0.112.0.. Source/build checks alone
+do not establish runtime acceptance on another revision or application.
 
 Numeric writing ships in extension 0.75.0 with MCP 0.112.0's updated tool
 descriptions. Its input wire schema, permissions, dependencies and capture
@@ -3024,7 +3020,7 @@ source and a script-fed player that waits for a gesture get it too. A video
 whose box the page clips or covers (YouTube's watch page keeps its player under
 a thumbnail) is still read or listed, and its frame or mark is not seen. The
 decoded frame is the one at the player's current time, zero for a player that
-has not started. Observations are in `RESEARCH-FRONTIER.md` (2026-11-20).
+has not started.
 
 Resources follow the viewport on both axes: `<img>` sources, video posters,
 image buttons and laid-out SVG `<image>` outside it are not fetched (an SVG
@@ -3245,8 +3241,8 @@ unrefused, while one on an attribute a page handler sets from the typed text is
 refused as usual; and a display-locked subtree (`content-visibility: auto` or
 `hidden`, `hidden="until-found"`) that a document-wide layout skips and an
 isolated read then styles, not measured. Verified with local fixtures and live
-sites on Chrome for Testing 153, and on 155, 157 and 158
-(`RESEARCH-FRONTIER.md`, 2026-11-20 and 2026-11-21).
+sites on Chrome for Testing 153, and on 155, 157 and 158 (2026-11-20 and
+2026-11-21).
 
 The one undecoded image that is fetched is a hidden document's native lazy image
 in view. A tab opened in the background and never shown (as `open_link` opens
@@ -3354,41 +3350,41 @@ public request's `Request` from the options it sends, fetches nothing public
 unless that reflects the option, and logs the condition once at startup, which
 leaves only the page's own local host. Local-host fetches declare nothing: their
 destination is the private host the user is capturing. Verified on Chrome for
-Testing 155, 157 and 158 with a local fixture (`RESEARCH-FRONTIER.md`,
-2026-11-19): a capture of a public page drew a public CDN's image and left empty
-an image on a public name that resolves to a loopback HTTPS server with a valid
-certificate, directly and through a public redirect, and that server received no
-request; the previous build drew both on 157. The lexical rules, the session
-block rules and the turn-taking stay as a second barrier, since the capability
-check reads reflection, not a refused connection. Requests carry no cookies,
-other credentials or referrer, so a public site (a bank, say) sees only an
-anonymous request. A resource behind a refused or blocked redirect, or a
-connection that is not public, is reported missing unless the page's own fetch
-read it. Each request carries its requester's deadline: a request waits for one
-of the six slots, and its fetch runs, only until the earlier of that deadline
-and the grant's end, and one whose deadline passes while it waits is dropped
-without taking a slot. Revoking a grant at the snapshot's end aborts its
-requests. `resources.ts` shares the snapshot's pure resource limits,
-address-space helper and capped reader in `snapshot/resource-rules.ts`, while
-isolated-world Blocked Sites checks live in `url-exclusions.ts` (shared by
-`snapshot.ts` and `video.ts`). A font waits at most 1.5 seconds and any other
-resource 5 seconds, both within the snapshot's deadline; a resource that does
-not arrive is reported missing, never a failed capture. A data: resource is
-decoded in the page under the same byte limit as a fetched one: a payload longer
-than the longest encoding of that many bytes is reported too large before
-anything is decoded, and output bytes are capped at the limit. New reads and
-inline decodes stop starting at the resource cutoff. Late read and decode
-results are discarded as `deadline-exceeded`. Stylesheet text reads also stop
-waiting at their cutoff, so snapshot assembly can still use resources that
-finished on time. Fetched style sheets share the same concurrency bound. A
-document's inlined resources and fetched sheet text share a 40,000,000-character
-budget; images are re-encoded only when much larger than shown or when they
-would not fit. Resources read for a document are reused by its next captures, up
-to 32 MB per document, held in the snapshot bundle's own module state and
-dropped when page-runtime retirement removes a bundle of another build. A render
-request (snapshot markup and child-frame images) whose JSON exceeds 60,000,000
-UTF-8 bytes, under Chrome's 64 MiB extension message limit, is refused before it
-is sent to the offscreen document.
+Testing 155, 157 and 158 with a local fixture (2026-11-19): a capture of a
+public page drew a public CDN's image and left empty an image on a public name
+that resolves to a loopback HTTPS server with a valid certificate, directly and
+through a public redirect, and that server received no request; the previous
+build drew both on 157. The lexical rules, the session block rules and the
+turn-taking stay as a second barrier, since the capability check reads
+reflection, not a refused connection. Requests carry no cookies, other
+credentials or referrer, so a public site (a bank, say) sees only an anonymous
+request. A resource behind a refused or blocked redirect, or a connection that
+is not public, is reported missing unless the page's own fetch read it. Each
+request carries its requester's deadline: a request waits for one of the six
+slots, and its fetch runs, only until the earlier of that deadline and the
+grant's end, and one whose deadline passes while it waits is dropped without
+taking a slot. Revoking a grant at the snapshot's end aborts its requests.
+`resources.ts` shares the snapshot's pure resource limits, address-space helper
+and capped reader in `snapshot/resource-rules.ts`, while isolated-world Blocked
+Sites checks live in `url-exclusions.ts` (shared by `snapshot.ts` and
+`video.ts`). A font waits at most 1.5 seconds and any other resource 5 seconds,
+both within the snapshot's deadline; a resource that does not arrive is reported
+missing, never a failed capture. A data: resource is decoded in the page under
+the same byte limit as a fetched one: a payload longer than the longest encoding
+of that many bytes is reported too large before anything is decoded, and output
+bytes are capped at the limit. New reads and inline decodes stop starting at the
+resource cutoff. Late read and decode results are discarded as
+`deadline-exceeded`. Stylesheet text reads also stop waiting at their cutoff, so
+snapshot assembly can still use resources that finished on time. Fetched style
+sheets share the same concurrency bound. A document's inlined resources and
+fetched sheet text share a 40,000,000-character budget; images are re-encoded
+only when much larger than shown or when they would not fit. Resources read for
+a document are reused by its next captures, up to 32 MB per document, held in
+the snapshot bundle's own module state and dropped when page-runtime retirement
+removes a bundle of another build. A render request (snapshot markup and
+child-frame images) whose JSON exceeds 60,000,000 UTF-8 bytes, under Chrome's 64
+MiB extension message limit, is refused before it is sent to the offscreen
+document.
 
 A visible image or canvas that could not be included is labeled in its own place
 ("Image not loaded" or "Canvas not readable"), so content painted above it stays
@@ -3424,22 +3420,21 @@ pages, and closing the offscreen document ends that process with whatever it was
 still drawing. One renderer draws successive images, of any tab, while its
 offscreen document stays open (above). More renderer frames would not draw in
 parallel: Chrome runs every sandbox page of the extension in one process
-(measured, RESEARCH-FRONTIER.md). Its canvases are created to be read back
-(`willReadFrequently`), so the renderer's own process draws them. An accelerated
-canvas is drawn by the browser's GPU process, which keeps drawing after the
-document closes and holds up every later canvas. Both are Chrome behaviors
-Capture relies on and cannot check at run time (measured on Chrome for Testing
-155, 158 and 160; see RESEARCH-FRONTIER.md). Where they do not hold, an
-overrunning render still fails at its limit. If the sandbox page shared the
-extension's process, the renders behind it would wait for the next document to
-open, until their own deadlines. If the canvas were still drawn by the GPU
-process, the next document would open at once and the next image could itself
-overrun while the first was still being drawn. The limit bounds what one image
-costs other tabs, not what a page costs itself: each capture of such a page
-fails after holding the renderer and one processor core for up to five seconds.
-Drawing on the processor is also slower than on the GPU for filter-heavy
-content, so a page that drew in time before can now overrun. A renderer that
-dies between images is noticed only as the next image's overrun.
+(measured). Its canvases are created to be read back (`willReadFrequently`), so
+the renderer's own process draws them. An accelerated canvas is drawn by the
+browser's GPU process, which keeps drawing after the document closes and holds
+up every later canvas. Both are Chrome behaviors Capture relies on and cannot
+check at run time (measured on Chrome for Testing 155, 158 and 160). Where they
+do not hold, an overrunning render still fails at its limit. If the sandbox page
+shared the extension's process, the renders behind it would wait for the next
+document to open, until their own deadlines. If the canvas were still drawn by
+the GPU process, the next document would open at once and the next image could
+itself overrun while the first was still being drawn. The limit bounds what one
+image costs other tabs, not what a page costs itself: each capture of such a
+page fails after holding the renderer and one processor core for up to five
+seconds. Drawing on the processor is also slower than on the GPU for
+filter-heavy content, so a page that drew in time before can now overrun. A
+renderer that dies between images is noticed only as the next image's overrun.
 
 The renderer (`renderer.ts`, with the markup construction in `raster.ts`) parses
 the snapshot, makes it well-formed XML (an element whose name XML rejects is

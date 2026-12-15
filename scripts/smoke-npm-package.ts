@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -191,6 +191,13 @@ async function main(): Promise<void> {
       isolatedEnv,
     ).trim();
     assert.match(versionOut, /^@ventrilo-ai\/browser-control \d+\.\d+\.\d+/u);
+    // Native Messaging launches this bundle outside the npm installation.
+    const detachedCli = join(workDir, 'ventrilo.mjs');
+    await copyFile(cliJs, detachedCli);
+    assert.match(
+      exec(process.execPath, [detachedCli, '--help'], workDir, isolatedEnv),
+      /Ventrilo Browser Control CLI/u,
+    );
     const setupOut = exec(
       process.execPath,
       [cliJs, 'setup', '--home', homeDir],

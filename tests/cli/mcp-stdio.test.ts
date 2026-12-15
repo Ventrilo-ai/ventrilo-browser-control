@@ -751,3 +751,72 @@ async function assert401RetryLoopbackHijack(
     assert.ok(verifyCalls >= scenario.minVerifyCalls);
   }
 }
+
+void it('returns one correlated error per failed HTTP request and keeps forwarding lines', async () => {
+  const homeDir = await mkdtemp(join(tmpdir(), 'ventrilo-stdio-http-'));
+  const paths = resolveVentriloPaths(homeDir);
+  const accessKey = generateAccessKey();
+  const originalFetch = globalThis.fetch;
+  try {
+    await writeOwnerOnlyFile(paths.accessKeyPath, accessKey);
+    await writeOwnerOnlyFile(
+      paths.oauthClientPath,
+      JSON.stringify({
+        clientId: 'client',
+        refreshToken: 'refresh',
+        accessToken: 'access',
+        accessTokenExpiresAt: Date.now() + 3_600_000,
+      }),
+    );
+    const success = { jsonrpc: '2.0', id: 4, result: {} };
+    let calls = 0;
+    globalThis.fetch = createLoopbackVerifyFetchStub(accessKey, {
+      fallback: (url) => {
+        assert.ok(url.endsWith('/mcp'));
+        calls += 1;
+        if (calls === 5) return Response.json(success);
+        return new Response('upstream diagnostic', { status: 503 });
+      },
+    });
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const errorOutput = new PassThrough();
+    let replies = '';
+    let diagnostics = '';
+    output.on('data', (chunk: Buffer) => {
+      replies += chunk.toString();
+    });
+    errorOutput.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString();
+    });
+    input.end(
+      [
+        '{"jsonrpc":"2.0","method":"ping","id":0}',
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+        '{"jsonrpc":"2.0","result":{},"id":2}',
+        '{"jsonrpc":"2.0","method":"ping","id":"abc"}',
+        '{"jsonrpc":"2.0","method":"ping","id":4}',
+      ].join('\n'),
+    );
+    await runMcpStdio({ homeDir, input, output, errorOutput });
+    const error = {
+      code: -32000,
+      message: 'Local MCP request failed (HTTP 503)',
+    };
+    assert.deepEqual(
+      replies
+        .trim()
+        .split('\n')
+        .map((line): unknown => JSON.parse(line)),
+      [
+        { jsonrpc: '2.0', id: 0, error },
+        { jsonrpc: '2.0', id: 'abc', error },
+        success,
+      ],
+    );
+    assert.match(diagnostics, /upstream diagnostic/u);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(homeDir, { recursive: true, force: true });
+  }
+});
