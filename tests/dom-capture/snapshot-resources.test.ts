@@ -217,7 +217,8 @@ void it('blocks cross-origin private-network fetches, enforces Blocked Sites bef
     async () => {
       // 1. Public document blocks cross-origin private-network literals without calling fetch or worker.
       const publicCtx = context(5_000, {
-        excluded: (url) => Promise.resolve(url.includes('bank.example.org')),
+        excluded: (url) =>
+          Promise.resolve(new URL(url).hostname === 'bank.example.org'),
       });
       for (const privateUrl of [
         'http://127.0.0.1/secret.png',
@@ -351,7 +352,8 @@ void it('blocks leading whitespace and C0 controls and re-checks cached redirect
 
   const ctx1 = context(5_000, {
     nonce: '00000000-0000-4000-8000-000000000001',
-    excluded: (url) => Promise.resolve(url.includes('bank.example.org')),
+    excluded: (url) =>
+      Promise.resolve(new URL(url).hostname === 'bank.example.org'),
   });
 
   const fakeChrome = {
@@ -413,7 +415,9 @@ void it('blocks leading whitespace and C0 controls and re-checks cached redirect
         {
           ...ctx1,
           excluded: (url) =>
-            Promise.resolve(url.includes('later-blocked.example.org')),
+            Promise.resolve(
+              new URL(url).hostname === 'later-blocked.example.org',
+            ),
         },
       ),
       null,
@@ -423,7 +427,8 @@ void it('blocks leading whitespace and C0 controls and re-checks cached redirect
         'https://cdn.example.org/page-redir-later-blocked.png',
         {
           ...ctx1,
-          refused: (url) => url.includes('later-blocked.example.org'),
+          refused: (url) =>
+            new URL(url).hostname === 'later-blocked.example.org',
         },
       ),
       null,
@@ -443,7 +448,9 @@ void it('blocks leading whitespace and C0 controls and re-checks cached redirect
         {
           ...ctx1,
           excluded: (url) =>
-            Promise.resolve(url.includes('later-blocked-worker.example.org')),
+            Promise.resolve(
+              new URL(url).hostname === 'later-blocked-worker.example.org',
+            ),
         },
       ),
       null,
@@ -544,7 +551,7 @@ void it('rejects initial workerFetch and pageFetch redirect targets on CSP refus
 
   const baseCtx = context(5_000, {
     nonce: '00000000-0000-4000-8000-000000000002',
-    refused: (u) => u.includes('csp-refused.example.org'),
+    refused: (u) => new URL(u).hostname === 'csp-refused.example.org',
   });
 
   // 1. Initial workerFetch redirect to CSP-refused or private-network finalUrl

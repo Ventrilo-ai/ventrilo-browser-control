@@ -786,7 +786,7 @@ void describe('snapshot resource network rules', () => {
 
   void it('enforces Blocked Sites on service-worker fetches and redirects and scopes grantUrlExclusionChecks to read-only checks', async () => {
     const isExcluded = (url: string): boolean =>
-      url.includes('bank.example.org');
+      new URL(url).hostname === 'bank.example.org';
     const snap = grantSnapshotResources(
       7,
       'document-1',

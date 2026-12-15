@@ -3016,7 +3016,7 @@ function createSecuritySpriteHarness(options: {
 void it('blocks cross-origin private-network and Blocked Sites URLs for video subtitles and thumbnail sprites while setting targetAddressSpace: public on cross-origin public fetches', async () => {
   const vttBody = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nPublic cue\n';
   const excludeBank = (url: string) =>
-    Promise.resolve(url.includes('bank.example.org'));
+    Promise.resolve(new URL(url).hostname === 'bank.example.org');
 
   // 1. Public document blocks cross-origin private-network and Blocked Sites subtitle URLs,
   // and sends targetAddressSpace: 'public' + credentials: 'omit' to cross-origin public CDNs.
@@ -3119,7 +3119,7 @@ void it('resists clobbered document.querySelectorAll and <form><fieldset name="s
 void it('rejects redirected Blocked Site or private-IP video subtitles and sprites, fails closed on exclusion IPC errors, and separates opaque null from same-origin fetches', async () => {
   const vttBody = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nLoaded cue\n';
   const excludeBank = (url: string) =>
-    Promise.resolve(url.includes('bank.example.org'));
+    Promise.resolve(new URL(url).hostname === 'bank.example.org');
 
   // 1. Subtitles redirecting to a Blocked Site or private IP are rejected after fetch.
   {
