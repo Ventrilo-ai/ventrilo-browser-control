@@ -1,0 +1,23 @@
+{
+  "name": "ventrilo",
+  "displayName": "Ventrilo Browser Control",
+  "version": "0.4.10",
+  "description": "Use your connected Chrome profiles through remote MCP and watch browser tasks in the Ventrilo monitor.",
+  "author": {
+    "name": "Ventrilo.ai",
+    "email": "support@ventrilo.ai",
+    "url": "https://ventrilo.ai"
+  },
+  "homepage": "https://ventrilo.ai",
+  "license": "Apache-2.0",
+  "keywords": ["browser", "chrome", "browser-automation", "mcp"],
+  "icon": "./assets/icon.svg",
+  "privacyPolicyUrl": "https://ventrilo.ai/privacy-policy",
+  "termsOfServiceUrl": "https://ventrilo.ai/terms-of-use",
+  "mcpServers": {
+    "ventrilo": {
+      "type": "http",
+      "url": "https://mcp.ventrilo.ai/mcp"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["node", "chrome"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true
+  },
+  "include": [
+    "**/*.ts",
+    "../src/cloudflare.d.ts",
+    "../src/cloudflare-workers.d.ts",
+    "../src/monitor-assets.d.ts",
+    "../src/sign-in/assets.d.ts"
+  ]
+}

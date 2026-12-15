@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/Ventrilo-ai/ventrilo-browser-control/security/advisories/new
+    about:
+      Privately report security vulnerabilities (never open a public issue).
+  - name: Security Policy & Threat Model
+    url: https://github.com/Ventrilo-ai/ventrilo-browser-control/blob/main/SECURITY.md
+    about: Read our trust boundary, permission rationale, and disclosure policy.

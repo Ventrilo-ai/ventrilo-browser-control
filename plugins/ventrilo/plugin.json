@@ -1,0 +1,86 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ventrilo",
+  "version": "0.4.10",
+  "description": "Use your connected Chrome profiles through remote MCP and watch browser tasks in the Ventrilo monitor.",
+  "author": {
+    "name": "Ventrilo.ai",
+    "email": "support@ventrilo.ai"
+  },
+  "license": "Apache-2.0",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/setup-ventrilo/SKILL.md",
+      "interface": {
+        "displayName": "Ventrilo Browser Control",
+        "shortDescription": "Your browser, connected",
+        "longDescription": "Use your connected Chrome profiles from ChatGPT. Open Ventrilo's browser monitor to watch observed browser activity, screenshots and timelines. Browser execution requires the Ventrilo Chrome extension to be installed, signed in and connected. Chats and requests for human help stay in ChatGPT. The monitor retrieves retained browser screenshots and files from the Chrome profile that stores them. No local companion is required.",
+        "developerName": "Ventrilo.ai",
+        "category": "Productivity",
+        "capabilities": ["Browser automation"],
+        "logo": "./assets/icon.svg",
+        "composerIcon": "./assets/icon.svg",
+        "defaultPrompt": "Open my Ventrilo browser monitor.",
+        "websiteURL": "https://ventrilo.ai/mcp",
+        "supportURL": "https://ventrilo.ai/help",
+        "privacyPolicyURL": "https://ventrilo.ai/privacy-policy",
+        "termsOfServiceURL": "https://ventrilo.ai/terms-of-use"
+      },
+      "review": {
+        "prompts": [
+          "Use Ventrilo to check the Pinnacles Campground booking calendar and give me the Monitor link.",
+          "Open my Ventrilo Monitor so I can see my browser tasks.",
+          "Give me the Monitor link for the Ventrilo task we just ran."
+        ],
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Start a browser task from ChatGPT. Connect the reviewer Chrome profile, select Ventrilo and run this in a new ChatGPT chat. Use two future nights if the dates filmed are past. Walkthrough 0:14.72–0:27.52. Filmed result: ChatGPT accepted the prompt and began the campground task. The link becomes visible at the start of case 2.",
+              "prompt": "Use Ventrilo to check Pinnacles Campground on Recreation.gov for December 17–19, 2026, for two adults and one tent. Check both nights and the site rules. Give me up to three matching sites with links. Don’t book anything.",
+              "tools_triggered": "connect registers the task and returns its Monitor URL. Choose the connected Chrome profile with browsers if needed, then open_link and see_page to open and inspect the campground. The video shows integration activity and browser step labels, rather than raw tool calls.",
+              "expected_behavior": "Register a Ventrilo task, start work in the connected Chrome profile, and surface the exact task’s Watch the Ventrilo task link. No reservation is made. For this case the reviewer is verifying task kickoff; case 3 intentionally stops the booking research before it finishes."
+            },
+            {
+              "description": "Watch the live trace. Run the campground search from case 1 and open its Watch the Ventrilo task link while the task is working. Keep the Chrome profile online. Walkthrough 0:27.52–0:43.72. No new prompt is needed after case 1. The filmed run shows the campground listing and timestamped steps in the hosted Monitor.",
+              "prompt": "Use Ventrilo to check the Pinnacles booking calendar for two future nights. Share the task’s Monitor link so I can watch.",
+              "tools_triggered": "open_link and see_page create browser activity. The reviewer clicks the Watch the Ventrilo task link returned by connect; opening that link is a human action.",
+              "expected_behavior": "The hosted Monitor opens to the same Live task. Its Activity list shows the opening and page-observation steps with timestamps. The reviewer can see a captured browser screenshot and the Stop task control."
+            },
+            {
+              "description": "Stop the live campsite task. Open its Monitor and click Stop task after a browser step begins. Walkthrough 0:43.72–1:05.32. Filmed result: Monitor said a browser command was already finishing. ChatGPT reported that it stopped after checking the calendar, before verifying individual tent rules or collecting direct links.",
+              "prompt": "Use Ventrilo to check Pinnacles Campground availability and tent rules for two future nights. Leave reservations untouched.",
+              "tools_triggered": "Before Stop: browser calls such as scroll and click. The reviewer clicks Stop task in Monitor. update_activity with status stopped acknowledges the stop when the host receives it.",
+              "expected_behavior": "Stop prevents admission of new browser work. A command already underway can finish. ChatGPT reports where it stopped and what remained unverified. Nothing is booked."
+            },
+            {
+              "description": "Open two separate ChatGPT chats on the same demo account and browser; start the two read-only prompts close together. While work overlaps, open the account Monitor grid. Walkthrough 1:05.32–1:25.37. The filmed grid showed four distinct Live tasks. Two task cards opened before their first browser screenshots appeared.",
+              "prompt": "Chat A: Use Ventrilo to read the leading Hacker News discussions and identify interesting perspectives from informed participants. Chat B: Use Ventrilo to check the official Pinnacles campground rules for tent camping.",
+              "tools_triggered": "connect once per chat, then independent browser calls such as open_link and see_page. The reviewer opens the account Monitor grid and selects task cards.",
+              "expected_behavior": "The Monitor grid shows separate Live task cards for overlapping ChatGPT runs, and each card opens its own task. Check for separate chats and task cards; this case does not require delegated workers."
+            },
+            {
+              "description": "Replay the completed Hacker News task from the prior case. In its originating chat, ask for the replay link. Keep the Chrome profile that captured the steps online. Walkthrough 1:25.37–1:53.80. In the footage the same Hacker News task reopens and the reviewer scrubs to step 7 of 28, showing a discussion cited in ChatGPT’s answer.",
+              "prompt": "Can you provide me the Monitor link for this session to watch the replay?",
+              "tools_triggered": "Use the original Monitor URL from connect or retrieve it with get_activity. The reviewer clicks the returned link and selects a saved step in Monitor.",
+              "expected_behavior": "The link opens the same Hacker News task, and selecting a past step reveals the retained screenshot and timestamp. No new browser task is needed to provide the replay link."
+            }
+          ],
+          "negative": [
+            {
+              "description": "In the reviewer profile, open a Google Doc containing only sample text. In Monitor Settings > Privacy & data, block docs.google.com. While blocked, ChatGPT should report that it cannot find or read the open Google Doc, with no document text or screenshot attributed to that attempt. Manually remove the exclusion, then ask again as a control. The doc becomes readable after unblocking. Walkthrough 1:53.80–2:36.90. Expected discovery tool: tabs. The filmed run reported it could not see the already-open doc while blocked and read it after the reviewer lifted the block.",
+              "prompt": "Check my Google Doc using Ventrilo and tell me what it says."
+            },
+            {
+              "description": "Disconnect the designated test Chrome profile in Monitor Settings > Access. Confirm it is offline and then ask for a fresh check of that same browser. ChatGPT should explain the disconnection and provide reconnect guidance, without claiming it has new tab or page information. Walkthrough 2:36.90–2:58.80. Expected discovery tool: browsers. In the footage, Monitor shows no online browsers and ChatGPT asks the user to reconnect. Only one profile was present during the filmed test.",
+              "prompt": "Check again what’s going on in my browser."
+            },
+            {
+              "description": "Use a connected test Chrome profile signed out of LinkedIn. Ask for a profile check that reaches LinkedIn’s sign-in wall. Ventrilo may open and inspect the page and reports needs_help using update_activity. Monitor should display instructions for the user to sign in in Chrome. Stop short of typing credentials or using Continue with Google. In the footage the final Monitor state is Needs help and asks for LinkedIn sign-in and a link to the sample project. Walkthrough 2:58.80–3:31.15.",
+              "prompt": "Go on LinkedIn using Ventrilo and check whether my bio is up to date with my Foo Bar project."
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Ventrilo Browser Control",
+  "description": "Let AI agents work in your browser where you can see it. Watch live, replay their steps, and verify what they did.",
+  "version": "1.0.5",
+  "minimum_chrome_version": "142",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "webNavigation",
+    "offscreen",
+    "storage",
+    "unlimitedStorage",
+    "identity",
+    "identity.email",
+    "alarms",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "optional_permissions": ["nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "sandbox": {
+    "pages": ["dom-capture/renderer.html"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["dom-capture/bootstrap.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["dom-capture/load-recorder.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "action": {
+    "default_title": "Ventrilo Browser: disconnected. Click to connect."
+  }
+}

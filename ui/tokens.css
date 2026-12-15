@@ -1,0 +1,85 @@
+/* Shared by the monitor and the Worker's sign-in and setup pages. Every color
+   uses light-dark(), so a forced `color-scheme` on the root switches it. Text
+   colors keep at least 4.5:1 on bg, surface, hover and sunken in both themes.
+   No name may equal an MCP Apps host style variable (such as
+   `--color-text-secondary`): hosts set those inline on the root. */
+:root {
+  color-scheme: light dark;
+
+  --color-bg: light-dark(#ffffff, #0b1220);
+  --color-surface: light-dark(#ffffff, #111a2c);
+  /* Segments, toggles, avatars and pressed controls. */
+  --color-sunken: light-dark(#f1f5f9, #1e293b);
+  --color-hover: light-dark(#f8fafc, #172133);
+  --color-border: light-dark(#eaecf0, #232f42);
+  /* Previews and dropdowns. */
+  --color-border-strong: light-dark(#e2e8f0, #334155);
+  /* Boundaries that identify interactive controls: at least 3:1. */
+  --color-control-border: light-dark(#7f8a9c, #6b7a90);
+  --color-text: light-dark(#101828, #f1f5f9);
+  --color-secondary: light-dark(#344054, #cbd5e1);
+  --color-muted: light-dark(#475467, #a9b6c8);
+  /* Timestamps and other quiet text. */
+  --color-subtle: light-dark(#617086, #909eb3);
+  --color-action: light-dark(#0f172a, #f1f5f9);
+  --color-action-hover: light-dark(#1e293b, #cbd5e1);
+  --color-on-action: light-dark(#ffffff, #0f172a);
+  --color-accent: light-dark(#7c3aed, #b9a5fc);
+  --color-accent-bg: light-dark(#f5f3ff, #261c47);
+  --color-accent-border: light-dark(#ddd6fe, #4a3a86);
+  --color-danger: light-dark(#cc2a1e, #f97066);
+  --color-danger-bg: light-dark(#fef3f2, #3b1d1f);
+  --color-warning: light-dark(#b54708, #fdb022);
+  --color-warning-bg: light-dark(#fffaeb, #33260c);
+  --color-success: light-dark(#067647, #47cd89);
+  --color-success-bg: light-dark(#ecfdf3, #0f2e22);
+  /* Dims media; mix it with transparent for the strength you need. */
+  --color-scrim: light-dark(#0f172a, #020617);
+
+  --color-hero-scrim: light-dark(#ffffff1f, #0b1220d9);
+  --color-glass: light-dark(#ffffffd6, #111a2ced);
+  --color-glass-border: light-dark(#ffffffbf, #ffffff26);
+
+  --shadow-menu:
+    0 12px 16px -4px light-dark(rgb(16 24 40 / 0.08), rgb(0 0 0 / 0.5)),
+    0 4px 6px -2px light-dark(rgb(16 24 40 / 0.03), rgb(0 0 0 / 0.3));
+
+  /* Inter ships in 400, 500 and 600; use 600 for bold. */
+  --font-ui:
+    Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-code: ui-monospace, Menlo, monospace;
+  /* Sizes follow the reader's default text size; pair each with its leading. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.875rem;
+  --leading-xs: calc(16 / 12);
+  --leading-sm: calc(20 / 14);
+  --leading-base: calc(24 / 16);
+  --leading-lg: calc(28 / 18);
+  --leading-xl: calc(40 / 30);
+
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-36: 36px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --space-64: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 999px;
+}

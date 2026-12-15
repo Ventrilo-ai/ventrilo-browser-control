@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "ai.ventrilo/browser-control",
+  "title": "Ventrilo Browser Control",
+  "description": "Control your logged-in Chrome tabs in the background with live Monitor replay and zero cloud bytes.",
+  "version": "1.0.5",
+  "repository": {
+    "url": "https://github.com/Ventrilo-ai/ventrilo-browser-control",
+    "source": "github"
+  },
+  "websiteUrl": "https://ventrilo.ai/mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.ventrilo.ai/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@ventrilo-ai/browser-control",
+      "version": "1.0.5",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp-stdio"
+        }
+      ]
+    }
+  ]
+}

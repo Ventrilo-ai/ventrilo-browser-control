@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ventrilo-browser-control",
+  "main": "src/main.ts",
+  "compatibility_date": "2026-10-16",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "enable_request_signal",
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "rules": [
+    {
+      "type": "Text",
+      "globs": ["**/*.txt", "**/*.svg"],
+      "fallthrough": true
+    },
+    {
+      "type": "Data",
+      "globs": ["**/*.jpg", "**/*.woff2"],
+      "fallthrough": true
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BROWSER_BRIDGES",
+        "class_name": "AccountBridge"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-account-bridge",
+      "new_sqlite_classes": ["AccountBridge"]
+    }
+  ],
+  "vars": {
+    "AUTH_MODE": "access-key",
+    "POSTHOG_PROJECT_TOKEN": "",
+    "MCP_ORIGIN": "https://ventrilo-browser-control.your-subdomain.workers.dev",
+    "EXTENSION_ORIGIN": "chrome-extension://coiphmhkoikcbpjlficfbikdfhdaijeb",
+    "EXTENSION_INSTALL": {
+      "unpacked": "dist/self-host/extension"
+    }
+  }
+}

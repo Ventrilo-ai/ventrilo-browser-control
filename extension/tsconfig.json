@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["chrome"],
+    "lib": ["ES2024", "ESNext.TypedArrays", "DOM", "DOM.Iterable"]
+  },
+  "include": ["**/*.ts", "**/*.tsx", "../src/browser-bridge/index.ts"],
+  "exclude": ["agents/"]
+}

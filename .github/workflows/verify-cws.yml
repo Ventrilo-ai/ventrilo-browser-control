@@ -1,0 +1,74 @@
+name: Verify Live Chrome Web Store CRX
+
+on:
+  schedule:
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  verify:
+    if: github.repository == 'Ventrilo-ai/ventrilo-browser-control'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name:
+          Fetch live CRX version and verify against matching ext-vX.Y.Z release
+          ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/cws-check
+          curl -fsSL -A "Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36" \
+            "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.0.0&acceptformat=crx3&x=id%3Dlmpoohfhlmpcnkhajlomnblkdaanncip%26uc" \
+            -o /tmp/cws-check/live.crx
+          SERVED_VERSION="$(node -e '
+            import("./scripts/verify-cws.ts").then(async ({ verifyCrx3Envelope }) => {
+              const fs = await import("node:fs");
+              const { readZipStrict } = await import("./scripts/deterministic-zip.ts");
+              const { productionTarget } = await import("./scripts/extension-defines.ts");
+              const env = verifyCrx3Envelope(fs.readFileSync("/tmp/cws-check/live.crx"), { expectedItemKey: productionTarget.key });
+              const files = readZipStrict(env.zipBytes);
+              const manifest = JSON.parse(files.get("manifest.json").toString("utf8"));
+              console.log(manifest.version);
+            });
+          ')"
+          if [[ ! "${SERVED_VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            echo "::error::Invalid Chrome Web Store manifest version format."
+            exit 1
+          fi
+          echo "Served CWS version: ${SERVED_VERSION}"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > /tmp/cws-check/releases.json
+          FLOOR_STATUS="$(node scripts/cws-release-floor.ts \
+            --served-version "${SERVED_VERSION}" \
+            --releases-file /tmp/cws-check/releases.json)"
+          if [ "${FLOOR_STATUS}" = "pre-attestation" ]; then
+            exit 0
+          fi
+          if [ "${FLOOR_STATUS}" != "allowed" ]; then
+            echo "::error::Unexpected Chrome Web Store release floor check result."
+            exit 1
+          fi
+          gh release download "ext-v${SERVED_VERSION}" \
+            --pattern "ventrilo-extension-store-v${SERVED_VERSION}.zip" \
+            --dir /tmp/cws-check
+          gh attestation verify "/tmp/cws-check/ventrilo-extension-store-v${SERVED_VERSION}.zip" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-extension.yml" \
+            --source-ref "refs/tags/ext-v${SERVED_VERSION}"
+          node scripts/verify-cws.ts \
+            --crx /tmp/cws-check/live.crx \
+            --expected-zip "/tmp/cws-check/ventrilo-extension-store-v${SERVED_VERSION}.zip"

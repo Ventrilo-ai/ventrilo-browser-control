@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["chrome"],
+    "lib": ["ES2024", "ESNext.TypedArrays", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "*.ts",
+    "../contract.ts",
+    "../../fidelity/view-state.ts",
+    "../../../src/browser-bridge/index.ts"
+  ]
+}

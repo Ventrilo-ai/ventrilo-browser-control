@@ -1,0 +1,773 @@
+// Fidelity-eval corpus: 200 live pages. The first 118 are the sites of the
+// jetpack page-snapshot benchmark (build fd544c5, 2026-11-06), including the 23
+// it could not measure, so results can be compared on the same pages. The rest
+// widen the same categories and add travel, sports, finance, design, maps and
+// music pages. Live pages change; a run measures them as they are that day.
+export interface FidelitySite {
+  readonly category: string;
+  readonly url: string;
+  readonly origin: 'jetpack-benchmark' | 'added';
+}
+
+export const fidelitySites: readonly FidelitySite[] = [
+  {
+    category: 'news',
+    url: 'https://www.bbc.com/news',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://www.theguardian.com/international',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://www.aljazeera.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://www.lemonde.fr/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://www.spiegel.de/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://arstechnica.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://www.theverge.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'news',
+    url: 'https://techcrunch.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://www.quantamagazine.org/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://plato.stanford.edu/entries/consciousness/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.khanacademy.org/math/algebra',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.coursera.org/learn/machine-learning',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.edx.org/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://openstax.org/books/calculus-volume-1/pages/1-introduction',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://martinfowler.com/articles/microservices.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://mathworld.wolfram.com/PrimeNumber.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.desmos.com/calculator',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.gutenberg.org/ebooks/1342',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://en.wiktionary.org/wiki/serendipity',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.wolframalpha.com/input?i=integrate+x%5E2',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://cs50.harvard.edu/x/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://www.joelonsoftware.com/2000/08/09/the-joel-test-12-steps-to-better-code/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://paulgraham.com/greatwork.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://overreacted.io/a-complete-guide-to-useeffect/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://danluu.com/web-bloat/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://blog.cloudflare.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://www.noahpinion.blog/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/API/CSS_Object_Model',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://docs.python.org/3/tutorial/index.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://react.dev/learn',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://nextjs.org/docs',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://kubernetes.io/docs/concepts/overview/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://docs.stripe.com/payments',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://tailwindcss.com/docs/installation',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://docs.github.com/en/get-started',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://en.wikipedia.org/wiki/Web_archiving',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://arxiv.org/abs/1706.03762',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://github.com/microsoft/playwright',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://github.com/microsoft/playwright/issues/1',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://news.ycombinator.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://lobste.rs/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.apple.com/iphone/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.ikea.com/us/en/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.shopify.com/',
+    origin: 'jetpack-benchmark',
+  },
+  { category: 'saas', url: 'https://stripe.com/', origin: 'jetpack-benchmark' },
+  { category: 'saas', url: 'https://linear.app/', origin: 'jetpack-benchmark' },
+  {
+    category: 'saas',
+    url: 'https://www.notion.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'saas',
+    url: 'https://www.figma.com/',
+    origin: 'jetpack-benchmark',
+  },
+  { category: 'saas', url: 'https://vercel.com/', origin: 'jetpack-benchmark' },
+  {
+    category: 'saas',
+    url: 'https://www.airbnb.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'saas',
+    url: 'https://open.spotify.com/',
+    origin: 'jetpack-benchmark',
+  },
+  { category: 'video', url: 'https://vimeo.com/', origin: 'jetpack-benchmark' },
+  {
+    category: 'canvas',
+    url: 'https://www.openstreetmap.org/#map=12/51.5074/-0.1278',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'canvas',
+    url: 'https://ourworldindata.org/grapher/life-expectancy',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'canvas',
+    url: 'https://threejs.org/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'government',
+    url: 'https://www.gov.uk/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'government',
+    url: 'https://www.usa.gov/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'government',
+    url: 'https://www.weather.gov/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'education',
+    url: 'https://www.mit.edu/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'education',
+    url: 'https://www.harvard.edu/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'embeds',
+    url: 'https://www.w3schools.com/html/html_youtube.asp',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'embeds',
+    url: 'https://css-tricks.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://github.com/torvalds/linux',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://github.com/python/cpython/blob/main/Lib/json/__init__.py',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://github.com/rust-lang/rust/pull/100000',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://github.com/trending',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://github.com/microsoft/playwright/releases',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'github',
+    url: 'https://gitlab.com/gitlab-org/gitlab',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://docs.rs/serde/latest/serde/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://pypi.org/project/requests/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://go.dev/doc/effective_go',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://doc.rust-lang.org/book/ch01-00-getting-started.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://learn.microsoft.com/en-us/dotnet/csharp/tour-of-csharp/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://developer.apple.com/documentation/swiftui',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://developer.android.com/guide',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://cloud.google.com/run/docs/overview/what-is-cloud-run',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://pytorch.org/docs/stable/index.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://huggingface.co/docs/transformers/index',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://huggingface.co/openai-community/gpt2',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://caniuse.com/css-grid',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://web.dev/articles/vitals',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://dev.to/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://requests.readthedocs.io/en/latest/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://regex101.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://www.geeksforgeeks.org/binary-search/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://arxiv.org/html/1706.03762v7',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://arxiv.org/list/cs.LG/recent',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7095418/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://journals.plos.org/plosone/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://www.semanticscholar.org/paper/Attention-is-All-you-Need-Vaswani-Shazeer/204e3073870fae3d05bcbc2f6a8e263d9b72e776',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://openreview.net/forum?id=YicbFdNTTy',
+    origin: 'jetpack-benchmark',
+  },
+  { category: 'news', url: 'https://apnews.com/', origin: 'jetpack-benchmark' },
+  {
+    category: 'news',
+    url: 'https://edition.cnn.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://www.science.org/doi/10.1126/science.aar6404',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://www.biorxiv.org/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://web.archive.org/web/2005/http://www.google.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://chem.libretexts.org/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://owl.purdue.edu/owl/research_and_citation/apa_style/apa_formatting_and_style_guide/general_format.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'student',
+    url: 'https://www.scribbr.com/citing-sources/citation-styles/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'reference',
+    url: 'https://www.britannica.com/science/photosynthesis',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/32887954/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'community',
+    url: 'https://old.reddit.com/r/programming/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.ebay.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.target.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.amazon.com/dp/B0BSHF7WHW',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'video',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'canvas',
+    url: 'https://observablehq.com/@d3/gallery',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://www.allrecipes.com/recipe/10813/best-chocolate-chip-cookies/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'article',
+    url: 'https://www.seriouseats.com/',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'developer',
+    url: 'https://www.npmjs.com/package/react',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'docs',
+    url: 'https://www.postgresql.org/docs/current/tutorial-select.html',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://www.nature.com/articles/s41586-021-03819-2',
+    origin: 'jetpack-benchmark',
+  },
+  {
+    category: 'research',
+    url: 'https://scholar.google.com/scholar?q=attention+is+all+you+need',
+    origin: 'jetpack-benchmark',
+  },
+  { category: 'news', url: 'https://www.nytimes.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.washingtonpost.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.reuters.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.npr.org/', origin: 'added' },
+  { category: 'news', url: 'https://www.nbcnews.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.economist.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.wired.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.axios.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.vox.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.politico.com/', origin: 'added' },
+  { category: 'news', url: 'https://www.lefigaro.fr/', origin: 'added' },
+  { category: 'news', url: 'https://www.asahi.com/', origin: 'added' },
+  { category: 'article', url: 'https://www.newyorker.com/', origin: 'added' },
+  { category: 'article', url: 'https://www.theatlantic.com/', origin: 'added' },
+  {
+    category: 'article',
+    url: 'https://www.smithsonianmag.com/',
+    origin: 'added',
+  },
+  {
+    category: 'article',
+    url: 'https://www.bbcgoodfood.com/recipes/easy-chocolate-cake',
+    origin: 'added',
+  },
+  { category: 'article', url: 'https://simonwillison.net/', origin: 'added' },
+  { category: 'article', url: 'https://jvns.ca/', origin: 'added' },
+  {
+    category: 'article',
+    url: 'https://www.nngroup.com/articles/f-shaped-pattern-reading-web-content/',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://vuejs.org/guide/introduction.html',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://svelte.dev/docs/svelte/overview',
+    origin: 'added',
+  },
+  { category: 'docs', url: 'https://angular.dev/overview', origin: 'added' },
+  {
+    category: 'docs',
+    url: 'https://nodejs.org/en/learn/getting-started/introduction-to-nodejs',
+    origin: 'added',
+  },
+  { category: 'docs', url: 'https://docs.deno.com/runtime/', origin: 'added' },
+  { category: 'docs', url: 'https://fastapi.tiangolo.com/', origin: 'added' },
+  {
+    category: 'docs',
+    url: 'https://docs.djangoproject.com/en/stable/intro/tutorial01/',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://guides.rubyonrails.org/getting_started.html',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://www.typescriptlang.org/docs/handbook/intro.html',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://developers.cloudflare.com/workers/',
+    origin: 'added',
+  },
+  {
+    category: 'docs',
+    url: 'https://docs.docker.com/get-started/',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://de.wikipedia.org/wiki/Berlin',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://fr.wikipedia.org/wiki/Paris',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://zh.wikipedia.org/wiki/%E5%8C%97%E4%BA%AC%E5%B8%82',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://www.imdb.com/title/tt0111161/',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://www.goodreads.com/book/show/4671.The_Great_Gatsby',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://www.merriam-webster.com/dictionary/serendipity',
+    origin: 'added',
+  },
+  {
+    category: 'reference',
+    url: 'https://www.wikihow.com/Tie-a-Tie',
+    origin: 'added',
+  },
+  {
+    category: 'community',
+    url: 'https://math.stackexchange.com/questions/1',
+    origin: 'added',
+  },
+  {
+    category: 'community',
+    url: 'https://meta.discourse.org/',
+    origin: 'added',
+  },
+  {
+    category: 'community',
+    url: 'https://www.producthunt.com/',
+    origin: 'added',
+  },
+  {
+    category: 'community',
+    url: 'https://www.reddit.com/r/programming/',
+    origin: 'added',
+  },
+  { category: 'commerce', url: 'https://www.bestbuy.com/', origin: 'added' },
+  { category: 'commerce', url: 'https://www.walmart.com/', origin: 'added' },
+  { category: 'commerce', url: 'https://www.etsy.com/', origin: 'added' },
+  { category: 'commerce', url: 'https://www.nike.com/', origin: 'added' },
+  {
+    category: 'commerce',
+    url: 'https://www.patagonia.com/home/',
+    origin: 'added',
+  },
+  {
+    category: 'commerce',
+    url: 'https://www.uniqlo.com/us/en/',
+    origin: 'added',
+  },
+  { category: 'commerce', url: 'https://www.zara.com/us/', origin: 'added' },
+  { category: 'saas', url: 'https://slack.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.dropbox.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.atlassian.com/', origin: 'added' },
+  { category: 'saas', url: 'https://zoom.us/', origin: 'added' },
+  { category: 'saas', url: 'https://www.hubspot.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.salesforce.com/', origin: 'added' },
+  { category: 'saas', url: 'https://asana.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.canva.com/', origin: 'added' },
+  { category: 'saas', url: 'https://supabase.com/', origin: 'added' },
+  { category: 'saas', url: 'https://openai.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.anthropic.com/', origin: 'added' },
+  { category: 'saas', url: 'https://www.cloudflare.com/', origin: 'added' },
+  { category: 'travel', url: 'https://www.booking.com/', origin: 'added' },
+  { category: 'travel', url: 'https://www.expedia.com/', origin: 'added' },
+  { category: 'travel', url: 'https://www.tripadvisor.com/', origin: 'added' },
+  { category: 'travel', url: 'https://www.lonelyplanet.com/', origin: 'added' },
+  { category: 'government', url: 'https://www.nasa.gov/', origin: 'added' },
+  { category: 'government', url: 'https://www.cdc.gov/', origin: 'added' },
+  { category: 'government', url: 'https://www.nih.gov/', origin: 'added' },
+  {
+    category: 'government',
+    url: 'https://european-union.europa.eu/index_en',
+    origin: 'added',
+  },
+  {
+    category: 'government',
+    url: 'https://www.canada.ca/en.html',
+    origin: 'added',
+  },
+  { category: 'education', url: 'https://www.stanford.edu/', origin: 'added' },
+  { category: 'education', url: 'https://www.ox.ac.uk/', origin: 'added' },
+  { category: 'education', url: 'https://www.berkeley.edu/', origin: 'added' },
+  { category: 'video', url: 'https://www.ted.com/talks', origin: 'added' },
+  { category: 'video', url: 'https://www.twitch.tv/', origin: 'added' },
+  { category: 'video', url: 'https://www.dailymotion.com/', origin: 'added' },
+  { category: 'sports', url: 'https://www.espn.com/', origin: 'added' },
+  { category: 'sports', url: 'https://www.nba.com/', origin: 'added' },
+  { category: 'finance', url: 'https://finance.yahoo.com/', origin: 'added' },
+  { category: 'design', url: 'https://dribbble.com/', origin: 'added' },
+  { category: 'design', url: 'https://www.behance.net/', origin: 'added' },
+  {
+    category: 'maps',
+    url: 'https://www.google.com/maps/@51.5074,-0.1278,12z',
+    origin: 'added',
+  },
+  { category: 'music', url: 'https://bandcamp.com/', origin: 'added' },
+];

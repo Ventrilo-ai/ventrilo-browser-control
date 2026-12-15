@@ -1,0 +1,139 @@
+@import '../ui/tokens.css';
+@import '../ui/local-cli.css';
+
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font: var(--text-base) / var(--leading-base) var(--font-ui);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+main {
+  max-width: 584px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--space-24) var(--space-64);
+}
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  padding: var(--space-32);
+  box-shadow: var(--shadow-menu);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-10);
+  margin: 0 0 var(--space-20);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-secondary);
+}
+
+.brand img {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+}
+
+h1 {
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  margin: 0 0 var(--space-12);
+}
+
+p {
+  margin: 0 0 var(--space-16);
+  color: var(--color-muted);
+}
+
+p:last-child {
+  margin-bottom: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  margin: var(--space-20) 0 0;
+}
+
+button {
+  font: 500 var(--text-base) / var(--leading-base) var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: var(--space-10) var(--space-20);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-action);
+  background: var(--color-action);
+  color: var(--color-on-action);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--color-action-hover);
+}
+
+button.secondary {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-control-border);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button[hidden] {
+  display: none;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  background: var(--color-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6) var(--space-6) var(--space-6) var(--space-14);
+  margin: 0 0 var(--space-12);
+}
+
+.copy code {
+  flex: 1;
+  min-width: 0;
+  font: 13px / 1.5 var(--font-code);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.copy-wrap button {
+  padding: var(--space-6) var(--space-14);
+  font-size: var(--text-sm);
+}

@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.pnpm-store/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+
+/output/
+logs/
+/.codex/
+/.agents/skills/modern-web-guidance/guides/
+
+# Also ignore dependency-directory symlinks used by research worktrees.
+node_modules

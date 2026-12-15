@@ -1,0 +1,34 @@
+name: Bug Report
+description: Report a reproducible bug in the Chrome extension, CLI, or Worker
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never attach Monitor screenshots, session cookies, `vnt_sk_...` access keys, or HAR files containing personal data or credentials. For security vulnerabilities, see [SECURITY.md](https://github.com/Ventrilo-ai/ventrilo-browser-control/security/policy).
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Local Zero-Auth (Chrome Native Messaging)
+        - Local Loopback Server (127.0.0.1:47821)
+        - Self-Hosted Cloudflare Worker
+        - Managed Cloud (mcp.ventrilo.ai)
+    validations:
+      required: true
+  - type: textarea
+    id: health
+    attributes:
+      label: Diagnostic output (sanitized)
+      description:
+        Paste `GET /health` JSON (self-hosted/loopback) or `npx
+        @ventrilo-ai/browser-control status` (local), plus Chrome version & OS.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce & observed vs. expected behavior
+    validations:
+      required: true

@@ -1,0 +1,7 @@
+engineStrict: true
+saveExact: true
+strictPeerDependencies: true
+
+# Install hooks explicitly with pnpm hooks:install, not a dependency lifecycle.
+allowBuilds:
+  lefthook: false

@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local wrangler dev or set as a Worker secret via:
+#   npx wrangler secret put SELF_HOST_ACCESS_KEY --config dist/self-host/wrangler.json
+#
+# Generate a canonical 256-bit key with checksum:
+#   pnpm self-host --origin https://ventrilo-browser-control.your-subdomain.workers.dev
+SELF_HOST_ACCESS_KEY=vnt_sk_replace_with_generated_43_char_base64url_key_checksum

@@ -1,0 +1,83 @@
+{
+  "name": "ventrilo-browser-control",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=24.13.1 <25"
+  },
+  "scripts": {
+    "build": "pnpm build:extension && wrangler deploy --dry-run --outdir dist/worker",
+    "build:cli": "node scripts/build-cli-package.ts",
+    "build:extension": "node scripts/build-extension.ts",
+    "build:eval": "pnpm build:extension && node scripts/build-fidelity-eval.ts && node scripts/build-capture-paths-eval.ts",
+    "check": "pnpm check:format && pnpm typecheck && pnpm lint && pnpm check:boundaries && pnpm test && pnpm build",
+    "check:boundaries": "depcruise src cli extension evals tests scripts eslint.config.mjs .dependency-cruiser.mjs --config .dependency-cruiser.mjs --output-type err-long",
+    "check:format": "prettier . --check",
+    "check:hygiene": "node scripts/check-public-hygiene.ts",
+    "icons:render": "node scripts/render-icons.ts",
+    "self-host": "node scripts/self-host.ts",
+    "verify:cws": "node scripts/verify-cws.ts",
+    "eval:fidelity": "node evals/fidelity/run.ts",
+    "eval:capture-paths": "node evals/capture-paths/run.ts",
+    "dev": "wrangler dev --var POSTHOG_PROJECT_TOKEN: --var DEV_ALLOW_LOOPBACK_HOST:1",
+    "format": "prettier . --write",
+    "hooks:install": "lefthook install",
+    "lint": "eslint . --max-warnings 0",
+    "plugin:package": "node scripts/plugin-package.ts",
+    "test:onboarding": "node scripts/build-extension.ts --onboarding && node --test tests/onboarding/flows.e2e.ts",
+    "typecheck": "pnpm build:extension && tsc --noEmit && tsc --project cli/tsconfig.json --noEmit && tsc --project extension/tsconfig.json --noEmit && tsc --project extension/agents/tsconfig.json --noEmit && tsc --project scripts/tsconfig.json --noEmit && tsc --project evals/tsconfig.json --noEmit && tsc --project evals/fidelity/worker/tsconfig.json --noEmit && tsc --project evals/capture-paths/worker/tsconfig.json --noEmit && tsc --project tests/tsconfig.json --noEmit",
+    "test": "node --test --experimental-test-isolation=none 'tests/**/*.test.ts'"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@eslint/js": "10.0.1",
+    "@modelcontextprotocol/client": "2.3.1",
+    "@types/chrome": "0.3.5",
+    "@types/node": "24.13.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "dependency-cruiser": "18.6.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "lefthook": "2.2.2",
+    "miniflare": "5.20261203.0-beta",
+    "playwright": "1.63.0",
+    "prettier": "3.9.10",
+    "sharp": "0.35.5",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.71.2",
+    "undici": "7.30.5",
+    "wrangler": "4.171.1"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.2.4",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/server": "2.3.1",
+    "agents": "0.28.1",
+    "jose": "6.2.17",
+    "pdfjs-dist": "5.4.624",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "pnpm": {
+    "overrides": {
+      "@hono/node-server": ">=2.1.6 <3",
+      "body-parser": ">=2.4.0 <3",
+      "cross-spawn": ">=7.1.1 <8",
+      "fast-uri": ">=3.1.9 <4",
+      "hono": ">=4.13.18 <5",
+      "@typescript-eslint/typescript-estree>minimatch": ">=11.0.8 <12",
+      "minimatch@^11": ">=11.0.8 <12",
+      "undici": ">=7.30.5 <8"
+    }
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ventrilo-ai/ventrilo-browser-control.git"
+  },
+  "homepage": "https://ventrilo.ai/mcp"
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Local CLI access | Ventrilo Browser Control</title>
+    <link rel="stylesheet" href="local-cli.css" />
+    <script type="module" src="local-cli.js"></script>
+  </head>
+  <body>
+    <main>
+      <section class="card">
+        <p class="brand">
+          <img src="assets/icon-48.png" alt="" width="24" height="24" />
+          Ventrilo Browser Control
+        </p>
+        <h1>Local CLI access</h1>
+        <p>
+          Allow local terminal commands in this OS account to control this
+          Chrome profile via Chrome Native Messaging, with no Ventrilo account
+          sign-in or open TCP ports.
+        </p>
+        <div id="local-cli-controls">
+          <div class="cli-status">
+            <span id="local-cli-badge" class="cli-badge" data-tone="off">
+              Checking
+            </span>
+          </div>
+          <p id="local-cli-summary">Checking Chrome permission state…</p>
+          <div class="actions">
+            <button id="local-cli-enable" type="button" hidden>
+              Enable Local CLI
+            </button>
+            <button id="local-cli-resume" type="button" hidden>
+              Resume Local CLI
+            </button>
+            <button
+              id="local-cli-disable"
+              type="button"
+              class="secondary"
+              hidden
+            >
+              Disable Local CLI
+            </button>
+          </div>
+          <div class="cli-cmd-wrap">
+            <h2>Terminal setup command</h2>
+            <p>
+              Run this once in your terminal to register the local Native
+              Messaging host:
+            </p>
+            <div class="copy">
+              <code id="local-cli-init-cmd"
+                >npx @ventrilo-ai/browser-control init</code
+              >
+              <span class="copy-wrap">
+                <button
+                  type="button"
+                  class="secondary"
+                  command="--copy"
+                  commandfor="local-cli-init-cmd"
+                >
+                  Copy
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <p>
+              Your blocked sites and in-tab live indicator with its Stop button
+              remain active during local CLI sessions.
+            </p>
+          </div>
+        </div>
+        <p id="local-cli-feedback" class="cli-feedback" role="status"></p>
+        <p id="local-cli-error" class="cli-error" role="alert"></p>
+      </section>
+    </main>
+  </body>
+</html>

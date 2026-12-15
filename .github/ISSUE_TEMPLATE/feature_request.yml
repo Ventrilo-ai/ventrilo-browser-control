@@ -1,0 +1,14 @@
+name: Custom Flow / Feature Request
+description: Propose a new feature, integration, or reusable browser flow
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What workflow or capability would this unlock?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed design or flow steps

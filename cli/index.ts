@@ -1,0 +1,448 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+
+import { z } from 'zod';
+
+import { runVerifyCwsCli } from '../scripts/verify-cws.ts';
+import { formatPageResult, runInit, sendNativeAction } from './actions.ts';
+import { startLocalServer } from './local-server.ts';
+import { runMcpStdio } from './mcp-stdio.ts';
+import { startNativeHost } from './native-host.ts';
+import { uninstallNativeHostManifests } from './native-messaging.ts';
+import { runPair } from './pair.ts';
+import { readPackageMeta, resolvePackageRoot } from './paths.ts';
+import { runRemove } from './remove.ts';
+import { formatSetupSummary, runSetup } from './setup.ts';
+
+function printHelp(): void {
+  console.log(`Ventrilo Browser Control CLI
+
+Usage:
+  ventrilo-browser-control <command> [options]
+
+Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP ports):
+  init                                    Register Chrome Native Messaging host for the CWS / local extension
+  status                                  Show local Chrome Native Messaging bridge status
+  tabs                                    List open Chrome tabs as JSON
+  see <tab> [--mode image|text] [--out f] Capture a tab (default: image -> PNG file + view ID; or text)
+  click <view> <x> <y> [--out f]          Click pictured coordinates in a view
+  write <view> <x> <y> <text> [--out f]   Replace an editable field in a view
+  scroll <view> <x> <y> <dir> [--out f]   Scroll up|down|left|right at coordinates
+  open <url>                              Open a URL in a new background tab
+  navigate <tab> <url>                    Navigate an existing tab to a URL
+  close <tab...>                          Close one or more tab IDs
+  press-key <view> <x> <y> <key>          Press Enter|Escape|Backspace|Delete|Arrow* at coordinates
+  run-steps <view> <steps-json>           Execute 1-8 click/write/key steps in one view
+
+Local Loopback Server & MCP Commands (Miniflare 5 on http://127.0.0.1:47821):
+  setup       Extract the local Chrome extension, generate ~/.ventrilo/access-key, and print pinned MCP configs
+  start       Start the local Ventrilo server on http://127.0.0.1:47821
+  pair        Mint a 60-second one-time pairing link and open it in Chrome
+  mcp-stdio   Bridge stdio MCP clients to http://127.0.0.1:47821/mcp via OAuth 2.1
+  verify      Verify a Chrome Web Store CRX3 against an expected build ZIP
+  remove      Remove ~/.ventrilo local data, access key, Native Messaging manifests, and extracted extension
+
+Options:
+  --home <dir>            Override ~/.ventrilo state directory
+  --extension-dir <dir>   Override extracted extension directory
+  --mode <image|text>     Mode for \`see\` (default: image)
+  --out <file.png>        Output PNG path for image commands
+  --open                  Open extension folder after setup
+  --no-open               Do not open browser automatically during init or pair
+  --rotate-key            Regenerate ~/.ventrilo/access-key during setup
+  -v, --version           Print CLI version
+  -h, --help              Show this help message`);
+}
+
+const DIRECT_COMMANDS = [
+  'status',
+  'tabs',
+  'see',
+  'click',
+  'write',
+  'scroll',
+  'open',
+  'navigate',
+  'close',
+  'press-key',
+  'run-steps',
+] as const;
+
+type DirectCommand = (typeof DIRECT_COMMANDS)[number];
+
+const LIFECYCLE_COMMANDS = [
+  'init',
+  'native-host',
+  'setup',
+  'start',
+  'pair',
+  'mcp-stdio',
+  'remove',
+] as const;
+
+type LifecycleCommand = (typeof LIFECYCLE_COMMANDS)[number];
+
+const DIRECT_COMMAND_SET: ReadonlySet<string> = new Set(DIRECT_COMMANDS);
+const LIFECYCLE_COMMAND_SET: ReadonlySet<string> = new Set(LIFECYCLE_COMMANDS);
+
+type CliCommand =
+  | { readonly kind: 'direct'; readonly name: DirectCommand }
+  | { readonly kind: 'lifecycle'; readonly name: LifecycleCommand };
+
+function isDirectCommand(value: string): value is DirectCommand {
+  return DIRECT_COMMAND_SET.has(value);
+}
+
+function isLifecycleCommand(value: string): value is LifecycleCommand {
+  return LIFECYCLE_COMMAND_SET.has(value);
+}
+
+function resolveCommand(raw: string): CliCommand | null {
+  if (isDirectCommand(raw)) return { kind: 'direct', name: raw };
+  if (isLifecycleCommand(raw)) return { kind: 'lifecycle', name: raw };
+  return null;
+}
+
+function parseIntArg(raw: string | undefined, label: string): number {
+  const num = Number(raw);
+  if (raw === undefined || !Number.isInteger(num) || num < 0) {
+    throw new Error(`Invalid ${label}: expected a non-negative integer.`);
+  }
+  return num;
+}
+
+function parseNumberArg(raw: string | undefined, label: string): number {
+  const num = Number(raw);
+  if (raw === undefined || !Number.isFinite(num) || num < 0) {
+    throw new Error(`Invalid ${label}: expected a non-negative number.`);
+  }
+  return num;
+}
+
+async function runDirectAction(
+  command: DirectCommand,
+  positionals: readonly string[],
+  options: {
+    readonly homeDir?: string | undefined;
+    readonly mode?: string | undefined;
+    readonly out?: string | undefined;
+  },
+): Promise<void> {
+  const target = { homeDir: options.homeDir };
+  const formatOptions = { homeDir: options.homeDir };
+  switch (command) {
+    case 'status': {
+      const result = await sendNativeAction({ type: 'status' }, target);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'tabs': {
+      const result = await sendNativeAction({ type: 'tabs' }, target);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'see': {
+      const tab = parseIntArg(positionals[0], 'tab');
+      const mode = options.mode === 'text' ? 'text' : 'image';
+      const result = await sendNativeAction(
+        { type: 'see_page', tab, mode },
+        target,
+      );
+      const formatted =
+        mode === 'image'
+          ? await formatPageResult(result, options.out, formatOptions)
+          : result;
+      console.log(JSON.stringify(formatted, null, 2));
+      return;
+    }
+    case 'click': {
+      const view = z.uuid().parse(positionals[0]);
+      const x = parseNumberArg(positionals[1], 'x');
+      const y = parseNumberArg(positionals[2], 'y');
+      const result = await sendNativeAction(
+        { type: 'click', view, x, y },
+        target,
+      );
+      console.log(
+        JSON.stringify(
+          await formatPageResult(result, options.out, formatOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    case 'write': {
+      const view = z.uuid().parse(positionals[0]);
+      const x = parseNumberArg(positionals[1], 'x');
+      const y = parseNumberArg(positionals[2], 'y');
+      const text = positionals.slice(3).join(' ');
+      if (text === '') throw new Error('Usage: write <view> <x> <y> <text>');
+      const result = await sendNativeAction(
+        { type: 'write', view, x, y, text },
+        target,
+      );
+      console.log(
+        JSON.stringify(
+          await formatPageResult(result, options.out, formatOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    case 'scroll': {
+      const view = z.uuid().parse(positionals[0]);
+      const x = parseNumberArg(positionals[1], 'x');
+      const y = parseNumberArg(positionals[2], 'y');
+      const direction = z
+        .enum(['up', 'down', 'left', 'right'])
+        .parse(positionals[3]);
+      const result = await sendNativeAction(
+        { type: 'scroll', view, x, y, direction },
+        target,
+      );
+      console.log(
+        JSON.stringify(
+          await formatPageResult(result, options.out, formatOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    case 'open': {
+      const url = z.url().parse(positionals[0]);
+      const result = await sendNativeAction({ type: 'open_link', url }, target);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'navigate': {
+      const tab = parseIntArg(positionals[0], 'tab');
+      const url = z.url().parse(positionals[1]);
+      const result = await sendNativeAction(
+        { type: 'navigate_tab', tab, url },
+        target,
+      );
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'close': {
+      if (positionals.length === 0)
+        throw new Error('Usage: close <tab> [tab...]');
+      const tabs = positionals.map((raw) => parseIntArg(raw, 'tab'));
+      const result = await sendNativeAction(
+        { type: 'close_tabs', tabs },
+        target,
+      );
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'press-key': {
+      const view = z.uuid().parse(positionals[0]);
+      const x = parseNumberArg(positionals[1], 'x');
+      const y = parseNumberArg(positionals[2], 'y');
+      const key = z.string().min(1).parse(positionals[3]);
+      const result = await sendNativeAction(
+        { type: 'press_key', view, x, y, key },
+        target,
+      );
+      console.log(
+        JSON.stringify(
+          await formatPageResult(result, options.out, formatOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    case 'run-steps': {
+      const view = z.uuid().parse(positionals[0]);
+      const rawSteps = positionals[1];
+      if (rawSteps === undefined)
+        throw new Error('Usage: run-steps <view> <steps-json>');
+      const steps: unknown = JSON.parse(rawSteps);
+      const result = await sendNativeAction(
+        { type: 'run_steps', view, steps },
+        target,
+      );
+      console.log(
+        JSON.stringify(
+          await formatPageResult(result, options.out, formatOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+  }
+}
+
+async function run(): Promise<void> {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === undefined || command === '--help' || command === '-h') {
+    printHelp();
+    return;
+  }
+  if (command === '--version' || command === '-v') {
+    const pkg = await readPackageMeta(resolvePackageRoot());
+    console.log(`${pkg.name} ${pkg.version}`);
+    return;
+  }
+  if (command === 'verify') {
+    await runVerifyCwsCli(rest);
+    return;
+  }
+
+  const resolved = resolveCommand(command);
+  if (resolved === null) {
+    throw new Error(`Unknown command: ${command}. Run with --help for usage.`);
+  }
+
+  const { values, positionals } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      help: { type: 'boolean', short: 'h', default: false },
+      home: { type: 'string' },
+      'extension-dir': { type: 'string' },
+      mode: { type: 'string' },
+      out: { type: 'string' },
+      open: { type: 'boolean', default: false },
+      'no-open': { type: 'boolean', default: false },
+      'rotate-key': { type: 'boolean', default: false },
+      'skip-extension-check': { type: 'boolean', default: false },
+    },
+  });
+
+  if (values.help) {
+    printHelp();
+    return;
+  }
+
+  if (resolved.kind === 'direct') {
+    await runDirectAction(resolved.name, positionals, {
+      homeDir: values.home,
+      mode: values.mode,
+      out: values.out,
+    });
+    return;
+  }
+
+  switch (resolved.name) {
+    case 'init': {
+      const result = await runInit({
+        homeDir: values.home,
+        open: !values['no-open'],
+      });
+      const homeFlag =
+        values.home === undefined
+          ? ''
+          : ` --home ${JSON.stringify(values.home)}`;
+      console.log('Ventrilo local Native Messaging host installed.');
+      console.log(`  Launcher:  ${result.launcherPath}`);
+      console.log(`  IPC:       ${result.socketPath} (zero open TCP ports)`);
+      for (const path of result.manifestPaths) {
+        console.log(`  Manifest:  ${path}`);
+      }
+      console.log(`  Enable UI: ${result.enableUrl}`);
+      console.log('');
+      console.log('Next steps:');
+      console.log(
+        `  1. Enable Local CLI in Chrome: ${result.enableUrl}${result.opened ? ' (opened in browser)' : ''}`,
+      );
+      console.log(
+        `  2. Verify the connection:      npx @ventrilo-ai/browser-control tabs${homeFlag}`,
+      );
+      console.log(
+        `  3. Capture a tab:              npx @ventrilo-ai/browser-control see <tab>${homeFlag}`,
+      );
+      return;
+    }
+    case 'native-host': {
+      const host = await startNativeHost({ homeDir: values.home });
+      const stop = (): void => {
+        void host.close().finally(() => {
+          process.exit(0);
+        });
+      };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      process.stdin.once('end', stop);
+      await new Promise(() => undefined);
+      return;
+    }
+    case 'setup': {
+      const result = await runSetup({
+        homeDir: values.home,
+        extensionDir: values['extension-dir'],
+        open: values.open,
+        rotateKey: values['rotate-key'],
+      });
+      console.log(formatSetupSummary(result));
+      return;
+    }
+    case 'start': {
+      const server = await startLocalServer({
+        homeDir: values.home,
+        extensionDir: values['extension-dir'],
+        skipExtensionCheck: values['skip-extension-check'],
+      });
+      console.log(`Ventrilo local server listening at ${server.url}`);
+      console.log('Press Ctrl+C to stop.');
+      const stop = (): void => {
+        void server.stop().finally(() => {
+          process.exit(0);
+        });
+      };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      await new Promise(() => undefined);
+      return;
+    }
+    case 'pair': {
+      const result = await runPair({
+        homeDir: values.home,
+        open: !values['no-open'],
+      });
+      console.log(`One-time pairing link (valid 60s): ${result.url}`);
+      if (!result.opened && !values['no-open']) {
+        console.log('Open the URL above in Chrome to finish signing in.');
+      }
+      return;
+    }
+    case 'mcp-stdio': {
+      await runMcpStdio({
+        homeDir: values.home,
+        extensionDir: values['extension-dir'],
+        skipExtensionCheck: values['skip-extension-check'],
+      });
+      return;
+    }
+    case 'remove': {
+      const manifests = await uninstallNativeHostManifests({
+        homeDir: values.home,
+      });
+      const result = await runRemove({ homeDir: values.home });
+      const dirStatus = result.removedParentDir
+        ? `Removed ${result.removedDir}`
+        : `Cleaned Ventrilo files in ${result.removedDir} (kept directory because non-Ventrilo files remain or directory was absent)`;
+      const manifestStatus =
+        manifests.removedManifestPaths.length > 0
+          ? ` and ${String(manifests.removedManifestPaths.length)} matching Native Messaging manifest(s)`
+          : '';
+      console.log(`${dirStatus}${manifestStatus}.`);
+      console.log(
+        'Also remove the unpacked Ventrilo extension from chrome://extensions if installed.',
+      );
+      return;
+    }
+  }
+}
+
+try {
+  await run();
+} catch (cause: unknown) {
+  console.error(cause instanceof Error ? cause.message : String(cause));
+  process.exitCode = 1;
+}

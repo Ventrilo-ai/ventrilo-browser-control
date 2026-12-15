@@ -1,0 +1,148 @@
+name: Release CLI (@ventrilo-ai/browser-control)
+
+on:
+  push:
+    tags:
+      - 'cli-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    name: Build, Smoke-Test & Pack CLI Tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      dist_tag: ${{ steps.pack.outputs.dist_tag }}
+      node_version: ${{ steps.pack.outputs.node_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify SemVer tag is on main
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#cli-v}"
+          SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?$'
+          if [[ "${TAG}" != cli-v* ]] || [[ ! "${VERSION}" =~ ${SEMVER_RE} ]]; then
+            echo "::error::Invalid SemVer CLI release tag: ${TAG}"
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm check:hygiene
+      - run: node scripts/build-cli-package.ts --version "${VERSION}"
+      - name: Pack exact tarball and record SHA-256
+        id: pack
+        run: |
+          mkdir -p dist/pack
+          (cd dist/npm && npm pack --pack-destination ../pack)
+          mapfile -t TARBALLS < <(find dist/pack -maxdepth 1 -type f -name '*.tgz')
+          if [ "${#TARBALLS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one packed tarball in dist/pack, found ${#TARBALLS[@]}."
+            exit 1
+          fi
+          TARBALL_NAME="$(basename "${TARBALLS[0]}")"
+          if [[ ! "${TARBALL_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$ ]]; then
+            echo "::error::Unexpected tarball filename: ${TARBALL_NAME}"
+            exit 1
+          fi
+          (cd dist/pack && sha256sum "${TARBALL_NAME}" > SHA256SUMS.txt)
+          TARBALL_SHA256="$(awk '{print $1}' dist/pack/SHA256SUMS.txt)"
+          DIST_TAG="latest"
+          if [[ "${VERSION}" == *-* ]]; then
+            DIST_TAG="next"
+          fi
+          NODE_VERSION="$(tr -d '[:space:]' < .node-version)"
+          if [[ ! "${NODE_VERSION}" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::Unexpected .node-version value: ${NODE_VERSION}"
+            exit 1
+          fi
+          cat dist/pack/SHA256SUMS.txt
+          {
+            echo "tarball=${TARBALL_NAME}"
+            echo "sha256=${TARBALL_SHA256}"
+            echo "dist_tag=${DIST_TAG}"
+            echo "node_version=${NODE_VERSION}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Smoke-test exact packed tarball
+        env:
+          TARBALL_NAME: ${{ steps.pack.outputs.tarball }}
+        run:
+          node scripts/smoke-npm-package.ts --tarball
+          "dist/pack/${TARBALL_NAME}"
+      - name: Upload packed CLI tarball artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-package-tarball
+          path: |
+            dist/pack/*.tgz
+            dist/pack/SHA256SUMS.txt
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish via npm Trusted Publishing (OIDC)
+    needs: build-and-smoke
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.build-and-smoke.outputs.node_version }}
+          registry-url: 'https://registry.npmjs.org'
+      - name: Download packed CLI tarball artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-package-tarball
+          path: dist/pack
+      - name:
+          Verify tarball SHA-256 and publish via npm Trusted Publishing (OIDC +
+          Provenance)
+        env:
+          TARBALL_NAME: ${{ needs.build-and-smoke.outputs.tarball }}
+          EXPECTED_SHA256: ${{ needs.build-and-smoke.outputs.sha256 }}
+          DIST_TAG: ${{ needs.build-and-smoke.outputs.dist_tag }}
+        run: |
+          if [[ ! "${TARBALL_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$ ]]; then
+            echo "::error::Invalid tarball filename from build job."
+            exit 1
+          fi
+          if [[ ! "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 checksum from build job."
+            exit 1
+          fi
+          if [ "${DIST_TAG}" != "latest" ] && [ "${DIST_TAG}" != "next" ]; then
+            echo "::error::Invalid npm dist-tag from build job: ${DIST_TAG}"
+            exit 1
+          fi
+          TARBALL_PATH="dist/pack/${TARBALL_NAME}"
+          if [ ! -f "${TARBALL_PATH}" ] || [ -L "${TARBALL_PATH}" ]; then
+            echo "::error::Missing or non-regular tarball at ${TARBALL_PATH}."
+            exit 1
+          fi
+          (cd dist/pack && sha256sum -c SHA256SUMS.txt)
+          ACTUAL_SHA256="$(sha256sum "${TARBALL_PATH}" | awk '{print $1}')"
+          if [ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]; then
+            echo "::error::Tarball SHA-256 mismatch: expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}."
+            exit 1
+          fi
+          npm publish "./${TARBALL_PATH}" --access public --provenance --tag "${DIST_TAG}"

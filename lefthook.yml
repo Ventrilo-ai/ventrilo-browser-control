@@ -1,0 +1,10 @@
+pre-commit:
+  commands:
+    formatting:
+      glob: '*.{ts,js,mjs,cjs,json,jsonc,md,yml,yaml}'
+      run: pnpm exec prettier --check {staged_files}
+
+pre-push:
+  commands:
+    check:
+      run: pnpm check && pnpm check:hygiene

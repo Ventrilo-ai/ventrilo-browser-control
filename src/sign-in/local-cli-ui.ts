@@ -1,0 +1,344 @@
+/**
+ * Shared browser-safe controller for both the no-login hosted `/local-cli` page
+ * and the extension-bundled `local-cli.html` fallback page.
+ */
+import type {
+  LocalCliActionOutcome,
+  LocalCliStatus,
+} from './local-cli-contracts.ts';
+
+export interface LocalCliControlsCopy {
+  readonly disabledSummary: string;
+  readonly stoppedSummary: string;
+  readonly connectedSummary: string;
+  readonly waitingSummary: string;
+  readonly enabledWithoutHostAnnouncement: string;
+  readonly missingResponseError: string;
+}
+
+export interface LocalCliControlsTransport {
+  readonly loadStatus: () => Promise<LocalCliStatus | null>;
+  /** Called synchronously inside the click handler to preserve Chrome user gesture. */
+  readonly onEnable: () => Promise<LocalCliActionOutcome | null>;
+  readonly onResume: () => Promise<LocalCliActionOutcome | null>;
+  readonly onDisable: () => Promise<LocalCliActionOutcome | null>;
+  readonly copy: LocalCliControlsCopy;
+  readonly subscribe?: (refresh: (announceChange: boolean) => void) => void;
+  readonly onInitialStatus?: (
+    status: LocalCliStatus | null,
+    buttons: { readonly enableButton: HTMLButtonElement },
+  ) => void;
+}
+
+// Accessible copy button with Invoker Commands (`command="--copy"` + `commandfor`)
+// and a single fallback listener when CommandEvent is unavailable.
+const copyTimers = new WeakMap<HTMLButtonElement, number>();
+let lastCopyAnnouncement = '';
+
+function reportCopy(button: HTMLButtonElement, ok: boolean): void {
+  const bubble = button.nextElementSibling;
+  const existing = copyTimers.get(button);
+  if (existing !== undefined) clearTimeout(existing);
+  button.removeAttribute('data-copied');
+  button.removeAttribute('data-failed');
+  let message = ok ? 'Copied' : 'Copy failed';
+  if (message === lastCopyAnnouncement) message += '\u00A0';
+  lastCopyAnnouncement = message;
+  if (bubble instanceof HTMLElement) bubble.textContent = '';
+  button.getBoundingClientRect();
+  button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+  requestAnimationFrame(() => {
+    if (bubble instanceof HTMLElement) bubble.textContent = message;
+  });
+  const timer = window.setTimeout(() => {
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+    if (bubble instanceof HTMLElement) bubble.textContent = '';
+  }, 2_000);
+  copyTimers.set(button, timer);
+}
+
+async function copyTarget(
+  button: HTMLButtonElement,
+  target: HTMLElement,
+): Promise<void> {
+  const text = target.innerText.trim();
+  if (text === '') return;
+  try {
+    await navigator.clipboard.writeText(text);
+    reportCopy(button, true);
+  } catch {
+    reportCopy(button, false);
+  }
+}
+
+export function wireCopyCommands(): void {
+  if ('CommandEvent' in window) {
+    document.addEventListener(
+      'command',
+      (event) => {
+        const command: unknown = Reflect.get(event, 'command');
+        const source: unknown = Reflect.get(event, 'source');
+        if (
+          command === '--copy' &&
+          source instanceof HTMLButtonElement &&
+          event.target instanceof HTMLElement
+        ) {
+          void copyTarget(source, event.target);
+        }
+      },
+      true,
+    );
+    return;
+  }
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest('button[command="--copy"]');
+    if (!(button instanceof HTMLButtonElement)) return;
+    const targetId = button.getAttribute('commandfor');
+    if (targetId === null || targetId === '') return;
+    const target = document.getElementById(targetId);
+    if (target instanceof HTMLElement) void copyTarget(button, target);
+  });
+}
+
+function describeStatus(
+  status: LocalCliStatus,
+  copy: LocalCliControlsCopy,
+): {
+  readonly badgeText: string;
+  readonly tone: string;
+  readonly summary: string;
+} {
+  const { granted, optional, connected, stopped } = status;
+  let badgeText = 'Disabled';
+  let tone = 'off';
+  let summary = copy.disabledSummary;
+  if (granted && stopped) {
+    badgeText = 'Stopped in Chrome';
+    tone = 'warn';
+    summary = copy.stoppedSummary;
+  } else if (granted && connected) {
+    badgeText = 'Enabled & connected';
+    tone = 'on';
+    summary = copy.connectedSummary;
+  } else if (granted) {
+    badgeText = 'Enabled (waiting for local host)';
+    tone = 'warn';
+    summary = copy.waitingSummary;
+  }
+  if (!optional && granted) {
+    summary +=
+      ' (Built-in permission on the unpacked local developer extension.)';
+  }
+  return { badgeText, tone, summary };
+}
+
+export function mountLocalCliControls(
+  transport: LocalCliControlsTransport,
+): void {
+  wireCopyCommands();
+
+  const checking = document.getElementById('local-cli-checking');
+  const installSection = document.getElementById('local-cli-install');
+  const controlsSection = document.getElementById('local-cli-controls');
+  const badge = document.getElementById('local-cli-badge');
+  const summary = document.getElementById('local-cli-summary');
+  const enableRaw = document.getElementById('local-cli-enable');
+  const resumeRaw = document.getElementById('local-cli-resume');
+  const disableRaw = document.getElementById('local-cli-disable');
+  const feedback = document.getElementById('local-cli-feedback');
+  const errorBox = document.getElementById('local-cli-error');
+
+  if (
+    !(enableRaw instanceof HTMLButtonElement) ||
+    !(resumeRaw instanceof HTMLButtonElement) ||
+    !(disableRaw instanceof HTMLButtonElement)
+  ) {
+    return;
+  }
+  const enableButton = enableRaw;
+  const resumeButton = resumeRaw;
+  const disableButton = disableRaw;
+
+  let busy = false;
+  let current: LocalCliStatus | null = null;
+  let lastAnnouncement = '';
+  let lastErrorAnnouncement = '';
+  let refreshSeq = 0;
+
+  function announce(message: string): void {
+    if (feedback === null) return;
+    let next = message;
+    if (next !== '' && next === lastAnnouncement) next += '\u00A0';
+    lastAnnouncement = next;
+    feedback.textContent = next;
+  }
+
+  function showError(message: string): void {
+    if (errorBox === null) return;
+    let next = message;
+    if (next !== '' && next === lastErrorAnnouncement) next += '\u00A0';
+    if (next !== '') lastErrorAnnouncement = next;
+    errorBox.textContent = next;
+  }
+
+  function render(): void {
+    if (checking !== null) checking.hidden = true;
+    if (current === null) {
+      if (installSection !== null) installSection.hidden = false;
+      if (controlsSection !== null) controlsSection.hidden = true;
+      return;
+    }
+    if (installSection !== null) installSection.hidden = true;
+    if (controlsSection !== null) controlsSection.hidden = false;
+
+    const view = describeStatus(current, transport.copy);
+    if (badge !== null) {
+      badge.textContent = view.badgeText;
+      badge.dataset['tone'] = view.tone;
+    }
+    if (summary !== null) summary.textContent = view.summary;
+
+    enableButton.hidden = current.granted;
+    resumeButton.hidden = !(current.granted && current.stopped);
+    disableButton.hidden = !(current.granted && current.optional);
+    enableButton.disabled = busy;
+    resumeButton.disabled = busy;
+    disableButton.disabled = busy;
+  }
+
+  async function refreshStatus(
+    announceChange = false,
+    options: { readonly clearError?: boolean } = {},
+  ): Promise<void> {
+    const seq = ++refreshSeq;
+    const clearError = options.clearError ?? true;
+    let loaded: LocalCliStatus | null;
+    try {
+      loaded = await transport.loadStatus();
+    } catch (cause: unknown) {
+      if (seq !== refreshSeq) return;
+      if (checking !== null) checking.hidden = true;
+      if (current === null) {
+        if (badge !== null) {
+          badge.textContent = 'Unavailable';
+          badge.dataset['tone'] = 'warn';
+        }
+        if (summary !== null) {
+          summary.textContent = 'Could not check Chrome permission state.';
+        }
+      }
+      showError(
+        cause instanceof Error
+          ? cause.message
+          : transport.copy.missingResponseError,
+      );
+      return;
+    }
+    if (seq !== refreshSeq) return;
+    current = loaded;
+    if (clearError && current !== null) showError('');
+    render();
+    if (announceChange && current !== null) {
+      let text = 'Local CLI access is disabled.';
+      if (current.granted) {
+        text = current.stopped
+          ? 'Local CLI is currently stopped in Chrome.'
+          : 'Local CLI access is enabled.';
+      }
+      announce(text);
+    }
+  }
+
+  function handleOutcome(outcome: LocalCliActionOutcome | null): boolean {
+    if (outcome === null) {
+      showError(transport.copy.missingResponseError);
+      return true;
+    }
+    switch (outcome.status) {
+      case 'enabled':
+        announce(
+          outcome.connected
+            ? 'Local CLI enabled and connected.'
+            : transport.copy.enabledWithoutHostAnnouncement,
+        );
+        return false;
+      case 'disabled':
+        announce('Local CLI disabled and disconnected.');
+        return false;
+      case 'denied':
+        announce(
+          'Chrome permission prompt was dismissed. Local CLI stays off.',
+        );
+        return false;
+      case 'required':
+        announce(
+          'Local CLI permission is built into the unpacked local extension and cannot be disabled here.',
+        );
+        return false;
+      case 'opened-extension-page':
+        announce(
+          'Opened the Ventrilo extension confirmation tab. Click Enable Local CLI there to approve Chrome’s permission prompt, then return here.',
+        );
+        return false;
+      case 'failed':
+        showError(
+          outcome.error ?? 'Could not update Local CLI access. Try again.',
+        );
+        return true;
+    }
+  }
+
+  function runAction(
+    action: () => Promise<LocalCliActionOutcome | null>,
+  ): void {
+    if (busy) return;
+    busy = true;
+    showError('');
+    render();
+    // Invoke `action()` synchronously on this click tick before awaiting so
+    // `chrome.permissions.request()` retains Chrome's user gesture.
+    void action()
+      .then(async (outcome) => {
+        const errored = handleOutcome(outcome);
+        await refreshStatus(false, { clearError: !errored });
+      })
+      .catch((cause: unknown) => {
+        showError(
+          cause instanceof Error
+            ? cause.message
+            : 'Could not update Local CLI access. Try again.',
+        );
+      })
+      .finally(() => {
+        busy = false;
+        render();
+      });
+  }
+
+  enableButton.addEventListener('click', () => {
+    runAction(transport.onEnable);
+  });
+  resumeButton.addEventListener('click', () => {
+    runAction(transport.onResume);
+  });
+  disableButton.addEventListener('click', () => {
+    runAction(transport.onDisable);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshStatus(false);
+  });
+  window.addEventListener('focus', () => {
+    void refreshStatus(false);
+  });
+
+  transport.subscribe?.((announceChange) => {
+    void refreshStatus(announceChange);
+  });
+
+  void refreshStatus(false).then(() => {
+    transport.onInitialStatus?.(current, { enableButton });
+  });
+}
