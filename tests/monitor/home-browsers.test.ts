@@ -170,11 +170,9 @@ void describe('Monitor Home setup checklist and browser availability UX', () => 
       assert.match(html, /<bdi>person@example\.com<\/bdi>/u);
       assert.match(html, /Chrome extension/u);
       assert.match(html, /Not connected on any browser/u);
-      assert.match(
-        html,
-        new RegExp(
+      assert.ok(
+        html.includes(
           `<a class="button primary setup-cta" href="${storeUrl}" target="_blank" rel="noreferrer">Install extension`,
-          'u',
         ),
       );
       assert.match(
@@ -215,11 +213,9 @@ void describe('Monitor Home setup checklist and browser availability UX', () => 
       html,
       /Work Chrome is offline\. Ventrilo couldn’t detect the extension here/u,
     );
-    assert.match(
-      html,
-      new RegExp(
+    assert.ok(
+      html.includes(
         `<a class="button primary setup-cta" href="${storeUrl}" target="_blank" rel="noreferrer">Install extension`,
-        'u',
       ),
     );
     assert.match(html, />Browsers<\/button>/u);
@@ -288,11 +284,9 @@ void describe('Monitor Home setup checklist and browser availability UX', () => 
       'banner container should not wrap interactive controls in role="status"',
     );
     assert.match(noneHtml, /Set up Chrome for browser tasks/u);
-    assert.match(
-      noneHtml,
-      new RegExp(
+    assert.ok(
+      noneHtml.includes(
         `href="${storeUrl}" target="_blank" rel="noreferrer">Install extension`,
-        'u',
       ),
     );
     assert.match(noneHtml, /aria-expanded="false"/u);
@@ -342,11 +336,9 @@ void describe('Monitor Home setup checklist and browser availability UX', () => 
     );
     assert.match(withUrlEmpty, /No browser connected/u);
     assert.doesNotMatch(withUrlEmpty, /Not installed/u);
-    assert.match(
-      withUrlEmpty,
-      new RegExp(
+    assert.ok(
+      withUrlEmpty.includes(
         `href="${storeUrl}" target="_blank" rel="noreferrer">Install extension`,
-        'u',
       ),
     );
     assert.match(
