@@ -53,7 +53,6 @@ async function readPdf(
   const timeout = remaining();
   const task = getDocument({
     data,
-    isEvalSupported: false,
     useWasm: false,
     maxImageSize: 8_000_000,
     disableFontFace: true,
