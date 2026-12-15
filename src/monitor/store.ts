@@ -3121,10 +3121,13 @@ export class MonitorStore {
   /** The oldest timestamp `expire` would act on, or null when nothing is kept. */
   oldest(): number | null {
     const time = z.object({ at: integer.nullable() });
+    // workerd allows five terms in a compound SELECT, so two of the six nest.
     const metadata = time.parse(
       this.#one(`SELECT MIN(at) AS at FROM (
-        SELECT MIN(at) AS at FROM cloud_monitor_v1_requests
-        UNION ALL SELECT MIN(observed_at) FROM cloud_monitor_v1_images
+        SELECT at FROM (
+          SELECT MIN(at) AS at FROM cloud_monitor_v1_requests
+          UNION ALL SELECT MIN(observed_at) FROM cloud_monitor_v1_images
+        )
         UNION ALL SELECT MIN(last_at) FROM cloud_monitor_v1_chats
         UNION ALL SELECT MIN(last_seen) FROM cloud_monitor_v1_browsers
         UNION ALL SELECT MIN(deleted_at) FROM cloud_monitor_v1_deleted_requests

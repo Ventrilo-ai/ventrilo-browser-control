@@ -2121,7 +2121,9 @@ void it('serves constant public sign-in assets without checking the account fenc
   server.markDeleted(displayedAccount);
   const checks = server.deletionChecks();
   for (const path of [
-    '/assets/hero-bg.jpg',
+    '/assets/icon-copy.svg',
+    '/assets/icon-sign-out.svg',
+    '/assets/mark-ventrilo.svg',
     '/assets/Inter-Regular.woff2',
     '/assets/Inter-Medium.woff2',
     '/assets/Inter-SemiBold.woff2',
@@ -2129,14 +2131,13 @@ void it('serves constant public sign-in assets without checking the account fenc
     '/assets/mark-google.svg',
     '/assets/sign-in-openai-blossom.svg',
     '/assets/Inter-LICENSE.txt',
-    '/assets/setup-claude-continue.jpg',
-    '/assets/setup-claude-add.jpg',
-    '/assets/setup-claude-connect.jpg',
-    '/assets/setup-claude-approve.jpg',
-    '/assets/setup-chatgpt-add-menu.jpg',
-    '/assets/setup-chatgpt-form.jpg',
-    '/assets/setup-chatgpt-continue.jpg',
-    '/assets/setup-chatgpt-approve.jpg',
+    '/assets/guide-claude-continue.jpg',
+    '/assets/guide-claude-add.jpg',
+    '/assets/guide-claude-connect.jpg',
+    '/assets/guide-chatgpt-open.jpg',
+    '/assets/guide-chatgpt-add.jpg',
+    '/assets/guide-chatgpt-form.jpg',
+    '/assets/guide-chatgpt-continue.jpg',
   ]) {
     const response = await server.fetch(path, { headers: { Cookie: session } });
     assert.equal(response.status, 200);

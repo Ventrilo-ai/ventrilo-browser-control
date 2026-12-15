@@ -46,21 +46,22 @@ import {
   type AppGrantState,
   type ConnectedAppCheck,
 } from './connected-apps.ts';
-import heroBg from './assets/hero-bg.jpg';
+import iconCopy from './assets/icon-copy.svg';
+import iconSignOut from './assets/icon-sign-out.svg';
 import interMedium from './assets/Inter-Medium.woff2';
 import interRegular from './assets/Inter-Regular.woff2';
 import interSemiBold from './assets/Inter-SemiBold.woff2';
-import setupChatgptAddMenu from './assets/setup-chatgpt-add-menu.jpg';
-import setupChatgptApprove from './assets/setup-chatgpt-approve.jpg';
-import setupChatgptContinue from './assets/setup-chatgpt-continue.jpg';
-import setupChatgptForm from './assets/setup-chatgpt-form.jpg';
-import setupClaudeAdd from './assets/setup-claude-add.jpg';
-import setupClaudeApprove from './assets/setup-claude-approve.jpg';
-import setupClaudeConnect from './assets/setup-claude-connect.jpg';
-import setupClaudeContinue from './assets/setup-claude-continue.jpg';
+import guideChatgptAdd from './assets/guide-chatgpt-add.jpg';
+import guideChatgptContinue from './assets/guide-chatgpt-continue.jpg';
+import guideChatgptForm from './assets/guide-chatgpt-form.jpg';
+import guideChatgptOpen from './assets/guide-chatgpt-open.jpg';
+import guideClaudeAdd from './assets/guide-claude-add.jpg';
+import guideClaudeConnect from './assets/guide-claude-connect.jpg';
+import guideClaudeContinue from './assets/guide-claude-continue.jpg';
 import interLicense from './assets/Inter-LICENSE.txt';
 import markClaude from './assets/mark-claude.svg';
 import markGoogle from './assets/mark-google.svg';
+import markVentrilo from './assets/mark-ventrilo.svg';
 import signInBlossom from './assets/sign-in-openai-blossom.svg';
 import wordmark from './assets/wordmark.svg';
 import {
@@ -409,7 +410,8 @@ const verifyFirebaseIdToken = createFirebaseVerifier({
 const assets: Readonly<
   Record<string, { readonly body: ArrayBuffer | string; readonly type: string }>
 > = {
-  '/assets/hero-bg.jpg': { body: heroBg, type: 'image/jpeg' },
+  '/assets/icon-copy.svg': { body: iconCopy, type: 'image/svg+xml' },
+  '/assets/icon-sign-out.svg': { body: iconSignOut, type: 'image/svg+xml' },
   '/assets/Inter-LICENSE.txt': {
     body: interLicense,
     type: 'text/plain; charset=utf-8',
@@ -426,33 +428,30 @@ const assets: Readonly<
   },
   '/assets/mark-claude.svg': { body: markClaude, type: 'image/svg+xml' },
   '/assets/mark-google.svg': { body: markGoogle, type: 'image/svg+xml' },
-  '/assets/setup-claude-continue.jpg': {
-    body: setupClaudeContinue,
+  '/assets/mark-ventrilo.svg': { body: markVentrilo, type: 'image/svg+xml' },
+  '/assets/guide-claude-continue.jpg': {
+    body: guideClaudeContinue,
     type: 'image/jpeg',
   },
-  '/assets/setup-claude-add.jpg': { body: setupClaudeAdd, type: 'image/jpeg' },
-  '/assets/setup-claude-connect.jpg': {
-    body: setupClaudeConnect,
+  '/assets/guide-claude-add.jpg': { body: guideClaudeAdd, type: 'image/jpeg' },
+  '/assets/guide-claude-connect.jpg': {
+    body: guideClaudeConnect,
     type: 'image/jpeg',
   },
-  '/assets/setup-claude-approve.jpg': {
-    body: setupClaudeApprove,
+  '/assets/guide-chatgpt-open.jpg': {
+    body: guideChatgptOpen,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-add-menu.jpg': {
-    body: setupChatgptAddMenu,
+  '/assets/guide-chatgpt-add.jpg': {
+    body: guideChatgptAdd,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-form.jpg': {
-    body: setupChatgptForm,
+  '/assets/guide-chatgpt-form.jpg': {
+    body: guideChatgptForm,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-continue.jpg': {
-    body: setupChatgptContinue,
-    type: 'image/jpeg',
-  },
-  '/assets/setup-chatgpt-approve.jpg': {
-    body: setupChatgptApprove,
+  '/assets/guide-chatgpt-continue.jpg': {
+    body: guideChatgptContinue,
     type: 'image/jpeg',
   },
 };
