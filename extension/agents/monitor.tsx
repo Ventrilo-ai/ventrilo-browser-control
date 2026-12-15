@@ -497,8 +497,6 @@ function Home({
 }): ReactElement {
   const entry = { state, store, now, onWatch };
   const title = useRef<HTMLHeadingElement>(null);
-  // Setup cards shown on this visit turn into the first task once all are done.
-  const [sawSetup, setSawSetup] = useState(false);
   const focusHome = (): void => {
     title.current?.focus();
   };
@@ -541,13 +539,13 @@ function Home({
     else if (checklist.ready)
       body = (
         <FirstTask
-          finishedSetup={sawSetup && checklist.rows[2].status === 'ready'}
+          connectedApps={connectedApps}
+          embedded={externalSetup}
           onOpenAccess={onOpenAccess}
           onFocusLost={focusHome}
         />
       );
-    else {
-      if (!sawSetup) setSawSetup(true);
+    else
       body = (
         <SetupChecklist
           model={checklist}
@@ -557,7 +555,6 @@ function Home({
           onFocusLost={focusHome}
         />
       );
-    }
   } else
     body = (
       <>
@@ -884,8 +881,8 @@ export function Monitor({
     async function readApps(): Promise<void> {
       const result = await store.readConnectedApps(true);
       show({ kind: 'loaded', ...result });
-      // With Chrome still offline the checklist stays visible and shows app names.
-      if (current && browserUnavailable && result.connected) {
+      // Home names the connected app. Until then it only says one is connected.
+      if (current && result.connected) {
         const { apps } = await store.readConnectedApps();
         show({ kind: 'loaded', connected: true, apps });
       }
@@ -898,13 +895,7 @@ export function Monitor({
     return () => {
       current = false;
     };
-  }, [
-    wantConnectedApps,
-    store,
-    appsRevision,
-    appConnectionsRevision,
-    browserUnavailable,
-  ]);
+  }, [wantConnectedApps, store, appsRevision, appConnectionsRevision]);
 
   useEffect(() => {
     if (!wantConnectedApps) return;

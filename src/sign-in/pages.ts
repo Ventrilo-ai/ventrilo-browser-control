@@ -5,8 +5,10 @@ import tokens from '../../dist/setup/tokens.css.txt';
 import localCliCss from '../../dist/setup/local-cli.css.txt';
 import {
   appSetupGuidesPath,
+  appStartUrls,
   browserUninstallPath,
   parseExtensionOriginId,
+  starterPrompts,
 } from '../monitor/index.ts';
 import { localCliPath } from './local-cli-contracts.ts';
 import {
@@ -166,6 +168,19 @@ li[aria-current] .walk-title{color:var(--color-text);font-weight:600}
 .walk-count{color:var(--color-subtle);font-size:var(--text-sm)}
 .walk-nav button,.walk-nav a.button{padding:var(--space-6) var(--space-20);font-size:var(--text-base)}
 @media (max-width:820px){.walk{grid-template-columns:minmax(0,1fr);gap:var(--space-20)}.walk-shot{height:auto}.walk-shot img{max-height:none}}
+.connected h1:focus{outline:none}
+.connected h2{margin:var(--space-24) 0 var(--space-12);font-size:var(--text-sm);line-height:var(--leading-sm);letter-spacing:0}
+.connected .copy{padding-block:var(--space-10)}
+.connected .actions{margin:var(--space-24) 0 0}
+.connected-art{display:flex;align-items:center;justify-content:center;gap:var(--space-8);margin-bottom:var(--space-24)}
+.connected-art span{width:48px;height:48px;border:1px solid var(--color-border);border-radius:var(--radius-lg);background:#fff center/26px no-repeat}
+.connected-art [data-mark=Claude]{background-image:url(/assets/mark-claude.svg)}
+.connected-art [data-mark=ChatGPT]{background-image:url(/assets/sign-in-openai-blossom.svg);background-size:52px}
+/* The wordmark's first 22px are the logo. */
+.connected-art [data-mark=Ventrilo]{display:grid;place-items:center;background:var(--color-action)}
+.connected-art [data-mark=Ventrilo]::before{content:"";width:22px;height:26px;background:var(--color-on-action);mask:url(/assets/wordmark.svg) left/auto 26px no-repeat}
+.connected-art i{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--color-accent);color:#fff;font:600 12px/1 var(--font-ui)}
+.connected-art i::before{content:"\\2713"}
 .warn{color:var(--color-warning)}
 button.link{background:none;border:0;color:var(--color-text);padding:0;font-size:var(--text-sm);text-decoration:underline}
 footer{text-align:center}
@@ -663,6 +678,31 @@ function walkthrough(app: string, steps: readonly AppStep[]): string {
 <div class="walk-view">${shots}<div class="walk-nav"><span class="walk-progress" aria-hidden="true">${progress}</span><span class="walk-count" role="status">Step 1 of ${total}</span><button type="button" class="secondary walk-back" disabled>Back</button><button type="button" class="walk-next">Next</button><a class="button walk-done" href="/monitor/" hidden>I’m done</a></div></div></div>`;
 }
 
+/**
+ * Replaces the guide once a new app has used its access. `redirectHost` is the
+ * verified host that received the grant; null covers every other app.
+ */
+function connectedPanel(
+  app: 'Claude' | 'ChatGPT' | null,
+  redirectHost: string | null,
+): string {
+  const id = `connected-${app?.toLowerCase() ?? 'other'}`;
+  const startUrl = app === null ? undefined : appStartUrls[app];
+  const prompts = starterPrompts
+    .map(
+      (prompt, index) =>
+        `<div class="copy"><code id="${id}-${String(index)}">${escape(prompt)}</code><button class="secondary" type="button" data-copy="${id}-${String(index)}">Copy</button></div>`,
+    )
+    .join('');
+  return `<section class="connected" data-connected="${redirectHost ?? ''}" aria-labelledby="${id}" hidden>
+${app === null ? '' : `<div class="connected-art" aria-hidden="true"><span data-mark="${app}"></span><i></i><span data-mark="Ventrilo"></span></div>`}
+<h1 id="${id}" tabindex="-1">Ventrilo is connected${app === null ? '' : ` to ${app}`}</h1>
+<p>${app ?? 'Your AI app'} can now see and use pages in your browser when you ask it to. You can close this tab.</p>
+<h2>Try one in ${app ?? 'your AI app'}</h2>
+${prompts}
+<div class="actions"><a class="button${startUrl === undefined ? '' : ' secondary'}" href="/monitor/">Open Monitor</a>${startUrl === undefined ? '' : `<a class="button" href="${startUrl}" target="_blank" rel="noopener">Start in ${app ?? ''}</a>`}</div></section>`;
+}
+
 function localAppsSection(mcpUrl: string, hidden: boolean): string {
   return `<section id="setup-apps" aria-labelledby="setup-apps-title"${hidden ? ' hidden' : ''}><div class="apps-head"><h1 id="setup-apps-title" tabindex="-1">Connect a local AI app</h1><a href="/monitor/">Open Monitor</a></div>
 <p>This Ventrilo server is running locally on loopback. Web apps like claude.ai and chatgpt.com cannot reach <code>127.0.0.1</code>; connect desktop or terminal MCP clients using the URL below or the configuration printed by <code>setup</code>.</p>
@@ -802,7 +842,10 @@ ${walkthrough('chatgpt', [
       height: 788,
     },
   },
-])}</section></div>
+])}</section>
+${connectedPanel('Claude', 'claude.ai')}
+${connectedPanel('ChatGPT', 'chatgpt.com')}
+${connectedPanel(null, null)}</div>
 <footer>${email === null ? '' : `<p>Signed in as ${escape(email)}.</p>`}${signOutForm(browser === undefined ? appSetupGuidesPath : undefined)}</footer>`,
     (browser === undefined ? '' : browser.meta + browserSetupScriptTag) +
       '<script type="module" src="/setup/page.js"></script>',

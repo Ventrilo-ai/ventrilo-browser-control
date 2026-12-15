@@ -78,4 +78,52 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     );
   });
 }
+// Swap the guide for the connected panel once a new app has used its access.
+// The Monitor's live channel says when something changed. The grant list can
+// trail a new connection by a minute, so each signal is followed by a few reads.
+const guide = document.getElementById('setup-apps');
+const panels = [...document.querySelectorAll('[data-connected]')];
+if (panels.length > 0) {
+  const usedApps = async () => {
+    const response = await fetch('/monitor/connected-apps', { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('Connected apps could not load (' + response.status + ').');
+    return (await response.json()).apps.filter((app) => !app.revoked && app.lastUsedAt !== null);
+  };
+  const known = usedApps().then((apps) => new Set(apps.map((app) => app.id)));
+  let reading = false;
+  known.catch(console.warn);
+  let readsLeft = 0;
+  let timer;
+  const check = async () => {
+    clearTimeout(timer);
+    if (reading || document.hidden || guide.hidden) return;
+    reading = true;
+    try {
+      const before = await known;
+      const app = (await usedApps()).find(({ id }) => !before.has(id));
+      if (app) {
+        const panel = panels.find((item) => item.dataset.connected === app.redirectHost) ?? panels.at(-1);
+        guide.hidden = true;
+        panel.hidden = false;
+        panel.querySelector('h1').focus();
+        live.close();
+        return;
+      }
+    } catch (cause) {
+      console.warn(cause);
+    } finally {
+      reading = false;
+    }
+    if (readsLeft-- > 0) timer = setTimeout(check, 5000);
+  };
+  const look = () => {
+    readsLeft = 12;
+    check();
+  };
+  document.addEventListener('visibilitychange', look);
+  const live = new WebSocket(new URL('/monitor/live', location.href.replace(/^http/, 'ws')));
+  live.addEventListener('message', ({ data }) => {
+    if (data === '{"type":"changed"}') look();
+  });
+}
 `;

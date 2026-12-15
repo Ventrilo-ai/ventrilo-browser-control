@@ -531,7 +531,9 @@ async function observeDelayedConnection(
   );
   const changesBeforeExchange = changes;
   return async () => {
-    await monitor.getByText('You’re all set', { exact: true }).waitFor();
+    await monitor
+      .getByRole('heading', { name: 'Ventrilo is connected', exact: true })
+      .waitFor();
     assert.ok(changes > changesBeforeExchange);
     assert.ok(setupReads > initialReads);
     assert.equal(documentLoads, 1);
@@ -602,6 +604,7 @@ for (const [order, provider] of [
       const tab = await context.newPage();
       await tab.goto(url);
       const endpoint = new URL('/mcp', origin);
+      let setup: Page | undefined;
       let page = context.pages()[0];
       assert.ok(page);
       if (order === 'extension') {
@@ -678,6 +681,7 @@ for (const [order, provider] of [
         );
         const handoff = context.waitForEvent('page');
         await picker.click();
+        setup = page;
         page = await handoff;
       }
       const oauth = await startClient(endpoint);
@@ -760,10 +764,32 @@ for (const [order, provider] of [
       const verifyPush = monitor
         ? await observeDelayedConnection(monitor)
         : undefined;
+      const connected = setup?.getByRole('heading', {
+        name: 'Ventrilo is connected',
+        exact: true,
+      });
+      if (setup && connected) {
+        // Approved but not exchanged: returning to setup keeps the guide.
+        const read = setup.waitForResponse(
+          (response) => new URL(response.url()).pathname === connectedAppsPath,
+        );
+        await setup.evaluate(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await read;
+        assert.equal(await connected.isVisible(), false);
+        assert.ok(await setup.locator('#setup-apps').isVisible());
+      }
       const client = await oauth.finish(callbackUrl);
       t.after(() => client.close());
       await verifyPush?.();
       await expectMonitorFocus(activeTab);
+      if (setup && connected) {
+        await setup.bringToFront();
+        await connected.waitFor();
+        assert.equal(await setup.locator('#setup-apps').isVisible(), false);
+        await setup.close();
+      }
       const landing = context
         .pages()
         .findLast((tab) => tab.url().startsWith(`${origin}/monitor/`));
@@ -802,7 +828,7 @@ for (const [order, provider] of [
         'the setup link is bound to the authorized account',
       );
       await landing
-        .getByRole('button', { name: 'Open Access settings' })
+        .getByRole('button', { name: 'Settings', exact: true })
         .click();
       await landing
         .getByRole('list', { name: 'Connected app connections' })

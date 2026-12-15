@@ -59,6 +59,7 @@ import setupClaudeApprove from './assets/setup-claude-approve.jpg';
 import setupClaudeConnect from './assets/setup-claude-connect.jpg';
 import setupClaudeContinue from './assets/setup-claude-continue.jpg';
 import interLicense from './assets/Inter-LICENSE.txt';
+import markClaude from './assets/mark-claude.svg';
 import markGoogle from './assets/mark-google.svg';
 import signInBlossom from './assets/sign-in-openai-blossom.svg';
 import wordmark from './assets/wordmark.svg';
@@ -423,6 +424,7 @@ const assets: Readonly<
     body: signInBlossom,
     type: 'image/svg+xml',
   },
+  '/assets/mark-claude.svg': { body: markClaude, type: 'image/svg+xml' },
   '/assets/mark-google.svg': { body: markGoogle, type: 'image/svg+xml' },
   '/assets/setup-claude-continue.jpg': {
     body: setupClaudeContinue,

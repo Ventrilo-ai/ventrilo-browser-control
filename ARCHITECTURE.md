@@ -1819,11 +1819,16 @@ enrollment check is bound to the account that rendered the page and works while
 the socket is offline. A browser that finishes setup on its own stays on
 `/setup`, where the page reveals the illustrated Claude and ChatGPT guides.
 Monitor Access opens the same guides directly, even from a profile that has not
-enrolled. When an AI app started setup, explicit browser enrollment resumes the
-pending app authorization. App authorization shows the client, account, access
-details and Connect/Cancel controls. Approving an AI app does not enroll a
-browser. A Connect page open longer than its ten-minute approval reloads itself
-once installation is detected.
+enrolled. While a guide is open it listens on the Monitor's live channel and
+reads the connected apps; an app that was not connected when the page loaded and
+has since used its access replaces the guide with the connected panel. Approvals
+that were never exchanged keep the guide. Monitor's first-task Home shows the
+same confirmation, and both take their starter prompts from Monitor's
+`first-task.ts`. When an AI app started setup, explicit browser enrollment
+resumes the pending app authorization. App authorization shows the client,
+account, access details and Connect/Cancel controls. Approving an AI app does
+not enroll a browser. A Connect page open longer than its ten-minute approval
+reloads itself once installation is detected.
 
 Approval sends the original tab to the registered callback. During initial
 onboarding (when the account has no active connected AI app grants yet),

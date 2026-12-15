@@ -1037,7 +1037,36 @@ button.choice-trigger[data-active] {
   height: 9px;
 }
 
-/* Starter prompt: pick one, then copy it. */
+/* The connected app, a check and Ventrilo, above the heading. */
+.first-task-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-16);
+}
+.first-task-link > :is([data-app-mark], .first-task-logo) {
+  width: 48px;
+  height: 48px;
+  padding: 11px;
+}
+.first-task-link > [data-app-mark] {
+  padding: 6px;
+}
+.first-task-link > .ui-icon {
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: white;
+}
+.first-task-logo {
+  border-radius: var(--radius-lg);
+  background: #0f172a;
+  fill: white;
+}
+
+/* Starter prompts, each with its own copy button. */
 .first-task-starter {
   display: grid;
   gap: var(--space-12);
@@ -2314,7 +2343,7 @@ button.link.setup-secondary-action:hover:not(:disabled) {
   background: center / contain no-repeat content-box;
 }
 [data-app-mark='claude'] {
-  background-image: url('./marks/claude.svg');
+  background-image: url('../../src/sign-in/assets/mark-claude.svg');
 }
 [data-app-mark='gemini'] {
   background-image: url('./marks/gemini.png');

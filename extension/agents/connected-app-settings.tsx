@@ -9,6 +9,7 @@ import {
 import {
   appSetupGuidesPath,
   oauthAgentHost,
+  type AgentHost,
   type ConnectedApp,
 } from '../../src/monitor/index.ts';
 import { BrandMark } from './agent.tsx';
@@ -33,7 +34,7 @@ function needsSettingsRow(app: ConnectedApp): boolean {
   return !app.revoked || app.revokedAt === undefined;
 }
 
-function appHost(app: ConnectedApp) {
+export function appHost(app: ConnectedApp): AgentHost | null {
   return oauthAgentHost(null, app.redirectHost, app.publisherHost);
 }
 

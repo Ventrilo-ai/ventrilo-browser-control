@@ -684,18 +684,44 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
     assert.match(html, /Starter prompts show up here/u);
   });
 
-  void it('marks the hand-off to the first task only after setup was shown', () => {
-    const render = (finishedSetup: boolean): string =>
+  void it('names the connected web app and links to it, except inside an AI app', () => {
+    const app = (redirectHost: string, lastUsedAt: number | null) => ({
+      id: redirectHost.replaceAll('.', '-'),
+      name: 'Self-declared name',
+      redirectHost,
+      publisherHost: null,
+      connectedAt: 1,
+      lastUsedAt,
+      revoked: false,
+    });
+    const render = (
+      connectedApps: Parameters<typeof FirstTask>[0]['connectedApps'],
+      embedded = false,
+    ): string =>
       renderToStaticMarkup(
         createElement(FirstTask, {
-          finishedSetup,
+          connectedApps,
+          embedded,
           onOpenAccess: () => undefined,
           onFocusLost: () => undefined,
         }),
       );
-    assert.match(render(true), /You’re all set/u);
-    assert.doesNotMatch(render(false), /You’re all set/u);
-    assert.match(render(false), /Copy a starter prompt/u);
+    const chatgpt = {
+      kind: 'loaded',
+      connected: true,
+      apps: [app('claude.ai', null), app('chatgpt.com', 1)],
+    } as const;
+    assert.match(render(chatgpt), /Ventrilo is connected to ChatGPT</u);
+    assert.match(render(chatgpt), /href="https:\/\/chatgpt\.com\/"/u);
+    assert.doesNotMatch(render(chatgpt, true), /Start in/u);
+
+    const unnamed = render({ ...chatgpt, apps: [app('example.com', 1)] });
+    assert.match(unnamed, /Ventrilo is connected</u);
+    assert.doesNotMatch(unnamed, /Self-declared name|Start in/u);
+
+    const unconfirmed = render({ kind: 'unavailable' });
+    assert.match(unconfirmed, /Run your first browser task/u);
+    assert.doesNotMatch(unconfirmed, /Ventrilo is connected</u);
   });
 });
 
