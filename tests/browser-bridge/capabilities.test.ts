@@ -71,6 +71,28 @@ const rollbackConnectionSchema = z.strictObject({
   wantsUninstallKey: z.literal(true).optional(),
 });
 
+// Pinned copies of the strict handshake readers shipped through extension 1.0.4.
+// An unknown field here makes those extensions disconnect without retrying.
+const shippedReadySchema = z.strictObject({
+  type: z.literal('connector_ready'),
+  token: z.uuid(),
+  account: z.string().min(1).max(128),
+  generation: z.uuid(),
+});
+const shippedConfirmedSchema = z.strictObject({
+  type: z.literal('connector_accepted'),
+  token: z.uuid(),
+  generation: z.uuid(),
+  policy: z.strictObject({
+    revision: z.int().nonnegative(),
+    exclusions: z.strictObject({
+      domains: z.array(z.string()),
+      pages: z.array(z.string()),
+    }),
+  }),
+  uninstallKey: z.uuid().optional(),
+});
+
 class FakeWorkersWebSocket implements WorkersWebSocket {
   readyState: number = WebSocket.OPEN;
   url: string | null = null;
@@ -368,8 +390,10 @@ function createFixture(
     browserId: string,
     capabilities?: string,
     reconnectAttempt?: number,
+    wantsUninstallKey = false,
   ): Promise<{
     socket: FakeWorkersWebSocket;
+    handshake: unknown[];
     tags: string[];
     token: string;
     initialAttachment: unknown;
@@ -391,6 +415,7 @@ function createFixture(
       params.set(browserCapabilitiesQuery, capabilities);
     if (reconnectAttempt !== undefined)
       params.set('reconnect_attempt', String(reconnectAttempt));
+    if (wantsUninstallKey) params.set(browserUninstallQuery, '1');
 
     const upgrade = await routeBrowserConnection(
       new Request(
@@ -415,23 +440,24 @@ function createFixture(
       JSON.parse(socket.sent.at(0) ?? ''),
     );
     assert.equal(ready.account, bridgeDoId);
-    assert.ok(ready.routingToken !== undefined);
-    assert.equal(
-      await verifyBridgeRoutingToken(
-        ready.routingToken,
-        testRoutingKeys,
-        'deleted-accounts',
-      ),
-      bridgeDoId,
-    );
-    assert.equal(
-      await verifyBridgeRoutingToken(
-        ready.routingToken,
-        testRoutingKeys,
-        'file-upload',
-      ),
-      null,
-    );
+    if (ready.routingToken !== undefined) {
+      assert.equal(
+        await verifyBridgeRoutingToken(
+          ready.routingToken,
+          testRoutingKeys,
+          'deleted-accounts',
+        ),
+        bridgeDoId,
+      );
+      assert.equal(
+        await verifyBridgeRoutingToken(
+          ready.routingToken,
+          testRoutingKeys,
+          'file-upload',
+        ),
+        null,
+      );
+    }
     if (ready.uninstallRoutingToken !== undefined) {
       assert.equal(
         await verifyBridgeRoutingToken(
@@ -461,9 +487,12 @@ function createFixture(
       ),
     );
     const acceptedAttachment = socket.deserializeAttachment();
-    socket.sent.length = 0;
+    const handshake = socket.sent
+      .splice(0)
+      .map((frame): unknown => JSON.parse(frame));
     return {
       socket,
+      handshake,
       tags,
       token: ready.token,
       initialAttachment,
@@ -2199,6 +2228,36 @@ void it('cleans up final-chunk memory-budget overflow, maps /file-uploads prepar
   assert.equal((await pendingC2).status, 503);
 });
 
+void it('keeps extensions through 1.0.4 connected by sending routing tokens only to 1.0.5 and later', async (t) => {
+  const fx = createFixture(t);
+  const [olderReady, olderConfirmed] = (
+    await fx.connectBrowser(
+      '00000000-0000-4000-8000-0000000000d1',
+      undefined,
+      undefined,
+      true,
+    )
+  ).handshake;
+  shippedReadySchema.parse(olderReady);
+  shippedConfirmedSchema.parse(olderConfirmed);
+
+  const [currentReady] = (
+    await fx.connectBrowser(
+      '00000000-0000-4000-8000-0000000000d2',
+      videoToolsCapability,
+      undefined,
+      true,
+    )
+  ).handshake;
+  const { routingToken, uninstallRoutingToken } =
+    connectorReadySchema.parse(currentReady);
+  assert.ok(routingToken !== undefined);
+  assert.ok(uninstallRoutingToken !== undefined);
+  // The shipped reader must still reject the current frame, or this test no
+  // longer covers the disconnect it guards against.
+  assert.equal(shippedReadySchema.safeParse(currentReady).success, false);
+});
+
 void it('issues purpose-separated uninstallRoutingToken, tolerates additive handshake fields, and logs routing-secret-missing on 503', async (t) => {
   const fx = createFixture(t);
   const browserId = '00000000-0000-4000-8000-0000000000c1';
@@ -2214,6 +2273,7 @@ void it('issues purpose-separated uninstallRoutingToken, tolerates additive hand
     extension_version: '1.0.0',
     protocol: browserProtocol,
     [browserUninstallQuery]: '1',
+    [browserCapabilitiesQuery]: videoToolsCapability,
   });
   const upgrade = await routeBrowserConnection(
     new Request(
