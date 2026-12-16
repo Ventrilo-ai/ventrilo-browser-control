@@ -181,11 +181,13 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
         'get_ventrilo_help',
         'connect',
         'recover_activity',
+        'caption_title',
       ])
         assert.ok(
           first512.includes(entry),
           `first 512 chars must route ${entry}`,
         );
+      assert.match(first512, /\bcaption\b.*follow and revisit steps/u);
       assert.doesNotMatch(
         value.result.instructions,
         /\b(Codex|Claude|ChatGPT|Antigravity)\b/iu,
@@ -294,6 +296,8 @@ void test('both endpoint forms expose the same modern catalog while unrelated pa
     assert.deepEqual(attach.inputSchema.required?.sort(), [
       'activity_id',
       'browser',
+      'caption',
+      'caption_title',
       'file',
       'view',
       'x',

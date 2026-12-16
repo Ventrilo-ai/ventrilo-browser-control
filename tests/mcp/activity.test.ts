@@ -492,7 +492,7 @@ void test('navigate_tab returns the same tab and confirmed request without an im
   });
 });
 
-void test('tab tools pass trimmed optional captions to the Monitor scope, not to the browser input', async () => {
+void test('tab tools validate captions and accept omissions from cached catalogs without forwarding captions to Chrome', async () => {
   const url = 'https://example.test/homes';
   const contexts: ThreadContext[] = [];
   const inputs: unknown[] = [];
@@ -528,6 +528,8 @@ void test('tab tools pass trimmed optional captions to the Monitor scope, not to
   assert.equal(toolResult(await navigate({})).isError, undefined);
   assert.equal(Object.hasOwn(contexts[1] ?? {}, 'caption_title'), false);
   assert.equal(Object.hasOwn(contexts[1] ?? {}, 'caption'), false);
+  assert.equal(toolResult(await navigate({ caption })).isError, undefined);
+  assert.equal(contexts[2]?.caption, caption);
   for (const words of [
     { caption_title: '   ' },
     { caption_title: 'x'.repeat(41) },
@@ -548,7 +550,7 @@ void test('tab tools pass trimmed optional captions to the Monitor scope, not to
     ).isError,
     true,
   );
-  assert.equal(contexts.length, 2);
+  assert.equal(contexts.length, 3);
 });
 
 void test('catalog has explicit activity inputs and no monitor-to-agent or native-help tools', async () => {
@@ -604,9 +606,24 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
       );
       assert.equal(
         tool.inputSchema.required?.includes(field) ?? false,
-        false,
+        tabTools.includes(tool.name),
         tool.name,
       );
+      if (tabTools.includes(tool.name)) {
+        const property = z
+          .object({
+            description: z.string(),
+            maxLength: z.number(),
+            minLength: z.number(),
+          })
+          .parse(tool.inputSchema.properties?.[field]);
+        assert.equal(property.maxLength, field === 'caption_title' ? 40 : 200);
+        assert.equal(property.minLength, 1);
+        assert.match(
+          property.description,
+          field === 'caption_title' ? /2–3/u : /why.*retry/u,
+        );
+      }
     }
     const preActivityTools = [
       'open_monitor',

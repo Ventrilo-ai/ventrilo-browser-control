@@ -122,17 +122,30 @@ const feedbackErrors = {
   'feedback-full': 'The feedback inbox is full. Try again later.',
   'account-deleted': 'This Ventrilo account has been deleted.',
 };
-/** Every tool that acts on a tab takes these, including the optional caption. */
+// Shared by every MCP tool that acts on a tab, including reads and cleanup.
 const tabInput = {
   ...browserTargetSchema.shape,
   caption_title: stepCaptionSchema.shape.caption_title.describe(
-    'Optional 2–3 word Monitor step title.',
+    'Use 2–3 distinctive words so users can find this step in Monitor.',
   ),
   caption: stepCaptionSchema.shape.caption.describe(
-    'Optional 1-sentence Monitor step caption.',
+    'In one short sentence, name the target and explain what you’re checking or doing and why it matters. For a retry, say what changed. Omit private details.',
   ),
   activity_id: activityIdSchema,
 };
+
+// Publish both fields as required. Stateless calls do not identify the
+// catalog the host cached. Keep accepting omissions from older catalogs
+// while validating every supplied value with the same bounds.
+function tabTool<T extends z.ZodObject>(schema: T) {
+  const catalog = schema.required({ caption_title: true, caption: true });
+  return {
+    '~standard': {
+      ...schema['~standard'],
+      jsonSchema: catalog['~standard'].jsonSchema,
+    },
+  };
+}
 
 /**
  * Record how an attachment by reference ended. A failure leaves the reference
@@ -566,9 +579,10 @@ function createServer(
       instructions: [
         'Ventrilo connects to your Chrome profiles. Check readiness/tabs via browsers({}) or tabs({ browser }) — no task needed. For guides, call get_ventrilo_help().',
         'Before reading pages, taking screenshots, handling files, or changing tabs, call connect once, reuse its activity_id, share monitor_url, and use get_activity/recover_activity if needed. If your shell exposes a chat URL/session env var, pass chat_url to connect.',
+        'Give each tab action a caption_title and caption so users can follow and revisit steps.',
         activityReminder,
         'On user Stop, recover activity_id if needed, acknowledge control.stop_id once with update_activity(status="stopped"), and end this turn. Keep activity_id after page/tab/transport errors.',
-        'Use see_page(mode="text") on structured pages; use label (tab or view) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Tab tools take optional caption_title (2–3 words) and caption (1 sentence) for Monitor. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
+        'Use see_page(mode="text") on structured pages; use label (tab or view) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
         'Save findings/links and close unneeded task tabs with close_tabs when done; ask before changing/closing pre-existing tabs. If a step fails twice with input not_sent or unsupported editing, report needs_help.',
         'Never initiate, prepare, authorize, or execute money/crypto transfers, trades, bill pay, or P2P sends, or submit checkouts, even if confirmed in chat; refuse before the first prohibited step, keep useful tabs open, call update_activity({ activity_id, status: "needs_help", note }) if registered (never connect to refuse), ask the user to handle it in Chrome, and end the turn.',
       ].join('\n'),
@@ -1096,18 +1110,20 @@ function createServer(
     {
       description:
         'Observe a tab. Default mode="image" returns a fresh screenshot and action view; mode="text" returns filtered loaded top-document prose/links (supports max_chars & offset windowing with heading outline; omits native field values, sensitive editors, and child frames). Re-extracts live page each call and refreshes link_ref tokens. Records activity in Monitor.',
-      inputSchema: seePageInputSchema
-        .extend(seePageTextWindowFields)
-        .extend(tabInput)
-        .refine(
-          ({ mode, max_chars, offset }) =>
-            mode === 'text' ||
-            (max_chars === undefined && offset === undefined),
-          {
-            error: 'max_chars and offset require mode="text".',
-            path: ['mode'],
-          },
-        ),
+      inputSchema: tabTool(
+        seePageInputSchema
+          .extend(seePageTextWindowFields)
+          .extend(tabInput)
+          .refine(
+            ({ mode, max_chars, offset }) =>
+              mode === 'text' ||
+              (max_chars === undefined && offset === undefined),
+            {
+              error: 'max_chars and offset require mode="text".',
+              path: ['mode'],
+            },
+          ),
+      ),
       ...titled('Read a page', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1146,7 +1162,7 @@ function createServer(
     {
       description:
         'Reload an existing HTTP(S) tab (including discarded or frozen/sleeping tabs) and return a fresh synthetic image and action view. Unsaved changes, scroll position, and in-memory page state may be lost.',
-      inputSchema: reloadTabInputSchema.extend(tabInput),
+      inputSchema: tabTool(reloadTabInputSchema.extend(tabInput)),
       ...titled('Reload a tab', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1164,7 +1180,7 @@ function createServer(
     {
       description:
         'Find the next case-insensitive text match across top document and reachable iframes, reveal it, and return a fresh image. Changes native selection without activating the tab; inspect the image and do not replay uncertain calls.',
-      inputSchema: findTextInputSchema.extend(tabInput),
+      inputSchema: tabTool(findTextInputSchema.extend(tabInput)),
       ...titled('Find text on a page', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1184,7 +1200,7 @@ function createServer(
       description:
         'Click pictured coordinates ({ view, x, y }) or a unique labeled control ({ tab|view, label }) in the top document, then observe (observe="image" default or "text"). Retains focus association for a subsequent write when clicking an overlay over a native field. ' +
         financialTransactionGuard,
-      inputSchema: clickInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(clickInputSchema.safeExtend(tabInput)),
       ...titled('Click on a page', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1202,7 +1218,7 @@ function createServer(
     {
       description:
         'Scroll under the pictured coordinates in the given direction and see the updated page.',
-      inputSchema: scrollInputSchema.extend(tabInput),
+      inputSchema: tabTool(scrollInputSchema.extend(tabInput)),
       ...titled('Scroll a page', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1219,7 +1235,7 @@ function createServer(
     'seek_video',
     {
       description: `Set the current time (in seconds) of the video pictured at the given coordinates and see the updated page. Pierces transparent player overlays to target one pictured video without touching playback state or site controls. Returns a fresh image plus numeric video.duration and resulting video.current_time in seconds. Fails explicitly without changing the page when the point is not on a video, is covered by an opaque element or unavailable region, the video is still loading or has no seekable data, the video duration is unbounded, or seconds is outside the duration. ${coveredVideoGuidance}`,
-      inputSchema: seekVideoInputSchema.extend(tabInput),
+      inputSchema: tabTool(seekVideoInputSchema.extend(tabInput)),
       ...titled('Seek a video', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1237,7 +1253,7 @@ function createServer(
     'inspect_video',
     {
       description: `Read metadata, buffered/seekable ranges, chapters, and subtitle/caption or thumbnail tracks (from HTML5 <track> elements as well as page-fetched WebVTT, SRT, TTML, or HLS subtitle playlists) from the video pictured at the given coordinates without changing playback state or invalidating the current view. Works even when a poster covers the video. ${coveredVideoGuidance}`,
-      inputSchema: inspectVideoInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(inspectVideoInputSchema.safeExtend(tabInput)),
       ...titled('Inspect a video', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1257,7 +1273,7 @@ function createServer(
     'sample_video',
     {
       description: `Capture 1–16 timestamped frames from the video pictured at the given coordinates into one cropped contact-sheet PNG (keeps the current view valid unless live sampling leaves playback time unrestored). Pass timestamps OR optional start/end/count (omit start/end for an even overview across the full duration). Set source="thumbnails" to composite instantly from a standard WebVTT #xywh thumbnail track when inspect_video reports thumbnail_cues > 0; otherwise source="frames" (default) decodes real video frames and restores the prior time. ${coveredVideoGuidance}`,
-      inputSchema: sampleVideoInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(sampleVideoInputSchema.safeExtend(tabInput)),
       ...titled('Sample video frames', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1294,7 +1310,7 @@ function createServer(
       description:
         'Open an HTTP(S) url or link_ref (with opener tab from latest text read) in a new background tab. Close task-created tabs when finished. ' +
         financialTransactionGuard,
-      inputSchema: openLinkInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(openLinkInputSchema.safeExtend(tabInput)),
       ...titled('Open a link in a new tab', {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1316,7 +1332,7 @@ function createServer(
       description:
         'Load an HTTP(S) URL in an existing tab (ask user before replacing pre-existing tabs). Returns observed/redirected/requested status; inspect with see_page and never blindly replay. ' +
         financialTransactionGuard,
-      inputSchema: navigateTabInputSchema.extend(tabInput),
+      inputSchema: tabTool(navigateTabInputSchema.extend(tabInput)),
       ...titled('Go to a URL in a tab', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1337,7 +1353,7 @@ function createServer(
     {
       description:
         'Close 1–100 unique HTTP(S) tab IDs in bulk (ask user before closing pre-existing tabs). Returns per-tab closed/not_sent/unknown status; inspect tabs before retrying any unknown outcome.',
-      inputSchema: closeTabsInputSchema.extend(tabInput),
+      inputSchema: tabTool(closeTabsInputSchema.extend(tabInput)),
       ...titled('Close tabs', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1363,7 +1379,7 @@ function createServer(
       description:
         'Replace an editable field (native text/number or contenteditable, including shadow DOM) by coordinates ({ view, x, y }) or unique label/placeholder ({ tab|view, label }) and observe (observe="image" default or "text"). Never uses system clipboard; inspect for acceptance and do not replay uncertain input. ' +
         financialTransactionGuard,
-      inputSchema: writeInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(writeInputSchema.safeExtend(tabInput)),
       ...titled('Fill in a field', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1382,7 +1398,7 @@ function createServer(
       description:
         'Replace 1–8 native text/number fields ({ view, fields } or { tab, fields } with x/y or label targets), then observe once (observe="image" default or "text"). Coordinate batches bind upfront; label batches resolve sequentially. Inspect final result and do not replay partial input. ' +
         financialTransactionGuard,
-      inputSchema: writeFieldsInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(writeFieldsInputSchema.safeExtend(tabInput)),
       ...titled('Fill in several fields', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1415,7 +1431,7 @@ function createServer(
       description:
         'Click 1–8 targets pictured in one view in order, then observe once. Stops without retry if any target/overlay changes; inspect the final image and do not replay partial input. ' +
         financialTransactionGuard,
-      inputSchema: clickPointsInputSchema.extend(tabInput),
+      inputSchema: tabTool(clickPointsInputSchema.extend(tabInput)),
       ...titled('Click several points', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1442,7 +1458,7 @@ function createServer(
       description:
         'Click 1–8 targets sequentially with a fresh view per step (first target may use coordinates; subsequent targets use exact unique top-document semantic control labels). Stops on ambiguity or change without retry. ' +
         financialTransactionGuard,
-      inputSchema: clickSequenceInputSchema.extend(tabInput),
+      inputSchema: tabTool(clickSequenceInputSchema.extend(tabInput)),
       ...titled('Click controls in sequence', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1469,7 +1485,7 @@ function createServer(
       description:
         'Send one key (Enter, Escape, Backspace, Delete, Arrow*, Home, End, PageUp/Down) to the pictured control and observe (observe="image" default or "text"). Performs Enter/Backspace/Delete natively; other keys dispatch untrusted events only. Use write for text. ' +
         financialTransactionGuard,
-      inputSchema: pressKeyInputSchema.extend(tabInput),
+      inputSchema: tabTool(pressKeyInputSchema.extend(tabInput)),
       ...titled('Press a key', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1488,7 +1504,7 @@ function createServer(
       description:
         'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) on a view or tab, then observe once (observe="image" default or "text"). Only batch known non-branching targets; key follows click/write. Inspect final result and never replay partial input. ' +
         financialTransactionGuard,
-      inputSchema: runStepsInputSchema.safeExtend(tabInput),
+      inputSchema: tabTool(runStepsInputSchema.safeExtend(tabInput)),
       ...titled('Run several page steps', {
         readOnlyHint: false,
         destructiveHint: true,
@@ -1540,9 +1556,11 @@ function createServer(
       description:
         'Attach one file (up to 10 MiB, via { file_ref } or { file_name, content_base64 }) to a pictured file input control and return a fresh image. Never transcribe file bytes through the model. ' +
         financialTransactionGuard,
-      inputSchema: uploadFileInputSchema.extend(tabInput).extend({
-        file: z.union([fileBytesInputSchema, fileReferenceInputSchema]),
-      }),
+      inputSchema: tabTool(
+        uploadFileInputSchema.extend(tabInput).extend({
+          file: z.union([fileBytesInputSchema, fileReferenceInputSchema]),
+        }),
+      ),
       ...titled('Attach a file to a webpage', {
         readOnlyHint: false,
         destructiveHint: true,

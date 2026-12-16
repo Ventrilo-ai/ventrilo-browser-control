@@ -34,7 +34,7 @@ To add a brand-new typed action from CLI / MCP down to the extension:
      (`executeNativeAction`) + `cli/`
    - **Remote MCP + Monitor replay:** `src/browser-bridge/server.ts`,
      `src/mcp/browser-operations.ts`, `src/main.ts`, and `src/mcp/index.ts`
-     (`server.registerTool(...)` with optional `caption_title` / `caption`)
+     (`server.registerTool(...)` with `tabTool` for required Monitor captions)
 4. **Add a unit test** in `tests/` and run `pnpm check` to verify strict types,
    ESLint, and `.dependency-cruiser.mjs` zone boundaries.
 

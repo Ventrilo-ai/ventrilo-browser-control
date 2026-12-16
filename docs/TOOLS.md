@@ -1,9 +1,15 @@
 # Ventrilo Browser Control — MCP Tool Reference
 
-Every tab-acting tool accepts optional `caption_title` (2–3 words) and `caption`
-(1 sentence) shown beside its screenshot in Monitor. `see_page` defaults to
-`mode="image"` (returning a fresh screenshot and action `view` ID); pass
-`mode="text"` for filtered top-document prose, lists, and links.
+For every tab tool, including reads and cleanup, supply a distinctive
+`caption_title` (2–3 words, 40 characters maximum) and `caption` (one sentence,
+200 characters maximum). Name the target and explain why the action helps. State
+what changed on retries. These labels let users skim Monitor across tabs and
+agents. For example, **Check deposit terms** — “Read the hotel’s cancellation
+policy to see whether the deposit is refundable.”
+
+`see_page` defaults to `mode="image"` (returning a fresh screenshot and action
+`view` ID); pass `mode="text"` for filtered top-document prose, lists, and
+links.
 
 For local coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) that prefer
 minimal context overhead (~100 tokens startup), use the zero-auth CLI and
