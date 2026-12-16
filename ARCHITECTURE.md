@@ -1031,24 +1031,26 @@ A result that carries its own page image is recorded directly. Any other request
 with a tab target, including `open_link` and text `see_page`, gets a background
 capture of that tab (`extension/monitor-captures.ts`). Every admitted capture
 runs: a later request never cancels it. Captures of one tab run in admission
-order, with at most 16 pending. Different tabs wait for their pages
-independently, but monitor captures render one at a time so background
-observation takes at most one of the shared offscreen document's eight
-reservations. Each capture has its own 15-second envelope from when it starts,
-which covers waiting for its tab to report its page loaded, for earlier monitor
-renders and for the tab. Readiness is not rechecked after those waits. The image
-must show one top document, checked by document identity rather than tab status.
-Recording runs after the capture and does not hold the tab's later captures. A
-capture can therefore show the tab after a later operation that ran before it
-took the tab. A capture that fails publishes no step and is recorded only as the
-task's capture issue. Capture and storage issues are diagnostics: they stay in
-task metadata (`/monitor/state`) and the extension log. The Monitor uses the
-image receipt's exact browser identity, the owner's access and live presence,
-and typed image responses from the Bridge. It skips unavailable owners and
-resumes reads on a newer online sighting or a new grant. The Bridge rechecks the
-current receipt and owner's grant after a queued wait and before it starts
-delivering verified bytes. A missing receipt and an owner-confirmed missing file
-are distinct. The viewer retains the last reported presence through its own
+order, with at most 24 captures pending across all tabs. Different tabs wait for
+their pages independently. Up to four ready tabs prepare captures concurrently.
+Only one monitor draw at a time enters the renderer queue
+(`dom-capture/monitor-queue.ts`), so background observation takes at most one of
+the shared offscreen document's eight reservations. Each capture has its own
+15-second envelope from when it starts, which covers waiting for its tab to
+report its page loaded, for preparation and render slots and for the tab.
+Readiness is not rechecked after those waits. The image must show one top
+document, checked by document identity rather than tab status. Recording runs
+after the capture and does not hold the tab's later captures. A capture can
+therefore show the tab after a later operation that ran before it took the tab.
+A capture that fails publishes no step and is recorded only as the task's
+capture issue. Capture and storage issues are diagnostics: they stay in task
+metadata (`/monitor/state`) and the extension log. The Monitor uses the image
+receipt's exact browser identity, the owner's access and live presence, and
+typed image responses from the Bridge. It skips unavailable owners and resumes
+reads on a newer online sighting or a new grant. The Bridge rechecks the current
+receipt and owner's grant after a queued wait and before it starts delivering
+verified bytes. A missing receipt and an owner-confirmed missing file are
+distinct. The viewer retains the last reported presence through its own
 reconnect. Its bounded cache can retain loaded screenshots and confirmed local
 file misses. Transfer and decode failures become local image state. Current
 hosted and embedded clients opt in to the browser default name and removal

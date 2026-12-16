@@ -97,6 +97,7 @@ import { runPopupRelay } from './popup.ts';
 import { popupLimitRefusal } from './popup-limits.ts';
 import { runPageScheduler } from './scheduler.ts';
 import { runUploadActivation } from './upload.ts';
+import { monitorQueue } from './monitor-queue.ts';
 import { createTabLocks, TabBusy } from './tab-lock.ts';
 import {
   contentRuntimeBuild,
@@ -1556,12 +1557,16 @@ async function composeFrame(
       overlays,
     };
     if (depth === 0 && !monitor) snapshotObserver?.(request);
-    const rendered = await render(
-      request,
-      budget.signal,
-      holdMs,
-      depth > 0 ? { tab, documentId: frame.documentId } : undefined,
-    );
+    const draw = () =>
+      render(
+        request,
+        budget.signal,
+        holdMs,
+        depth > 0 ? { tab, documentId: frame.documentId } : undefined,
+      );
+    const rendered = monitor
+      ? await renderMonitor(request.deadline, budget.signal, draw)
+      : await draw();
     // A top image that painted no pixel where the measured document pictures
     // text, images or controls drew nothing: an explicit failure, not a blank
     // view.
@@ -1906,10 +1911,14 @@ async function waitForPendingCommit(
     timeoutMessage: 'Pending navigation exceeded 15 seconds.',
   });
 }
-// Monitor captures render one at a time. The offscreen document that renders
-// every capture, agent ones included, admits only eight waiting operations, so
-// background observation takes at most one.
-let monitorRenders: Promise<unknown> = Promise.resolve();
+// Overlap measurement on ready tabs. Only one background draw may reserve
+// the offscreen document, so agent renders bypass the monitor backlog.
+const monitorExpired = (): Error =>
+  new CaptureIntegrityError(
+    'Monitor queue wait exceeded the 15-second capture budget.',
+  );
+const prepareMonitor = monitorQueue(4, monitorExpired);
+const renderMonitor = monitorQueue(1, monitorExpired);
 // The envelope starts when this capture starts, not when its request ended:
 // waiting behind earlier captures of the tab does not spend it. The capture
 // starts once the tab has reported its page loaded. It is not rechecked after
@@ -1926,22 +1935,11 @@ export async function captureMonitorObservation(
 }> {
   const startedAt = performance.now();
   await waitForMonitorDocument(tab, { startedAt }, signal);
-  const earlier = monitorRenders;
-  const rendered = Promise.withResolvers<undefined>();
-  monitorRenders = Promise.all([earlier, rendered.promise]);
-  try {
-    await answeredBy(
-      earlier,
-      Date.now() + captureBudgetMs - (performance.now() - startedAt),
-      () =>
-        new CaptureIntegrityError(
-          'Earlier monitor captures rendered past this capture’s 15-second budget.',
-        ),
-    );
-    return await monitorCapture(tab, startedAt, signal);
-  } finally {
-    rendered.resolve(undefined);
-  }
+  return prepareMonitor(
+    Date.now() + captureBudgetMs - (performance.now() - startedAt),
+    signal,
+    () => monitorCapture(tab, startedAt, signal),
+  );
 }
 function monitorCapture(
   tab: number,
