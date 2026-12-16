@@ -405,6 +405,28 @@ export function isMainAgent(member: Member): boolean {
   return member.chat.worker === undefined;
 }
 
+/** Registration numbers survive paging, changes in sort order and deletions. */
+export function agentLabel(member: Member): string {
+  if (isMainAgent(member)) return member.agent.name;
+  const { createdRevision, id } = member.chat;
+  // Older rows can predate the creation revision.
+  const registration =
+    createdRevision === 0 ? id.slice(0, 6) : String(createdRevision);
+  return `#${registration} · ${member.agent.name}`;
+}
+
+/** A registration can exist without any retained browser request or image. */
+export function noStepsRecorded(member: Member): boolean {
+  const { chat } = member;
+  return (
+    !isMainAgent(member) &&
+    chat.activity === null &&
+    chat.latestImage === null &&
+    chat.issue === null &&
+    (chat.runningRequests ?? 0) === 0
+  );
+}
+
 export interface TaskAgents {
   /** The main agent, then its loaded sub agents in the order they started. */
   readonly agents: readonly Member[];

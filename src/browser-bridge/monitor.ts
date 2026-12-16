@@ -10,6 +10,7 @@ import {
   activityControlLevel,
   activityControlPath,
   activityControlQuery,
+  agentContextQuery,
   focusTargetQuery,
   focusTargetVersion,
   visibilitySchema,
@@ -324,12 +325,17 @@ function projectEntry(entry: HistoryEntry, level: number): object {
   );
 }
 
+interface ChatFields {
+  readonly focusTarget: boolean;
+  readonly agentContext: boolean;
+}
+
 function projectChat(
   chat: MonitorChat,
   level: number,
-  includeFocusTarget: boolean,
+  fields: ChatFields,
 ): object {
-  if (level >= 10 && includeFocusTarget) return chat;
+  if (level >= 10 && fields.focusTarget && fields.agentContext) return chat;
   const chat_url =
     level < 7 && chat.chat_url?.startsWith('claude:') ? null : chat.chat_url;
   const report =
@@ -351,7 +357,8 @@ function projectChat(
     latestImage,
     activity,
   };
-  if (!includeFocusTarget) delete legacy['focusTarget'];
+  if (!fields.focusTarget) delete legacy['focusTarget'];
+  if (!fields.agentContext) delete legacy['delegatedDuring'];
   if (level < 8) delete legacy['host'];
   if (level >= 4) return legacy;
   if (level >= 2)
@@ -367,7 +374,7 @@ function snapshotResponse(
   snapshot: MonitorSnapshot,
   includeBrowserMetadata: boolean,
   activityLevel: number,
-  includeFocusTarget: boolean,
+  fields: ChatFields,
   generation: string | undefined,
 ): Response {
   return Response.json(
@@ -378,7 +385,7 @@ function snapshotResponse(
         ? snapshot.browsers
         : snapshot.browsers.map(legacyBrowser),
       chats: snapshot.chats.map((chat) =>
-        projectChat(chat, activityLevel, includeFocusTarget),
+        projectChat(chat, activityLevel, fields),
       ),
     },
     { headers: monitorHeaders },
@@ -405,8 +412,10 @@ export async function monitorResponse(
   const activityLevel = activityControlLevel(
     url.searchParams.get(activityControlQuery),
   );
-  const includeFocusTarget =
-    url.searchParams.get(focusTargetQuery) === focusTargetVersion;
+  const fields = {
+    focusTarget: url.searchParams.get(focusTargetQuery) === focusTargetVersion,
+    agentContext: url.searchParams.get(agentContextQuery) === '1',
+  };
   const generation = activityLevel >= 3 ? store.generation() : undefined;
   try {
     if (request.method === 'GET') {
@@ -441,17 +450,11 @@ export async function monitorResponse(
           },
           includeBrowserMetadata,
           activityLevel,
-          includeFocusTarget,
+          fields,
           generation,
         );
       if (url.pathname === '/monitor/chat')
-        return chatResponse(
-          store,
-          url,
-          browser,
-          activityLevel,
-          includeFocusTarget,
-        );
+        return chatResponse(store, url, browser, activityLevel, fields);
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
         const page = store.history(chat, before, browser);
@@ -488,7 +491,7 @@ export async function monitorResponse(
           store.snapshot(online, undefined, undefined, requiredProtocol),
           includeBrowserMetadata,
           activityLevel,
-          includeFocusTarget,
+          fields,
           generation,
         );
       }
@@ -519,7 +522,7 @@ export async function monitorResponse(
           store.snapshot(online, undefined, undefined, requiredProtocol),
           includeBrowserMetadata,
           activityLevel,
-          includeFocusTarget,
+          fields,
           generation,
         );
       } else if (url.pathname === '/monitor/pin') {
@@ -558,7 +561,7 @@ function chatResponse(
   url: URL,
   browser: string | undefined,
   activityLevel: number,
-  includeFocusTarget: boolean,
+  fields: ChatFields,
 ): Response {
   const chat = store.getChat(
     chatKeySchema.parse(url.searchParams.get('chat')),
@@ -571,7 +574,7 @@ function chatResponse(
     });
   return Response.json(
     {
-      chat: projectChat(chat, activityLevel, includeFocusTarget),
+      chat: projectChat(chat, activityLevel, fields),
       tasksEpoch: store.tasksEpoch(),
     },
     { headers: monitorHeaders },

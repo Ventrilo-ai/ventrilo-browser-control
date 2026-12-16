@@ -2581,6 +2581,12 @@ body:has(.inline-monitor) {
 }
 
 /* Header: title and actions, then notes and the run details. */
+.watch-delegation {
+  color: var(--color-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
 .watch-title-row {
   display: flex;
   flex-wrap: wrap;
@@ -4064,6 +4070,10 @@ button.player-jump:hover:not(:disabled) {
 [aria-current] .status-badge[data-status='live'] {
   background: transparent;
 }
+.agent-row-name {
+  overflow-wrap: anywhere;
+}
+.agent-row-name,
 .agent-row-idle {
   color: var(--color-subtle);
   font-size: var(--text-xs);

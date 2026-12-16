@@ -11,7 +11,14 @@ import {
   type Watch,
 } from './side-panel.tsx';
 import { StatusBadge } from './task-meta.tsx';
-import { ago, isMainAgent, type Member, type TaskAgents } from './team.ts';
+import {
+  agentLabel,
+  ago,
+  isMainAgent,
+  noStepsRecorded,
+  type Member,
+  type TaskAgents,
+} from './team.ts';
 
 function AgentRow({
   agent,
@@ -29,6 +36,7 @@ function AgentRow({
   readonly onView: (chat: string) => void;
 }): ReactElement {
   const { chat, status, statusNote } = agent;
+  const empty = latest === null && noStepsRecorded(agent);
   // Holds its screenshot only while the row is near view in an open panel.
   const row = useRef<HTMLLIElement>(null);
   const [near, setNear] = useState(false);
@@ -50,15 +58,19 @@ function AgentRow({
           {near && latest !== null ? <StepThumbnail entry={latest} /> : null}
         </span>
         <span className="agent-row-text">
+          <span className="agent-row-name">{agentLabel(agent)}</span>
           <span className="agent-row-title">{chat.task}</span>
           <span className="agent-row-meta">
-            {status === 'idle' ? (
-              <span className="agent-row-idle">
-                Idle · {ago(chat.lastAt, now)}
-              </span>
-            ) : (
+            {status !== 'idle' ? (
               <StatusBadge status={status} note={statusNote} />
-            )}
+            ) : null}
+            {empty || status === 'idle' ? (
+              <span className="agent-row-idle">
+                {empty
+                  ? 'No steps recorded'
+                  : `Idle · ${ago(chat.lastAt, now)}`}
+              </span>
+            ) : null}
             {viewing ? (
               <span className="agent-row-viewing">Viewing now</span>
             ) : null}

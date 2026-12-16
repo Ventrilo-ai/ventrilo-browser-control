@@ -378,6 +378,13 @@ threads read as unloaded workers rather than the root agent. The monitor
 distinguishes an agent report from an observed browser or file request. Silence
 says when work was last observed.
 
+Registration numbers come from each worker’s creation revision, so identical
+names stay distinct as pages load. A worker without a retained request or image
+can show “No steps recorded” without implying a cause. For new workers, the
+account Monitor can request the immediate parent’s task as it was at
+registration (`agent_context=1`). Parent deletion clears that copy. Older rows
+and browser-filtered reads omit it.
+
 Activity-scoped MCP results merge the activity envelope into a single JSON text
 block (or `[image, JSON]` on image tools, preserving `imageBlock._meta`).
 `connect`, `update_activity`, `get_activity`, `recover_activity`, `open_monitor`

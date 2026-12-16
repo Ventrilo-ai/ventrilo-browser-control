@@ -199,7 +199,7 @@ void test('embedded presentation pins its originating task independently of expa
   serverCalls.length = 0;
   const generation = '00000000-0000-4000-8000-000000000003';
   await appJson(
-    `/monitor/state?browser_metadata=1&activity_control=2&viewer_generation=${generation}`,
+    `/monitor/state?agent_context=1&browser_metadata=1&activity_control=2&viewer_generation=${generation}`,
   );
   await appJson(
     `/monitor/chat?activity_control=2&chat=${task}&viewer_generation=${generation}`,
@@ -283,6 +283,7 @@ void test('embedded presentation pins its originating task independently of expa
       arguments: {
         request: {
           kind: 'state',
+          agent_context: '1',
           browser_metadata: '1',
           activity_control: '2',
           viewer_generation: generation,

@@ -2,6 +2,7 @@ import {
   activityControlPath,
   activityControlQuery,
   activityControlVersion,
+  agentContextQuery,
   focusTargetQuery,
   focusTargetVersion,
   monitorAcknowledgementSchema,
@@ -213,6 +214,7 @@ export function recordActivityInteraction(
 function snapshotQuery(): URLSearchParams {
   const query = new URLSearchParams({
     [browserMetadataQuery]: browserMetadataVersion,
+    [agentContextQuery]: '1',
     [activityControlQuery]: activityControlVersion,
   });
   if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);
@@ -835,6 +837,7 @@ export function createMonitorClient(callbacks: {
     async chat(id) {
       const query = new URLSearchParams({
         chat: id,
+        [agentContextQuery]: '1',
         [activityControlQuery]: activityControlVersion,
       });
       if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);

@@ -1,6 +1,7 @@
 import type { DurableObjectNamespace } from '@cloudflare/workers-types/index.ts';
 import {
   browserMetadataQuery,
+  agentContextQuery,
   activityControlQuery,
   monitorRequestGenerationQuery,
   MonitorStaleViewerError,
@@ -24,16 +25,20 @@ export async function requestMonitorApp(
   const {
     kind,
     browser_metadata,
+    agent_context,
     activity_control,
     viewer_generation,
     ...parameters
   } = {
     browser_metadata: undefined,
+    agent_context: undefined,
     activity_control: undefined,
     viewer_generation: undefined,
     ...input,
   };
   const url = new URL(`/monitor/${kind}`, 'https://browser');
+  if (agent_context !== undefined)
+    url.searchParams.set(agentContextQuery, agent_context);
   if (browser_metadata !== undefined)
     url.searchParams.set(browserMetadataQuery, browser_metadata);
   if (activity_control !== undefined)

@@ -180,6 +180,8 @@ export const activityControlVersion = String(latestActivityControlLevel);
 // rolls back to a build whose activity_control ceiling is 8.
 export const focusTargetQuery = 'focus_target';
 export const focusTargetVersion = '1';
+// Existing viewers strictly validate chat fields.
+export const agentContextQuery = 'agent_context';
 export function activityControlLevel(version: string | null): number {
   if (version === null || !/^[1-9]\d*$/u.test(version)) return 0;
   const level = Number(version);
@@ -439,6 +441,8 @@ export type HistoryPage = z.infer<typeof historyPageSchema>;
 export const monitorChatSchema = z.strictObject({
   id: chatKeySchema,
   task: savedTaskSchema,
+  // Immediate parent task at delegation, when recorded and still available.
+  delegatedDuring: savedTaskSchema.optional(),
   report: activityReportSchema.nullable(),
   control: activityControlSchema.optional(),
   agent: agentIdentitySchema.nullable(),

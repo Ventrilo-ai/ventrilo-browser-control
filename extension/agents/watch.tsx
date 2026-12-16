@@ -38,7 +38,9 @@ import { TaskActions, pinFailure } from './task-actions.tsx';
 import { TaskAgentList } from './task-agents.tsx';
 import { AgentLabel, StatusBadge } from './task-meta.tsx';
 import {
+  agentLabel,
   isMainAgent,
+  noStepsRecorded,
   lastActive,
   type Member,
   type TaskAgents,
@@ -88,7 +90,11 @@ function RunDetails({
       </div>
       <div>
         <dt>Activity</dt>
-        <dd>{lastActive(member.chat, now)}</dd>
+        <dd>
+          {noStepsRecorded(member)
+            ? 'No steps recorded'
+            : lastActive(member.chat, now)}
+        </dd>
       </div>
     </dl>
   );
@@ -621,6 +627,15 @@ export function WatchView({
               />
             </div>
           </div>
+          {isMainAgent(viewed) ? null : (
+            <p className="watch-delegation">
+              {agentLabel(viewed)} · Registered{' '}
+              {new Date(viewed.chat.firstAt).toLocaleString()}
+              {viewed.chat.delegatedDuring === undefined ? null : (
+                <> · Delegated during “{viewed.chat.delegatedDuring}”</>
+              )}
+            </p>
+          )}
           {/* The task's own note stays while a sub agent is watched. */}
           <TaskNote
             member={member}

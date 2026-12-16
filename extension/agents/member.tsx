@@ -3,6 +3,8 @@ import { useEffect, useRef, type ReactElement } from 'react';
 import { AgentIcon } from './agent.tsx';
 import type { MonitorState, MonitorStore } from './state.ts';
 import {
+  agentLabel,
+  noStepsRecorded,
   parentNote,
   statusLabels,
   type AgentDisplay,
@@ -109,8 +111,11 @@ export function WorkerRoster({
             const { member } = placed;
             const note = parentNote(placed);
             const title = [
-              member.agent.name,
+              agentLabel(member),
               member.chat.task,
+              member.chat.delegatedDuring === undefined
+                ? null
+                : `Delegated during “${member.chat.delegatedDuring}”`,
               member.statusNote,
               note,
             ]
@@ -130,9 +135,13 @@ export function WorkerRoster({
                   <span className="roster-icon" aria-hidden="true">
                     <AgentIcon family={member.agent.family} />
                   </span>
-                  <span className="roster-title">{member.chat.task}</span>
+                  <span className="roster-title">
+                    {agentLabel(member)} · {member.chat.task}
+                  </span>
                   <span className="roster-now">
-                    {statusLabels[member.status]}
+                    {member.status === 'idle' && noStepsRecorded(member)
+                      ? 'No steps recorded'
+                      : statusLabels[member.status]}
                   </span>
                 </span>
               </li>

@@ -254,6 +254,7 @@ function completedTaskUsage(
 const chatRowSchema = chatLinkRowSchema.extend({
   id: chatKeySchema,
   saved_task: monitorChatSchema.shape.task,
+  delegated_during: nullableText,
   activity_report: z
     .string()
     .transform(parseJson)
@@ -541,11 +542,23 @@ export class MonitorStore {
         usage_client: 'TEXT',
         usage_app: 'TEXT',
         run_started_at: 'INTEGER',
+        delegated_during: 'TEXT',
       }))
         if (!chatColumns.has(column))
           this.#sql.exec(
             `ALTER TABLE cloud_monitor_v1_chats ADD COLUMN ${column} ${definition}`,
           );
+      this.#sql.exec(`CREATE INDEX IF NOT EXISTS cloud_monitor_v1_worker_parent
+        ON cloud_monitor_v1_workers(parent)`);
+      // A parent can be removed independently, including by an older Worker.
+      // Erase its copied task from any surviving immediate children too.
+      this.#sql
+        .exec(`CREATE TRIGGER IF NOT EXISTS cloud_monitor_v1_clear_delegation
+        AFTER DELETE ON cloud_monitor_v1_chats
+        BEGIN
+          UPDATE cloud_monitor_v1_chats SET delegated_during = NULL
+          WHERE id IN (SELECT thread FROM cloud_monitor_v1_workers WHERE parent = OLD.id);
+        END`);
       // Clear done_note when activity_report leaves 'done', including under a
       // rolled-back Worker that does not know about the done_note column.
       this.#sql
@@ -1927,6 +1940,9 @@ export class MonitorStore {
     this.#sql.exec(
       `UPDATE cloud_monitor_v1_chats
       SET label = ${legacyLabelSql('?')}, description = ?, agent_name = ?,
+      delegated_during = COALESCE(
+        (SELECT ${savedTaskExpression} FROM cloud_monitor_v1_chats WHERE id = ?),
+        delegated_during),
       last_at = MAX(last_at, ?),
       activity_report = CASE WHEN ? THEN ? ELSE activity_report END,
       done_note = CASE WHEN ? THEN NULL ELSE done_note END,
@@ -1939,6 +1955,7 @@ export class MonitorStore {
       input.task,
       input.task,
       input.agent,
+      worker?.parent ?? null,
       at,
       Number(startsRun),
       JSON.stringify({ state: 'working' }),
@@ -2664,6 +2681,12 @@ export class MonitorStore {
     return monitorChatSchema.parse({
       id: value.id,
       task: value.saved_task,
+      // A filtered browser may not have access to the parent worker.
+      ...(browser !== undefined ||
+      worker === undefined ||
+      value.delegated_during === null
+        ? {}
+        : { delegatedDuring: value.delegated_during }),
       report: state?.report ?? null,
       ...(control === undefined
         ? {}

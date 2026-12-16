@@ -368,12 +368,13 @@ void it('opts in every hosted snapshot request while keeping the pagination curs
       url.searchParams.get('browser_metadata'),
       url.searchParams.get('activity_control'),
       url.searchParams.get('focus_target'),
+      url.searchParams.get('agent_context'),
     ]),
     [
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['POST', '/monitor/delete', '2', activityControlVersion, '1'],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', '1'],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', '1'],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', '1'],
+      ['POST', '/monitor/delete', '2', activityControlVersion, '1', '1'],
     ],
   );
   assert.equal(requests[1]?.url.searchParams.get('before'), 'next-page');

@@ -4,6 +4,7 @@ import type { MonitorChat } from '../../src/monitor/index.ts';
 import {
   ago,
   agentFamily,
+  agentLabel,
   agentOptions,
   buildTeam,
   displayAgent,
@@ -18,6 +19,7 @@ import {
   lastActive,
   leadActivity,
   listOrder,
+  noStepsRecorded,
   sourceOf,
   taskAgents,
   type HomeFilters,
@@ -158,6 +160,39 @@ const cases: [string, Partial<MonitorChat>, TaskStatus][] = [
   ],
 ];
 for (const [name, overrides, status] of cases) {
+  void it('distinguishes identical worker registrations and keeps actions without screenshots separate from empty registrations', () => {
+    const root = task();
+    const first = worker(root, root, {
+      task: 'Check prices',
+      createdRevision: 17,
+    });
+    const second = worker(root, root, {
+      task: 'Check prices',
+      createdRevision: 18,
+    });
+    assert.equal(agentLabel(member(root)), 'Codex');
+    assert.equal(agentLabel(member(first)), '#17 · Codex');
+    assert.equal(agentLabel(member(second)), '#18 · Codex');
+    assert.equal(noStepsRecorded(member(root)), false);
+    assert.equal(noStepsRecorded(member(first)), true);
+    assert.equal(noStepsRecorded(member(running(second))), false);
+    assert.equal(
+      noStepsRecorded(
+        member({
+          ...second,
+          activity: {
+            operation: 'see_page',
+            state: 'failed',
+            browser: null,
+            action: null,
+            at: now,
+          },
+        }),
+      ),
+      false,
+    );
+  });
+
   void it(`derives ${status} from ${name}`, () => {
     assert.equal(member(task(overrides)).status, status);
   });

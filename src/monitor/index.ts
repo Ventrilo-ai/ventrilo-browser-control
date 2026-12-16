@@ -56,6 +56,7 @@ export {
   activityControlVersion,
   activityControlLevel,
   activityControlVersions,
+  agentContextQuery,
   focusTargetQuery,
   focusTargetVersion,
   activityControlMutationSchema,
