@@ -630,7 +630,7 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
     browsers: [],
     tabs: ['browser'],
     get_ventrilo_help: ['topic'],
-    get_activity: ['activity_id'],
+    get_activity: ['activity_id', 'delegated_activity_id'],
     recover_activity: [],
     submit_bug_report: ['text'],
     submit_feature_request: ['text'],
@@ -2952,6 +2952,88 @@ void test('a legacy agent pause reaches the agent as a stopped note without a St
     reminder: activityReminder,
   });
   assert.doesNotMatch(snapshot.text, /Acknowledge|stop_id/u);
+});
+
+void test('get_activity keeps the caller receipt and requests only exact delegated progress', async () => {
+  const calls: TrackingRequest[] = [];
+  const progress = {
+    status: 'done',
+    retained_requests: 0,
+    latest_request: null,
+  } as const;
+  const metadata = { threadId: crypto.randomUUID() };
+  const args = { activity_id: activity, delegated_activity_id: browser };
+  const lookup = (track: TrackSession) =>
+    rpc(
+      'tools/call',
+      {
+        name: 'get_activity',
+        arguments: args,
+        _meta: metadata,
+      },
+      unexpected,
+      'account-a',
+      track,
+      undefined,
+      'Codex',
+    );
+  const result = toolResult(
+    await lookup(async (input) => {
+      calls.push(input);
+      return {
+        ...(await acceptedTracking(input)),
+        delegated_progress: progress,
+      };
+    }),
+  );
+  assert.deepEqual(calls, [
+    {
+      kind: 'resolve',
+      activity: await activityKey('account-a', activity),
+      delegated_activity: await activityKey('account-a', browser),
+      native: await nativeSessionKey('account-a', metadata, 'Codex'),
+    },
+  ]);
+  assert.deepEqual(
+    z
+      .object({
+        activity_id: z.uuid(),
+        task: z.string(),
+        delegated_progress: z.unknown(),
+      })
+      .parse(payload(result, 'delegated_progress')),
+    {
+      activity_id: activity,
+      task: flightTask,
+      delegated_progress: progress,
+    },
+  );
+  // An older peer must never be mistaken for a worker with no activity.
+  const unsupported = toolResult(await lookup(acceptedTracking));
+  assert.equal(unsupported.isError, true);
+  assert.match(unsupported.content[0]?.text ?? '', /tracking-unavailable/u);
+  for (const tool of [
+    browserWork,
+    {
+      name: 'update_activity',
+      arguments: { activity_id: activity, status: 'done' },
+    },
+  ]) {
+    const denied = toolResult(
+      await rpc(
+        'tools/call',
+        {
+          ...tool,
+          arguments: { ...tool.arguments, delegated_activity_id: browser },
+        },
+        unexpected,
+        'account-a',
+        recordTracking(calls),
+      ),
+    );
+    assert.equal(denied.isError, true);
+  }
+  assert.equal(calls.length, 1);
 });
 
 /** The JSON content block that carries the named key. */

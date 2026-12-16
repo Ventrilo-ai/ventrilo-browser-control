@@ -39,6 +39,7 @@ import {
   browserEnrollmentStatusPath,
   browserRenameResultSchema,
   type CompletedTaskUsage,
+  trackingResultSchema,
   type TrackingRequest,
   type MonitorChat,
   type MonitorImageObservation,
@@ -3757,6 +3758,143 @@ void it('drops expired worker mappings but requires the surviving root handle in
     }),
     root,
   );
+});
+
+void it('reads only the requested descendant’s retained progress without changing admission', (context) => {
+  const { store, database } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const native = 'codex:' + task;
+  const childNative = 'chatgpt:' + otherTask;
+  const root = registeredWorker(store, task, { native });
+  const child = registeredWorker(store, otherTask, {
+    native: childNative,
+    parent_activity: task,
+  });
+  const grand = workerActivity();
+  const leaf = registeredWorker(store, grand, { parent_activity: otherTask });
+  const sibling = workerActivity();
+  registeredWorker(store, sibling, { parent_activity: task });
+  const unrelated = workerActivity();
+  registeredWorker(store, unrelated);
+  const lookup = (
+    delegated_activity: string,
+    activity: string | null = task,
+    caller: string | null = native,
+  ) =>
+    trackingResultSchema.parse(
+      store.track({
+        kind: 'resolve',
+        activity,
+        native: caller,
+        delegated_activity,
+      }),
+    );
+  const empty = lookup(otherTask);
+  assert.equal(empty.state, 'linked');
+  assert.equal(empty.thread, root.thread);
+  assert.equal(empty.session_id, root.session_id);
+  assert.deepEqual(empty.delegated_progress, {
+    status: 'working',
+    retained_requests: 0,
+    latest_request: null,
+  });
+  store.seen({ thread: leaf.thread }, 'open_link', browserA);
+  const request = crypto.randomUUID();
+  store.seen(
+    { thread: leaf.thread, caption: 'Private search details' },
+    'see_page',
+    browserA,
+    request,
+  );
+  store.finish(request, 'failed');
+  store.track({
+    kind: 'update',
+    session_id: leaf.session_id,
+    activity: grand,
+    report: { state: 'needs_help', note: 'A private note' },
+  });
+  store.seen({ thread: child.thread }, 'click', browserB);
+  const before = store.tasksEpoch();
+  for (const value of [lookup(grand), lookup(grand, otherTask, childNative)]) {
+    assert.equal(value.state, 'linked');
+    const summary = value.delegated_progress;
+    assert.deepEqual(summary, {
+      status: 'needs_help',
+      retained_requests: 2,
+      latest_request: {
+        operation: 'see_page',
+        status: 'failed',
+        at: store.getChat(leaf.thread)?.lastAt,
+      },
+    });
+  }
+  for (const value of [
+    lookup(task),
+    lookup(unrelated),
+    lookup(workerActivity()),
+    lookup(sibling, otherTask, childNative),
+    lookup(task, otherTask, childNative),
+    lookup(otherTask, null),
+    lookup(otherTask, task, null),
+    lookup(otherTask, task, childNative),
+    lookup(grand, unrelated, null),
+    store.track({ kind: 'resolve', activity: otherTask, native }),
+    store.track({
+      kind: 'update',
+      session_id: root.session_id,
+      activity: otherTask,
+      report: { state: 'done' },
+    }),
+  ])
+    assert.equal(value.state, 'rejected');
+  assert.equal(store.tasksEpoch(), before);
+  assert.ok(store.stopActivityForThread(root.thread));
+  const stopped = lookup(otherTask);
+  assert.equal(stopped.state, 'linked');
+  assert.equal(stopped.delegated_progress?.status, 'stopped');
+  assert.equal(
+    Object.hasOwn(stopped.delegated_progress ?? {}, 'stop_id'),
+    false,
+  );
+});
+
+void it('rejects shared origins and broken delegation chains even when handles survive', (context) => {
+  const { store, database } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const native = 'codex:' + task;
+  const root = registeredWorker(store, task, { native });
+  const child = registeredWorker(store, otherTask, { parent_activity: task });
+  const grand = workerActivity();
+  registeredWorker(store, grand, { parent_activity: otherTask });
+  const lookup = (delegated_activity: string) =>
+    store.track({
+      kind: 'resolve',
+      native,
+      activity: task,
+      delegated_activity,
+    });
+  assert.equal(lookup(grand).state, 'linked');
+  database
+    .prepare(
+      'UPDATE cloud_monitor_v1_chats SET created_revision = created_revision + 1 WHERE id = ?',
+    )
+    .run(child.thread);
+  assert.equal(lookup(grand).state, 'rejected');
+  store.deleteChat(child.thread, creationRevision(store, child.thread));
+  assert.equal(lookup(grand).state, 'rejected');
+  const other = workerActivity();
+  registeredWorker(store, other, { parent_activity: task });
+  registeredWorker(store, workerActivity(), { native, parent_activity: task });
+  assert.equal(lookup(other).state, 'rejected');
+  assert.equal(
+    store.track({ kind: 'resolve', activity: task, native }).state,
+    'linked',
+  );
+  assert.ok(store.getChat(root.thread));
 });
 
 void it('separates same-native and distinct-native workers while preserving root metadata and native conflicts', (context) => {

@@ -84,13 +84,14 @@ const activityRowSchema = z.object({
   session_id: z.uuid(),
   thread: chatKeySchema,
 });
+const maxWorkerDepth = 16;
 const workerRowSchema = z.object({
   thread: chatKeySchema,
   parent: chatKeySchema,
   root: chatKeySchema,
   parent_revision: z.int().nonnegative(),
   root_revision: z.int().nonnegative(),
-  depth: z.int().min(1).max(16),
+  depth: z.int().min(1).max(maxWorkerDepth),
 });
 const workerLimit = 256;
 
@@ -1493,6 +1494,59 @@ export class MonitorStore {
     };
   }
 
+  // A parent receipt can include progress, never a worker binding. Walk
+  // the exact saved edges, including their generations, all the way to the
+  // root. Sharing a root or a session alone does not establish descent.
+  #delegatedProgress(
+    parent: string,
+    activity: string,
+  ): Extract<TrackingResult, { state: 'linked' }>['delegated_progress'] {
+    const target = this.#activity(activity);
+    if (target === undefined || target.thread === parent) return;
+    const state = this.#findActivityControlState(target.thread);
+    if (state === null) return;
+    let ancestor = false;
+    let current = target.thread;
+    for (let depth = 0; current !== state.root; depth++) {
+      if (depth >= maxWorkerDepth) return;
+      const edge = this.#worker(current);
+      if (
+        edge === undefined ||
+        !this.#sameCreation(edge.parent, edge.parent_revision)
+      )
+        return;
+      current = edge.parent;
+      if (current === parent) ancestor = true;
+    }
+    if (!ancestor || !this.#sameCreation(current, state.rootRevision)) return;
+    const latest = this.#one(
+      'SELECT * FROM cloud_monitor_v1_requests WHERE chat = ? ORDER BY seq DESC LIMIT 1',
+      target.thread,
+    );
+    const request = requestRowSchema.optional().parse(latest);
+    const { count } = countSchema.parse(
+      this.#one(
+        'SELECT COUNT(*) AS count FROM cloud_monitor_v1_requests WHERE chat = ?',
+        target.thread,
+      ),
+    );
+    return {
+      status:
+        state.stop?.pending_id != null
+          ? 'stopped'
+          : (state.report?.state ?? 'working'),
+      retained_requests: count,
+      latest_request:
+        request === undefined
+          ? null
+          : {
+              operation: request.operation,
+              status: request.status,
+              at: request.at,
+            },
+    };
+  }
+
   #resolveActivity(
     input: Extract<TrackingRequest, { kind: 'resolve' | 'recover' }>,
     session: z.infer<typeof sessionRowSchema> | undefined,
@@ -1517,6 +1571,25 @@ export class MonitorStore {
       return this.#ambiguousActivity();
     if (thread === undefined || !this.#registered(thread)) return unavailable;
     const binding = this.#binding(session, thread, includeAnalyticsRoot);
+    if (input.kind === 'resolve' && input.delegated_activity !== undefined) {
+      // The worker knows its parent handle. Require a live, unshared
+      // originating conversation in addition to that handle.
+      if (
+        !exact ||
+        input.native === null ||
+        session.native !== input.native ||
+        session.shared === 1 ||
+        session.thread !== thread ||
+        this.#sessionThreads(session).length !== 1
+      )
+        return unavailable;
+      const progress = this.#delegatedProgress(
+        thread,
+        input.delegated_activity,
+      );
+      if (progress === undefined) return unavailable;
+      return { ...binding, delegated_progress: progress };
+    }
     if (input.kind !== 'recover') return binding;
     const { recovery_activity_id } = z
       .object({ recovery_activity_id: z.uuid().nullable() })
@@ -1849,7 +1922,11 @@ export class MonitorStore {
           session.session_id,
         ),
       ).count;
-      if (depth > 16 || count >= workerLimit - 1 || sessionCount >= workerLimit)
+      if (
+        depth > maxWorkerDepth ||
+        count >= workerLimit - 1 ||
+        sessionCount >= workerLimit
+      )
         throw new Error('The worker tree exceeds its depth or stream budget.');
       if (existingSession !== undefined)
         thread = crypto.randomUUID().replaceAll('-', '');
