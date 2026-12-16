@@ -769,8 +769,8 @@ async function recordMonitor(
   }
 }
 function unavailableMonitor(
-  job: MonitorJob,
   issue: CaptureReason,
+  job: MonitorJob,
   reason: string,
 ): Promise<void> {
   return recordMonitor(job, {
@@ -792,7 +792,7 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
     const page = await captureMonitorObservation(tab, job.signal);
     const privacy = await checkPrivacy(tab);
     if (privacy !== null) {
-      await unavailableMonitor(job, 'privacy', privacy);
+      await unavailableMonitor('privacy', job, privacy);
       return;
     }
     observation = {
@@ -831,20 +831,20 @@ async function observeAfterResponse(
   if ('tab' in resolved) {
     const privacy = await tabPrivacyReason(resolved.tab);
     if (privacy !== null) {
-      await unavailableMonitor(local, 'privacy', privacy);
+      await unavailableMonitor('privacy', local, privacy);
       return;
     }
   }
   if ('reason' in resolved) {
-    await unavailableMonitor(local, resolved.issue, resolved.reason);
+    await unavailableMonitor(resolved.issue, local, resolved.reason);
     return;
   }
   const tab = resolved.tab;
   if (local.signal.aborted) return;
   if (!monitorCaptures.admit(tab, () => processMonitor(local, tab)))
     await unavailableMonitor(
-      local,
       'queue',
+      local,
       'The monitor observation queue reached its 16-call limit.',
     );
 }
