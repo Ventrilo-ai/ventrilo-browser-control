@@ -3984,6 +3984,24 @@ button.player-jump:hover:not(:disabled) {
 .agents .panel-head {
   border-block-end: 1px solid var(--color-border);
 }
+.agents .panel-toggle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Keep the count under the heading when the two cannot fit side by side. */
+@container watch (width < 22rem) {
+  .agents .panel-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .agents :is(.panel-icon, .panel-chevron) {
+    grid-row: 1 / span 2;
+  }
+  .agents .panel-chevron {
+    grid-column: 3;
+  }
+}
 .agents[data-collapsed] .panel-head {
   border-block-end-color: transparent;
 }
