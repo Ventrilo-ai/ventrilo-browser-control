@@ -3830,18 +3830,21 @@ button.player-jump:hover:not(:disabled) {
   padding: var(--space-8) var(--space-16);
   cursor: pointer;
   font-weight: 500;
+  outline-offset: -3px;
 }
 .call-log[open] {
   flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-block-size: 420px;
+  @container watch (width < 1100px) {
+    max-block-size: 420px;
+  }
 }
 .call-log[open] + .activity-scroll {
   display: none;
 }
 .call-page {
-  padding: 0 var(--space-16) var(--space-12);
+  padding: var(--space-4) var(--space-16) var(--space-12);
 }
 .call-controls {
   display: flex;

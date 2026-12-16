@@ -118,7 +118,10 @@ export function CallLog({
                 <time dateTime={new Date(call.admittedAt).toISOString()}>
                   {clockTime(call.admittedAt, day)}
                 </time>{' '}
-                · {call.operation} · {call.status}
+                {call.caption_title === null
+                  ? null
+                  : '· ' + describeActivity(call.operation) + ' '}
+                · {call.status}
               </span>
               <span dir="auto">{captureLabel(call, day)}</span>
             </li>

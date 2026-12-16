@@ -273,7 +273,7 @@ export function ActivityList({
         icon={<ListIcon />}
         title="Activity"
         titleId={heading}
-        meta={position(playback, open)}
+        meta={reading && open ? 'By start time' : position(playback, open)}
         open={open}
         onToggle={onToggle}
       />
