@@ -681,12 +681,17 @@ async function sourceCommand(
   tab: number,
   source: Pick<Frame, 'documentId'>,
   command: PageCommand,
-  options?: { readonly immediate?: boolean; readonly untilMs?: number },
+  options?: {
+    readonly immediate?: boolean;
+    readonly untilMs?: number;
+    readonly beforeDispatch?: () => void;
+  },
 ): Promise<Exclude<PageResult, { type: 'error' }>> {
   const cleanup = cleanupCommands.has(command.type);
   const immediate = options?.immediate !== false;
   const target = { tabId: tab, documentIds: [source.documentId] };
   async function invokeInstalled(): Promise<unknown> {
+    options?.beforeDispatch?.();
     const results = await inject(
       tab,
       () =>
@@ -1281,15 +1286,26 @@ async function captureFrame(
   }
   if (!monitor) return composeFrame(tab, frame, budget, depth, false, holdMs);
   budget.monitorWait?.throwIfAborted();
+  const lease = { dispatched: false };
   const leaseId = crypto.randomUUID();
   const measured = await (async () => {
-    const begun = await sourceCommand(tab, frame, {
-      type: 'begin-monitor-capture',
-      leaseId,
-      untilMs:
-        Date.now() +
-        Math.max(0, 15000 - (performance.now() - budget.startedAt)),
-    });
+    const begun = await sourceCommand(
+      tab,
+      frame,
+      {
+        type: 'begin-monitor-capture',
+        leaseId,
+        untilMs:
+          Date.now() +
+          Math.max(0, 15000 - (performance.now() - budget.startedAt)),
+      },
+      {
+        beforeDispatch: () => {
+          budget.monitorWait?.throwIfAborted();
+          lease.dispatched = true;
+        },
+      },
+    );
     if (begun.type !== 'monitor-capture-begun')
       throw new Error('The document did not preserve its action capture.');
     budget.monitorWait?.throwIfAborted();
@@ -1298,6 +1314,7 @@ async function captureFrame(
     (value) => ({ ok: true, value }) as const,
     (cause: unknown) => ({ ok: false, cause }) as const,
   );
+  if (!measured.ok && !lease.dispatched) throw measured.cause;
   const ended = await sourceCommand(tab, frame, {
     type: 'end-monitor-capture',
     leaseId,

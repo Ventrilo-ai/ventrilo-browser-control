@@ -190,6 +190,8 @@ function captureFixture(t: TestContext, includeChild = false) {
       readonly restoreError?: string;
       readonly viewInvalidated?: boolean;
     };
+    contexts?: () => Promise<unknown[]>;
+    beforeFrame?: () => Promise<void> | void;
     cleanupMs?: number;
     endMonitor?: (documentId: string) => void;
     onSeek?: () => void;
@@ -444,19 +446,18 @@ function captureFixture(t: TestContext, includeChild = false) {
       },
     },
     webNavigation: {
-      getFrame: ({
+      getFrame: async ({
         tabId,
         documentId,
       }: {
         tabId: number;
         documentId: string;
       }) => {
+        await state.beforeFrame?.();
         const activeChild = currentChild();
-        return Promise.resolve(
-          documentId === activeChild.documentId
-            ? activeChild
-            : currentTop(tabId),
-        );
+        return documentId === activeChild.documentId
+          ? activeChild
+          : currentTop(tabId);
       },
       getAllFrames: () =>
         Promise.resolve(
@@ -595,6 +596,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     runtime: {
       // An offscreen document is open after a creation not yet closed.
       getContexts: () =>
+        state.contexts?.() ??
         Promise.resolve(documents.at(-1) === 'create' ? [{}] : []),
       sendMessage: (request: RenderRequest) => {
         renders.push({ ...request, holdMs: request.deadline - Date.now() });
@@ -1651,29 +1653,41 @@ void it('yields a macrotask before sampling web fonts and exits on the first sta
   assert.equal(tight.elapsedMs, 10);
 });
 
-void it('yields a queued draw and restores its tab before the agent wait expires', async (t) => {
+function monitorFixture(t: TestContext, includeChild = false) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const f = captureFixture(t);
+  const fixture = captureFixture(t, includeChild);
   const ended: string[] = [];
-  f.state.endMonitor = (id) => {
+  fixture.state.endMonitor = (id) => {
     ended.push(id);
   };
-  f.state.render = () =>
-    new Promise((resolve) =>
-      setTimeout(() => {
-        resolve({ ok: true, png: 'AA==', drew: true });
-      }, 3300),
-    );
+  return { ...fixture, ended };
+}
+
+function advanceBy(t: TestContext, ms: number): Promise<void> {
+  return advanceUntilSettled(
+    t,
+    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  );
+}
+
+function slowRender(): Promise<unknown> {
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      resolve({ ok: true, png: 'AA==', drew: true });
+    }, 3300),
+  );
+}
+
+void it('yields a queued draw and restores its tab before the agent wait expires', async (t) => {
+  const f = monitorFixture(t);
+  f.state.render = slowRender;
   const connection = new AbortController();
   const captures = Promise.allSettled(
     [3, 4, 5, 6, 7].map((id) =>
       f.captureMonitorObservation(id, connection.signal),
     ),
   );
-  await advanceUntilSettled(
-    t,
-    new Promise((resolve) => setTimeout(resolve, 1000)),
-  );
+  await advanceBy(t, 1000);
   assert.equal(f.monitorLeases.length, 4);
   assert.equal(f.renders.length, 1);
   const started = Date.now();
@@ -1683,7 +1697,7 @@ void it('yields a queued draw and restores its tab before the agent wait expires
   );
   assert.ok('text' in read && read.text === 'ok');
   assert.ok(Date.now() - started >= 4600 && Date.now() - started < 5000);
-  assert.ok(ended.includes('top-5'));
+  assert.ok(f.ended.includes('top-5'));
   const results = await advanceUntilSettled(t, captures);
   assert.ok(results[2]?.status === 'rejected');
   assert.match(String(results[2].reason), /yielded to a waiting agent/);
@@ -1696,8 +1710,7 @@ void it('yields a queued draw and restores its tab before the agent wait expires
 });
 
 void it('keeps the queue timeout visible through two expired leases', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const f = captureFixture(t, true);
+  const f = monitorFixture(t, true);
   f.state.render = unanswered;
   f.state.endMonitor = (id) => {
     if (id === 'top' || id === 'child') throw new Error('expired lease');
@@ -1714,53 +1727,33 @@ void it('keeps the queue timeout visible through two expired leases', async (t) 
 });
 
 void it('withdraws a queued monitor on disconnect without stopping the active draw', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const f = captureFixture(t);
+  const f = monitorFixture(t);
   const connection = new AbortController();
   const gate = Promise.withResolvers<unknown>();
   f.state.render = () => gate.promise;
-  const ended: string[] = [];
-  f.state.endMonitor = (id) => {
-    ended.push(id);
-  };
   const first = f.captureMonitorObservation(3);
   const second = f.captureMonitorObservation(4, connection.signal);
-  await advanceUntilSettled(
-    t,
-    new Promise((resolve) => setTimeout(resolve, 500)),
-  );
+  await advanceBy(t, 500);
   assert.equal(f.monitorLeases.length, 2);
   connection.abort(new Error('disconnected'));
   await advanceUntilSettled(t, assert.rejects(second, /disconnected/));
-  assert.deepEqual(ended, ['top-4']);
+  assert.deepEqual(f.ended, ['top-4']);
   gate.resolve({ ok: true, png: 'AA==', drew: true });
   await advanceUntilSettled(t, first);
   assert.equal(f.renders.length, 1);
 });
 
 void it('yields behind queued agent images without dispatching a stale monitor draw', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const f = captureFixture(t, true);
+  const f = monitorFixture(t, true);
   f.state.cleanupMs = 150;
-  f.state.render = () =>
-    new Promise((resolve) =>
-      setTimeout(() => {
-        resolve({ ok: true, png: 'AA==', drew: true });
-      }, 3300),
-    );
+  f.state.render = slowRender;
   const images = Promise.all([8, 9].map((id) => f.seePage({ tab: id })));
-  await advanceUntilSettled(
-    t,
-    new Promise((resolve) => setTimeout(resolve, 500)),
-  );
+  await advanceBy(t, 500);
   const monitor = assert.rejects(
     f.captureMonitorObservation(tab, new AbortController().signal),
     /yielded/,
   );
-  await advanceUntilSettled(
-    t,
-    new Promise((resolve) => setTimeout(resolve, 500)),
-  );
+  await advanceBy(t, 500);
   assert.deepEqual(f.monitorLeases, ['top', 'child']);
   const started = Date.now();
   await advanceUntilSettled(t, f.seePage({ tab, mode: 'text' }));
@@ -1768,3 +1761,49 @@ void it('yields behind queued agent images without dispatching a stale monitor d
   await advanceUntilSettled(t, Promise.all([images, monitor]));
   assert.equal(f.renders.length, 2);
 });
+
+for (const stage of ['access lookup', 'lease', 'renderer']) {
+  void it(
+    'yields during the last check before dispatching the ' + stage,
+    async (t) => {
+      const f = monitorFixture(t);
+      await new Promise((resolve) => setImmediate(resolve));
+      const checking = Promise.withResolvers<undefined>();
+      const resume = Promise.withResolvers<undefined>();
+      let calls = 0;
+      if (stage !== 'renderer') {
+        f.state.beforeFrame = () => {
+          if (++calls === (stage === 'access lookup' ? 1 : 2)) {
+            checking.resolve(undefined);
+            return resume.promise;
+          }
+          if (stage === 'access lookup' && calls === 2)
+            return new Promise<void>((resolve) => setTimeout(resolve, 400));
+          return undefined;
+        };
+        f.state.cleanupMs = 350;
+      } else {
+        f.state.contexts = async () => {
+          checking.resolve(undefined);
+          await resume.promise;
+          return [];
+        };
+      }
+      const monitor = assert.rejects(
+        f.captureMonitorObservation(tab, new AbortController().signal),
+        /yielded/,
+      );
+      await advanceUntilSettled(t, checking.promise);
+      const text = f.seePage({ tab, mode: 'text' });
+      if (stage !== 'renderer')
+        setTimeout(() => {
+          resume.resolve(undefined);
+        }, 4700);
+      await advanceUntilSettled(t, Promise.all([monitor, text]));
+      resume.resolve(undefined);
+      assert.equal(f.monitorLeases.length, stage !== 'renderer' ? 0 : 1);
+      assert.equal(f.renders.length, 0);
+      assert.deepEqual(f.documents, []);
+    },
+  );
+}

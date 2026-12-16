@@ -153,7 +153,7 @@ export async function withOffscreenDocument<T>(
     requireAvailable();
     clearTimeout(idle);
     try {
-      await openDocument(options, budget.untilMs);
+      await openDocument(options, budget);
       budget.waitSignal?.throwIfAborted();
     } catch (cause) {
       // A document that may still be open is closed once idle.
@@ -174,7 +174,7 @@ export async function withOffscreenDocument<T>(
 // by the operation's deadline and does not count against its hold.
 async function openDocument(
   options: chrome.offscreen.CreateParameters,
-  untilMs: number,
+  { untilMs, waitSignal }: OffscreenBudget,
 ): Promise<void> {
   const late = new OffscreenIntegrityError(
     'The offscreen document did not open before the operation’s deadline.',
@@ -193,13 +193,17 @@ async function openDocument(
       );
       requireAvailable();
     }
-    const open = await within(documentOpen()).catch((cause: unknown) => {
-      if (cause === late) throw late;
+    // Only the read-only lookup can be abandoned. A creation or close must
+    // settle under this reservation before the next owner can use Chrome.
+    waitSignal?.throwIfAborted();
+    const lookup = documentOpen().catch((cause: unknown) => {
       throw new OffscreenIntegrityError(
         'Chrome did not report whether an offscreen document is open.',
         { cause },
       );
     });
+    const open = await settledBy(lookup, untilMs, () => late, waitSignal);
+    waitSignal?.throwIfAborted();
     if (!open) {
       await within(chrome.offscreen.createDocument(options)).catch(
         (cause: unknown) => {
