@@ -262,6 +262,7 @@ interface CurrentView {
   };
 }
 interface CaptureBudget {
+  monitorWait?: AbortSignal;
   readonly startedAt: number;
   readonly signal: AbortSignal | undefined;
   frames: number;
@@ -294,6 +295,7 @@ const views = new Map<number, CurrentView>();
 const operating = new Map<number, CaptureBudget>();
 const captureBudgetMs = 15_000;
 class CaptureIntegrityError extends Error {}
+class MonitorWaitError extends CaptureIntegrityError {}
 class PopupCleanupError extends AggregateError {}
 
 interface NativeWriteState {
@@ -422,7 +424,7 @@ async function exclusively<T>(
   tab: number,
   signal: AbortSignal | undefined,
   operation: () => Promise<T>,
-  monitor?: { readonly startedAt: number },
+  monitor?: { readonly startedAt: number; readonly yieldToAgent: () => void },
   overlay?: LiveOverlayAdmission,
 ): Promise<T> {
   const release = await tabLocks
@@ -435,6 +437,7 @@ async function exclusively<T>(
             captureBudgetMs -
             (performance.now() - monitor.startedAt),
       signal,
+      monitor?.yieldToAgent,
     )
     .catch((cause: unknown) => {
       requireConnection(signal);
@@ -955,6 +958,7 @@ async function render(
   signal: AbortSignal | undefined,
   holdMs = renderMaxMs,
   child?: { readonly tab: number; readonly documentId: string },
+  waitSignal?: AbortSignal,
 ): Promise<Extract<RenderResponse, { ok: true }>> {
   const message: RenderRequest = { target: 'page-snapshot', ...request };
   // Check serialized byte size before crossing Chrome messaging: a UTF-16 code
@@ -981,11 +985,12 @@ async function render(
         justification:
           'Render the current page and its visible frames as one image.',
       },
-      { untilMs: request.deadline, holdMs },
+      { untilMs: request.deadline, holdMs, waitSignal },
       async (untilMs) => {
         // Distinguish a document exhausting its own hold from the outer
         // operation deadline cutting that hold short.
         hold.full = untilMs < request.deadline;
+        waitSignal?.throwIfAborted();
         requireConnection(signal);
         const value: unknown = await chrome.runtime.sendMessage({
           ...message,
@@ -1275,6 +1280,7 @@ async function captureFrame(
     if (policy === 'retry') holdMs = slowFrameRenderMaxMs;
   }
   if (!monitor) return composeFrame(tab, frame, budget, depth, false, holdMs);
+  budget.monitorWait?.throwIfAborted();
   const leaseId = crypto.randomUUID();
   const measured = await (async () => {
     const begun = await sourceCommand(tab, frame, {
@@ -1286,6 +1292,7 @@ async function captureFrame(
     });
     if (begun.type !== 'monitor-capture-begun')
       throw new Error('The document did not preserve its action capture.');
+    budget.monitorWait?.throwIfAborted();
     return composeFrame(tab, frame, budget, depth, true, holdMs);
   })().then(
     (value) => ({ ok: true, value }) as const,
@@ -1306,6 +1313,16 @@ async function captureFrame(
           'Monitor capture and cleanup both failed.',
           { cause: measured.cause },
         );
+    if (!measured.ok && measured.cause instanceof MonitorWaitError) {
+      // Nested leases can expire together. Report the wait and cleanup once.
+      const wait = measured.cause;
+      throw new MonitorWaitError(
+        wait.cause
+          ? wait.message
+          : wait.message + ' Monitor capture cleanup failed.',
+        { cause },
+      );
+    }
     throw new CaptureIntegrityError('Monitor capture cleanup failed.', {
       cause,
     });
@@ -1563,9 +1580,10 @@ async function composeFrame(
         budget.signal,
         holdMs,
         depth > 0 ? { tab, documentId: frame.documentId } : undefined,
+        budget.monitorWait,
       );
     const rendered = monitor
-      ? await renderMonitor(request.deadline, budget.signal, draw)
+      ? await renderMonitor(request.deadline, budget.monitorWait, draw)
       : await draw();
     // A top image that painted no pixel where the measured document pictures
     // text, images or controls drew nothing: an explicit failure, not a blank
@@ -1914,7 +1932,7 @@ async function waitForPendingCommit(
 // Overlap measurement on ready tabs. Only one background draw may reserve
 // the offscreen document, so agent renders bypass the monitor backlog.
 const monitorExpired = (): Error =>
-  new CaptureIntegrityError(
+  new MonitorWaitError(
     'Monitor queue wait exceeded the 15-second capture budget.',
   );
 const prepareMonitor = monitorQueue(4, monitorExpired);
@@ -1950,11 +1968,17 @@ function monitorCapture(
   readonly title: string;
   readonly url: string;
 }> {
+  // Interrupt only the wait for a background draw. Active draws and lease
+  // cleanup keep the original connection signal and exclusive tab ownership.
+  const queued = new AbortController();
   return exclusively(
     tab,
     signal,
     async () => {
       const budget = createCaptureBudget(tab, startedAt);
+      budget.monitorWait = signal
+        ? AbortSignal.any([signal, queued.signal])
+        : queued.signal;
       requireCaptureBudget(budget);
       const top = await readFrame(tab, 0);
       requireCaptureBudget(budget);
@@ -1970,7 +1994,16 @@ function monitorCapture(
         url: url.origin + url.pathname,
       };
     },
-    { startedAt },
+    {
+      startedAt,
+      yieldToAgent: () => {
+        queued.abort(
+          new MonitorWaitError(
+            'Monitor draw yielded to a waiting agent on this tab.',
+          ),
+        );
+      },
+    },
   );
 }
 // Diagnostics for the action-accuracy eval build; the product never installs

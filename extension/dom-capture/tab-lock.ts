@@ -19,11 +19,13 @@ export interface TabLocks {
     holder: TabHolder,
     untilMs: number,
     signal?: AbortSignal,
+    yieldToAgent?: () => void,
   ) => Promise<() => void>;
 }
 
 interface Hold {
   readonly holder: TabHolder;
+  readonly yieldToAgent: (() => void) | undefined;
   readonly released: Promise<undefined>;
 }
 
@@ -31,6 +33,7 @@ async function releasedBy(
   released: Promise<undefined>,
   untilMs: number,
   signal: AbortSignal | undefined,
+  yieldToAgent: (() => void) | undefined,
 ): Promise<boolean> {
   const expired = Promise.withResolvers<false>();
   const abort = (): void => {
@@ -42,11 +45,16 @@ async function releasedBy(
     },
     Math.max(0, untilMs - Date.now()),
   );
+  // Reserve 400 ms (two typical lease releases) of an agent's wait for monitor lease cleanup.
+  const yieldTimer =
+    yieldToAgent &&
+    setTimeout(yieldToAgent, Math.max(0, untilMs - Date.now() - 400));
   signal?.addEventListener('abort', abort, { once: true });
   try {
     return await Promise.race([released.then(() => true), expired.promise]);
   } finally {
     clearTimeout(timer);
+    clearTimeout(yieldTimer);
     signal?.removeEventListener('abort', abort);
   }
 }
@@ -54,7 +62,7 @@ async function releasedBy(
 export function createTabLocks(): TabLocks {
   const holds = new Map<number, Hold>();
   return {
-    async acquire(tab, holder, untilMs, signal) {
+    async acquire(tab, holder, untilMs, signal, yieldToAgent) {
       // Without a hold this runs to completion synchronously, so two calls in
       // the same turn cannot both take the tab.
       signal?.throwIfAborted();
@@ -65,14 +73,21 @@ export function createTabLocks(): TabLocks {
       ) {
         if (holder === 'agent' && hold.holder === 'agent')
           throw new TabBusy('An operation is already in progress on this tab.');
-        if (!(await releasedBy(hold.released, untilMs, signal)))
+        if (
+          !(await releasedBy(
+            hold.released,
+            untilMs,
+            signal,
+            holder === 'agent' ? hold.yieldToAgent : undefined,
+          ))
+        )
           throw new TabBusy(
             'Another operation held this tab past the deadline.',
           );
         signal?.throwIfAborted();
       }
       const released = Promise.withResolvers<undefined>();
-      const taken: Hold = { holder, released: released.promise };
+      const taken: Hold = { holder, yieldToAgent, released: released.promise };
       holds.set(tab, taken);
       return () => {
         if (holds.get(tab) === taken) holds.delete(tab);

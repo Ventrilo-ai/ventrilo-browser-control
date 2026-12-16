@@ -1037,20 +1037,22 @@ Only one monitor draw at a time enters the renderer queue
 (`dom-capture/monitor-queue.ts`), so background observation takes at most one of
 the shared offscreen document's eight reservations. Each capture has its own
 15-second envelope from when it starts, which covers waiting for its tab to
-report its page loaded, for preparation and render slots and for the tab.
-Readiness is not rechecked after those waits. The image must show one top
-document, checked by document identity rather than tab status. Recording runs
-after the capture and does not hold the tab's later captures. A capture can
-therefore show the tab after a later operation that ran before it took the tab.
-A capture that fails publishes no step and is recorded only as the task's
-capture issue. Capture and storage issues are diagnostics: they stay in task
-metadata (`/monitor/state`) and the extension log. The Monitor uses the image
-receipt's exact browser identity, the owner's access and live presence, and
-typed image responses from the Bridge. It skips unavailable owners and resumes
-reads on a newer online sighting or a new grant. The Bridge rechecks the current
-receipt and owner's grant after a queued wait and before it starts delivering
-verified bytes. A missing receipt and an owner-confirmed missing file are
-distinct. The viewer retains the last reported presence through its own
+report its page loaded, for preparation and render slots and for the tab. If an
+agent waits 4.6 seconds for the same tab, the monitor gives up any pending or
+subsequent draw and restores its leases. Active work and slow cleanup can still
+exhaust the five-second wait. Readiness is not rechecked after those waits. The
+image must show one top document, checked by document identity rather than tab
+status. Recording runs after the capture and does not hold the tab's later
+captures. A capture can therefore show the tab after a later operation that ran
+before it took the tab. A capture that fails publishes no step and is recorded
+only as the task's capture issue. Capture and storage issues are diagnostics:
+they stay in task metadata (`/monitor/state`) and the extension log. The Monitor
+uses the image receipt's exact browser identity, the owner's access and live
+presence, and typed image responses from the Bridge. It skips unavailable owners
+and resumes reads on a newer online sighting or a new grant. The Bridge rechecks
+the current receipt and owner's grant after a queued wait and before it starts
+delivering verified bytes. A missing receipt and an owner-confirmed missing file
+are distinct. The viewer retains the last reported presence through its own
 reconnect. Its bounded cache can retain loaded screenshots and confirmed local
 file misses. Transfer and decode failures become local image state. Current
 hosted and embedded clients opt in to the browser default name and removal

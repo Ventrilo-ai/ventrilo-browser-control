@@ -190,6 +190,8 @@ function captureFixture(t: TestContext, includeChild = false) {
       readonly restoreError?: string;
       readonly viewInvalidated?: boolean;
     };
+    cleanupMs?: number;
+    endMonitor?: (documentId: string) => void;
     onSeek?: () => void;
     onInspect?: () => void;
     onSample?: () => unknown;
@@ -224,9 +226,9 @@ function captureFixture(t: TestContext, includeChild = false) {
     childUrl: child.url,
     childLifecycle: child.documentLifecycle,
   };
-  const currentTop = () => ({
+  const currentTop = (tabId = tab) => ({
     ...top,
-    documentId: state.topDocumentId,
+    documentId: tabId === tab ? state.topDocumentId : 'top-' + String(tabId),
     url: state.topUrl,
     documentLifecycle: state.topLifecycle,
   });
@@ -251,6 +253,7 @@ function captureFixture(t: TestContext, includeChild = false) {
         monitorLeases.push(documentId);
         return { type: 'monitor-capture-begun' };
       case 'end-monitor-capture':
+        state.endMonitor?.(documentId);
         return { type: 'monitor-capture-ended' };
       case 'begin-observation':
       case 'sample-observation':
@@ -280,6 +283,24 @@ function captureFixture(t: TestContext, includeChild = false) {
             includeChild && !isChild
               ? [{ status: 'available', elementId: 2, nonce: childNonce }]
               : [],
+        };
+      case 'extract-text':
+        return {
+          type: 'text-extracted',
+          page: {
+            mode: 'text',
+            url,
+            title: 'read',
+            text: 'ok',
+            scope: 'loaded_top_document',
+            limited_by: 'none',
+            omitted_subtrees: {
+              hidden: 0,
+              chrome: 0,
+              embedded_documents: 0,
+              graphics: 0,
+            },
+          },
         };
       case 'capture-status':
         return { type: 'capture-status', settling: 'settled' };
@@ -423,10 +444,18 @@ function captureFixture(t: TestContext, includeChild = false) {
       },
     },
     webNavigation: {
-      getFrame: ({ documentId }: { documentId: string }) => {
+      getFrame: ({
+        tabId,
+        documentId,
+      }: {
+        tabId: number;
+        documentId: string;
+      }) => {
         const activeChild = currentChild();
         return Promise.resolve(
-          documentId === activeChild.documentId ? activeChild : currentTop(),
+          documentId === activeChild.documentId
+            ? activeChild
+            : currentTop(tabId),
         );
       },
       getAllFrames: () =>
@@ -451,7 +480,7 @@ function captureFixture(t: TestContext, includeChild = false) {
         const isChild =
           target.documentIds?.[0] === activeChild.documentId ||
           target.frameIds?.[0] === activeChild.frameId;
-        const source = isChild ? activeChild : currentTop();
+        const source = isChild ? activeChild : currentTop(target.tabId);
         if (func === undefined) {
           if (files?.includes('dom-capture/pdf.js') === true)
             return Promise.resolve([]);
@@ -532,9 +561,22 @@ function captureFixture(t: TestContext, includeChild = false) {
           default:
             return assert.fail(`Unexpected injection ${func.name}`);
         }
-        return Promise.resolve([
+        const reply = [
           { documentId: source.documentId, frameId: source.frameId, result },
-        ]);
+        ];
+        if (
+          state.cleanupMs &&
+          typeof args[0] === 'object' &&
+          args[0] &&
+          'type' in args[0] &&
+          args[0].type === 'end-monitor-capture'
+        )
+          return new Promise((resolve) =>
+            setTimeout(() => {
+              resolve(reply);
+            }, state.cleanupMs),
+          );
+        return Promise.resolve(reply);
       },
     },
     offscreen: {
@@ -564,6 +606,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     chrome,
     console: { warn: (...args: unknown[]) => warnings.push(args) },
     AbortController,
+    AbortSignal,
     Error,
     Date,
     URL,
@@ -1606,4 +1649,122 @@ void it('yields a macrotask before sampling web fonts and exits on the first sta
   const tight = await runWaitForFonts([1, 2, 3], 10);
   assert.deepEqual(tight.events, ['wait:0', 'draw:0', 'wait:10', 'draw:1']);
   assert.equal(tight.elapsedMs, 10);
+});
+
+void it('yields a queued draw and restores its tab before the agent wait expires', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const f = captureFixture(t);
+  const ended: string[] = [];
+  f.state.endMonitor = (id) => {
+    ended.push(id);
+  };
+  f.state.render = () =>
+    new Promise((resolve) =>
+      setTimeout(() => {
+        resolve({ ok: true, png: 'AA==', drew: true });
+      }, 3300),
+    );
+  const connection = new AbortController();
+  const captures = Promise.allSettled(
+    [3, 4, 5, 6, 7].map((id) =>
+      f.captureMonitorObservation(id, connection.signal),
+    ),
+  );
+  await advanceUntilSettled(
+    t,
+    new Promise((resolve) => setTimeout(resolve, 1000)),
+  );
+  assert.equal(f.monitorLeases.length, 4);
+  assert.equal(f.renders.length, 1);
+  const started = Date.now();
+  const read = await advanceUntilSettled(
+    t,
+    f.seePage({ tab: 5, mode: 'text' }),
+  );
+  assert.ok('text' in read && read.text === 'ok');
+  assert.ok(Date.now() - started >= 4600 && Date.now() - started < 5000);
+  assert.ok(ended.includes('top-5'));
+  const results = await advanceUntilSettled(t, captures);
+  assert.ok(results[2]?.status === 'rejected');
+  assert.match(String(results[2].reason), /yielded to a waiting agent/);
+  assert.equal(
+    results.filter((result) => result.status === 'fulfilled').length,
+    4,
+  );
+  assert.equal(f.renders.length, 4);
+  assert.equal(f.monitorLeases.length, 5);
+});
+
+void it('keeps the queue timeout visible through two expired leases', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const f = captureFixture(t, true);
+  f.state.render = unanswered;
+  f.state.endMonitor = (id) => {
+    if (id === 'top' || id === 'child') throw new Error('expired lease');
+  };
+  const results = await advanceUntilSettled(
+    t,
+    Promise.allSettled(
+      [4, 5, 6, 3].map((id) => f.captureMonitorObservation(id)),
+    ),
+  );
+  const last = results.at(-1);
+  assert.ok(last?.status === 'rejected');
+  assert.match(String(last.reason), /queue wait exceeded.*cleanup failed/);
+});
+
+void it('withdraws a queued monitor on disconnect without stopping the active draw', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const f = captureFixture(t);
+  const connection = new AbortController();
+  const gate = Promise.withResolvers<unknown>();
+  f.state.render = () => gate.promise;
+  const ended: string[] = [];
+  f.state.endMonitor = (id) => {
+    ended.push(id);
+  };
+  const first = f.captureMonitorObservation(3);
+  const second = f.captureMonitorObservation(4, connection.signal);
+  await advanceUntilSettled(
+    t,
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  );
+  assert.equal(f.monitorLeases.length, 2);
+  connection.abort(new Error('disconnected'));
+  await advanceUntilSettled(t, assert.rejects(second, /disconnected/));
+  assert.deepEqual(ended, ['top-4']);
+  gate.resolve({ ok: true, png: 'AA==', drew: true });
+  await advanceUntilSettled(t, first);
+  assert.equal(f.renders.length, 1);
+});
+
+void it('yields behind queued agent images without dispatching a stale monitor draw', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const f = captureFixture(t, true);
+  f.state.cleanupMs = 150;
+  f.state.render = () =>
+    new Promise((resolve) =>
+      setTimeout(() => {
+        resolve({ ok: true, png: 'AA==', drew: true });
+      }, 3300),
+    );
+  const images = Promise.all([8, 9].map((id) => f.seePage({ tab: id })));
+  await advanceUntilSettled(
+    t,
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  );
+  const monitor = assert.rejects(
+    f.captureMonitorObservation(tab, new AbortController().signal),
+    /yielded/,
+  );
+  await advanceUntilSettled(
+    t,
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  );
+  assert.deepEqual(f.monitorLeases, ['top', 'child']);
+  const started = Date.now();
+  await advanceUntilSettled(t, f.seePage({ tab, mode: 'text' }));
+  assert.ok(Date.now() - started >= 4900);
+  await advanceUntilSettled(t, Promise.all([images, monitor]));
+  assert.equal(f.renders.length, 2);
 });
