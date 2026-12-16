@@ -1856,9 +1856,10 @@ notice links to `/setup`.
 Browser names can be edited or reset in Monitor Settings → Browsers. An empty
 browser list links to Setup for the Chrome profile that opens it. Sign-in
 required and Remove explain how to reconnect from the toolbar in the affected
-profile. Sign-in, setup and authorization stay light regardless of system
-preference. Monitor Settings → Appearance chooses System, Light or Dark per
-device; System follows the device, or ChatGPT's theme inside ChatGPT.
+profile. Sign-in, Connect this browser and the extension-removed page follow the
+system's light or dark preference; setup and authorization stay light. Monitor
+Settings → Appearance chooses System, Light or Dark per device; System follows
+the device, or ChatGPT's theme inside ChatGPT.
 
 Each build target also fixes the extension's identity. `extension-defines.ts`
 owns the production and developer manifest keys (public keys only; unpacked

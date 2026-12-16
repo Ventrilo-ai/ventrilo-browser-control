@@ -93,12 +93,9 @@ a:not(.button){color:var(--color-text)}
 }
 :where(button:enabled,a.button):hover{background:color-mix(in srgb,var(--color-accent),#000 12%)}
 :where(button,a,input):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
-button.secondary,a.button.secondary,button[value=deny]{background:var(--color-surface);color:var(--color-subtle);border-color:var(--color-border-strong)}
+button.secondary,a.button.secondary,button.google,button[value=deny]{background:var(--color-surface);color:var(--color-subtle);border-color:var(--color-border-strong)}
 button.ghost,a.button.ghost{background:none;color:var(--color-muted);border-color:transparent}
-button:is(.secondary,.ghost,[value=deny]):enabled:hover,a.button:is(.secondary,.ghost):hover{background:var(--color-hover)}
-button.google{font:500 var(--text-sm)/var(--leading-sm) Roboto,Inter,var(--font-ui);padding:0 var(--space-16);gap:var(--space-10);background:#fff;color:#1f1f1f;border-color:#747775}
-button.google:hover:not(:disabled){background:#f2f2f2}
-button.google img{width:18px;height:18px;flex:none;object-fit:contain}
+button:is(.secondary,.google,.ghost,[value=deny]):enabled:hover,a.button:is(.secondary,.ghost):hover{background:var(--color-hover)}
 button:disabled{opacity:.6;cursor:default}
 #sign-in-page{margin-top:var(--space-24)}
 #sign-in-page .actions{margin:0}
@@ -106,14 +103,11 @@ button:disabled{opacity:.6;cursor:default}
 #sign-in-page label{font-size:var(--text-sm);font-weight:500;color:var(--color-text)}
 #sign-in-page input[type=password]{width:100%;font:14px/1.5 var(--font-code);padding:var(--space-10) var(--space-14);border:1px solid var(--color-control-border);border-radius:var(--radius-md);background:var(--color-surface);color:var(--color-text)}
 #sign-in-page .hint{font-size:var(--text-sm);color:var(--color-muted);margin:var(--space-12) 0 0}
-#sign-in-page .provider-actions{display:grid;gap:var(--space-10)}
-.provider-actions button{font:500 var(--text-sm)/var(--leading-sm) Roboto,Inter,var(--font-ui);gap:var(--space-10);min-height:44px;padding:var(--space-10) var(--space-16);background:#fff;border-color:#747775;color:#1f1f1f}
-.provider-actions button:enabled:hover{background:#f2f2f2;border-color:#1f1f1f}
-.provider-actions button img{width:18px;height:18px;flex:none;object-fit:contain}
 /* The official Blossom includes clear space around the visible mark. */
 img[src="/assets/sign-in-openai-blossom.svg"]{scale:2}
-.terms-notice{margin:var(--space-12) 0 0;font-size:var(--text-sm);line-height:var(--leading-sm);color:var(--color-muted)}
-.terms-notice a{color:var(--color-accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+.terms-notice{margin:0;font-size:var(--text-xs);line-height:18px;color:var(--color-text)}
+.terms-notice strong{font-weight:600}
+.terms-notice a{color:var(--color-link);text-underline-offset:2px;white-space:nowrap}
 a.button[aria-disabled]{pointer-events:none}
 code{font:13px/1.5 var(--font-code);background:var(--color-sunken);padding:var(--space-2) var(--space-6);border-radius:var(--radius-sm);color:var(--color-text);overflow-wrap:anywhere}
 .copy{display:flex;align-items:center;gap:var(--space-8);min-height:40px;margin:0 0 var(--space-12);padding:var(--space-4) var(--space-4) var(--space-4) var(--space-12);border-radius:var(--radius-md);background:var(--color-hover)}
@@ -126,6 +120,51 @@ button.icon[data-copied]::before{content:"\\2713";background:none;mask:none;colo
 button.link{min-height:0;background:none;border:0;color:var(--color-text);padding:0;font-weight:500;text-decoration:underline}
 footer{text-align:center}
 #status:empty{display:none}
+/* Sign-in and the extension-removed page follow the reader's light or dark
+   setting; the other pages are light only. */
+:root:has(.themed){
+  color-scheme:light dark;
+  --color-text:light-dark(#101828,#f5f5f6);
+  --color-muted:light-dark(#64748b,#94a3b8);
+  --color-subtle:var(--color-muted);
+  --color-accent:#7c3aed;
+  --color-link:light-dark(#7c3aed,#a78bfa);
+  --color-surface:light-dark(#fff,#1b2534);
+  --art-panel:url(/assets/art-panel-light.jpg);
+  --art-page:url(/assets/art-page-light.jpg);
+  --art-task:url(/assets/art-task-light.jpg);
+  --art-activity:url(/assets/art-activity-light.jpg);
+}
+@media (prefers-color-scheme:dark){:root:has(.themed){
+  --art-panel:url(/assets/art-panel-dark.jpg);
+  --art-page:url(/assets/art-page-dark.jpg);
+  --art-task:url(/assets/art-task-dark.jpg);
+  --art-activity:url(/assets/art-activity-dark.jpg);
+}}
+.themed h1{line-height:40px;font-weight:500}
+.themed p:not(.terms-notice){font-weight:500}
+.themed :is(button:not(.link),a.button){width:100%;padding-block:7px;border-radius:var(--radius-md);font-weight:500;font-size:var(--text-base);line-height:24px}
+main.split{max-width:none;padding:0;display:grid;grid-template-columns:minmax(0,760fr) minmax(0,680fr);gap:0}
+/* The mockup keeps the design's proportions, touches the panel's right edge
+   and shrinks to stay whole in a short window. */
+.art{position:sticky;top:0;height:100dvh;display:grid;align-items:center;justify-items:end;overflow:hidden;background:var(--art-panel) center/cover}
+.art div{position:relative;container-type:inline-size;width:min(100%,(100dvh - 96px)*760/838);aspect-ratio:760/838}
+.art i{position:absolute;background:center/100% 100% no-repeat}
+.art i:first-child{inset:0 0 auto 8.42%;aspect-ratio:1392/1225;border-radius:1.9cqw 0 0 1.9cqw;background-image:var(--art-task);box-shadow:0 24px 56px -8px light-dark(#0d053338,#0d053380)}
+.art i:last-child{left:49.47%;bottom:0;width:42.1%;aspect-ratio:640/643;border-radius:1.26cqw;background-image:var(--art-activity);box-shadow:0 2px 6px light-dark(#0d053314,#0d05334d),0 12px 32px -4px light-dark(#0d053333,#0d05338c)}
+.sign-in{display:grid;grid-template:1fr auto 1fr/minmax(0,400px);justify-content:center;gap:var(--space-24);min-height:100dvh;padding:60px var(--space-24);background:linear-gradient(189deg,light-dark(#fff,#000) 31%,light-dark(#fcfcff,#0f172a) 55%,light-dark(#f7f8ff,#202a64) 78%,light-dark(#faf7ff,#292665))}
+.sign-in>div{grid-row:2}
+.sign-in .small-print{grid-row:3;align-self:end;display:grid;gap:var(--space-12)}
+.small-print footer,.small-print footer *{font-size:var(--text-xs);line-height:18px;text-align:start}
+.sign-in .brand{margin-bottom:var(--space-12)}
+.sign-in .actions{display:grid}
+.sign-in .actions button{min-height:48px;gap:var(--space-8)}
+.sign-in .actions img{width:16px;height:16px;flex:none}
+.sign-in img[src="/assets/sign-in-openai-blossom.svg"]{filter:invert(1)}
+.sign-in :is(#connect-install,#status){margin-top:var(--space-16);color:var(--color-muted)}
+main.removed{max-width:none;align-items:center;background:var(--art-page) center/cover}
+.removed .card{width:min(100%,457px);border-radius:var(--radius-xl);background:light-dark(#f8fafc,#0f172a);box-shadow:0 24px 64px light-dark(#12084033,#12084080);text-align:center}
+.removed .card::before{content:"";display:block;width:45.6px;height:55.8px;margin:0 auto var(--space-24);background:light-dark(#231f20,#fff);mask:url(/assets/wordmark.svg) left/auto 100% no-repeat}
 main.setup{max-width:none;padding:0;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr);gap:0}
 .apps-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 var(--space-16)}
 .bar{position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-12) var(--space-16);min-height:72px;padding:var(--space-12) var(--space-24) var(--space-12) var(--space-32);border-bottom:1px solid var(--color-border-strong)}
@@ -193,6 +232,7 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .narrow .card,.auth .card{view-transition-name:panel}
 ::view-transition-group(panel){animation-duration:.35s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}}
+@media (max-width:960px){main.split{grid-template-columns:minmax(0,1fr)}.art{display:none}}
 @media (max-width:1080px){.setup #setup-apps{grid-template-columns:minmax(0,1fr);align-content:start}.rail{width:auto;padding:var(--space-16) var(--space-24);border:0}.rail ol{display:none}.rail .progress{margin-top:var(--space-12)}.stage{padding-top:var(--space-16)}.step{grid-template-columns:minmax(0,600px);justify-content:center}.account span{display:none}.step>img{max-height:none}}
 @media (max-width:820px){.bar{flex-wrap:wrap;padding-inline:var(--space-24)}.switch{position:static;translate:none;order:1;width:100%}.switch button{flex:1}}
 @media (max-width:600px){main{padding:var(--space-24) var(--space-12)}.card{padding:var(--space-24)}h1{font-size:28px}.choices{grid-template-columns:minmax(0,1fr)}.connected h1{font-size:32px;line-height:1.15}.connected .actions a{flex:1 1 100%}}
@@ -217,7 +257,8 @@ export function authPage(
   head = '',
   layout = 'narrow',
 ): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title>${preload}<style>${pageStyles}</style>${head}</head><body><main class="${layout}">${body}</main></body></html>`;
+  const scheme = layout.includes('themed') ? 'light dark' : 'light';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="${scheme}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title>${preload}<style>${pageStyles}</style>${head}</head><body><main class="${layout}">${body}</main></body></html>`;
 }
 
 const page = authPage;
@@ -304,17 +345,21 @@ export function signInPage(
     ? `<p class="terms-notice" id="terms-notice">By clicking ${termsActions}, you agree to our <a href="https://ventrilo.ai/terms-of-use" target="_blank" rel="noopener noreferrer">Terms of Use</a> and acknowledge our <a href="https://ventrilo.ai/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>`
     : '';
   const termsRef = needsTerms ? ' aria-describedby="terms-notice"' : '';
+  const chatgptButton = chatgptProvider
+    ? `<button type="submit" value="${escape(chatgptProvider)}" data-oai-siwc-button disabled${termsRef}><img src="/assets/sign-in-openai-blossom.svg" alt="" width="16" height="16">Continue with ChatGPT</button>`
+    : '';
   return page(
     title,
-    `<section class="card"><span class="brand" role="img" aria-label="Ventrilo"></span><h1>${title}</h1>
-<p class="lead">${intro}</p>
+    `<div class="art" aria-hidden="true"><div><i></i><i></i></div></div>
+<section class="sign-in"><div><span class="brand" role="img" aria-label="Ventrilo"></span><h1>${title}</h1>
+<p>${intro}</p>
 <form id="sign-in-page" ${browser ? 'data-browser-connect' : ''} ${needsTerms ? `data-terms-version="${termsVersion}"` : ''} data-account-stamp="${escape(session?.stamp ?? '')}" data-api-key="${escape(config.apiKey)}" data-auth-domain="${escape(config.authDomain)}" data-project-id="${escape(config.projectId)}" data-return-to="${escape(returnTo)}">
-<div class="actions${chatgptProvider ? ' provider-actions' : ''}"><button id="sign-in"${googleSignIn ? ' class="google"' : ''} type="submit" disabled${termsRef}>${googleSignIn ? '<img src="/assets/mark-google.svg" alt="" width="18" height="18">' : ''}${label}</button>${chatgptProvider ? `<button type="submit" value="${escape(chatgptProvider)}" data-oai-siwc-button disabled${termsRef}><img src="/assets/sign-in-openai-blossom.svg" alt="" width="18" height="18">Continue with ChatGPT</button>` : ''}</div>
-${termsNotice}</form>
-${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}<p id="status" role="status"></p></section>${session ? signOutFooter : ''}`,
+<div class="actions">${chatgptButton}<button id="sign-in"${googleSignIn ? ' class="google"' : ''} type="submit" disabled${termsRef}>${googleSignIn ? '<img src="/assets/mark-google.svg" alt="" width="16" height="16">' : ''}${label}</button></div></form>
+${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}<p id="status" role="status"></p></div>
+<div class="small-print">${termsNotice}${session ? signOutFooter : ''}</div></section>`,
     (browser?.meta ?? '') +
       '<link rel="preload" as="image" href="/assets/wordmark.svg"><script type="module" src="/signin/page.js"></script>',
-    'auth',
+    'split themed',
   );
 }
 
@@ -589,6 +634,7 @@ export function browserUninstallPage(install: ExtensionInstall): string {
 <noscript><p>Open Monitor settings to check or remove the old browser.</p></noscript>
 <div class="actions"><a class="button" href="${escape(reinstallHref)}">Reinstall extension</a><a class="button secondary" href="/monitor/?settings=browsers">Open Monitor settings</a></div></section>`,
     `<script type="module" src="${browserUninstallPath}/page.js"></script>`,
+    'removed themed',
   );
 }
 

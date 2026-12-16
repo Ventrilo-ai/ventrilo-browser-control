@@ -1568,7 +1568,7 @@ void it('shares versioned account acceptance between setup and the original clie
   assert.ok(signedOut.includes('class="google"'));
   assert.ok(
     signedOut.includes(
-      'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+      'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
     ),
   );
   assert.ok(
@@ -1883,7 +1883,7 @@ void it('reuses only the exact recent session with current Terms after extension
     assert.ok(html.includes('class="google"'));
     assert.ok(
       html.includes(
-        'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+        'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
       ),
     );
     assert.ok(
@@ -2085,16 +2085,15 @@ void it('names both Google and ChatGPT in the sign-in-wrap notice when ChatGPT s
   ]) {
     const html = await (await f.fetch(path)).text();
     assert.doesNotMatch(html, /type="checkbox"/u);
-    assert.ok(html.includes('class="actions provider-actions"'));
     assert.ok(html.includes(`data-terms-version="${termsVersion}"`));
     assert.ok(
       html.includes(
-        'id="sign-in" class="google" type="submit" disabled aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+        'id="sign-in" class="google" type="submit" disabled aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
       ),
     );
     assert.ok(
       html.includes(
-        'type="submit" value="oidc.openai" data-oai-siwc-button disabled aria-describedby="terms-notice"><img src="/assets/sign-in-openai-blossom.svg" alt="" width="18" height="18">Continue with ChatGPT</button>',
+        'type="submit" value="oidc.openai" data-oai-siwc-button disabled aria-describedby="terms-notice"><img src="/assets/sign-in-openai-blossom.svg" alt="" width="16" height="16">Continue with ChatGPT</button>',
       ),
     );
     assert.ok(
@@ -2121,6 +2120,14 @@ void it('serves constant public sign-in assets without checking the account fenc
   server.markDeleted(displayedAccount);
   const checks = server.deletionChecks();
   for (const path of [
+    '/assets/art-activity-dark.jpg',
+    '/assets/art-activity-light.jpg',
+    '/assets/art-page-dark.jpg',
+    '/assets/art-page-light.jpg',
+    '/assets/art-panel-dark.jpg',
+    '/assets/art-panel-light.jpg',
+    '/assets/art-task-dark.jpg',
+    '/assets/art-task-light.jpg',
     '/assets/icon-copy.svg',
     '/assets/icon-sign-out.svg',
     '/assets/mark-ventrilo.svg',

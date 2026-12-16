@@ -46,6 +46,14 @@ import {
   type AppGrantState,
   type ConnectedAppCheck,
 } from './connected-apps.ts';
+import artActivityDark from './assets/art-activity-dark.jpg';
+import artActivityLight from './assets/art-activity-light.jpg';
+import artPageDark from './assets/art-page-dark.jpg';
+import artPageLight from './assets/art-page-light.jpg';
+import artPanelDark from './assets/art-panel-dark.jpg';
+import artPanelLight from './assets/art-panel-light.jpg';
+import artTaskDark from './assets/art-task-dark.jpg';
+import artTaskLight from './assets/art-task-light.jpg';
 import iconCopy from './assets/icon-copy.svg';
 import iconSignOut from './assets/icon-sign-out.svg';
 import interMedium from './assets/Inter-Medium.woff2';
@@ -410,6 +418,20 @@ const verifyFirebaseIdToken = createFirebaseVerifier({
 const assets: Readonly<
   Record<string, { readonly body: ArrayBuffer | string; readonly type: string }>
 > = {
+  '/assets/art-activity-dark.jpg': {
+    body: artActivityDark,
+    type: 'image/jpeg',
+  },
+  '/assets/art-activity-light.jpg': {
+    body: artActivityLight,
+    type: 'image/jpeg',
+  },
+  '/assets/art-page-dark.jpg': { body: artPageDark, type: 'image/jpeg' },
+  '/assets/art-page-light.jpg': { body: artPageLight, type: 'image/jpeg' },
+  '/assets/art-panel-dark.jpg': { body: artPanelDark, type: 'image/jpeg' },
+  '/assets/art-panel-light.jpg': { body: artPanelLight, type: 'image/jpeg' },
+  '/assets/art-task-dark.jpg': { body: artTaskDark, type: 'image/jpeg' },
+  '/assets/art-task-light.jpg': { body: artTaskLight, type: 'image/jpeg' },
   '/assets/icon-copy.svg': { body: iconCopy, type: 'image/svg+xml' },
   '/assets/icon-sign-out.svg': { body: iconSignOut, type: 'image/svg+xml' },
   '/assets/Inter-LICENSE.txt': {
