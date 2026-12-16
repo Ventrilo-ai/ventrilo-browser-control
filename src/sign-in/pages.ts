@@ -51,8 +51,9 @@ export function monitorProfileHead(email: string | null): string {
 }
 
 // The setup design's look: a white page, purple actions, Inter. Fonts and
-// images are served from `/assets/`.
-const style = `:root{color-scheme:only light}
+// images are served from `/assets/`. Text uses the design's own shades, and
+// `antialiased` stops macOS from drawing it heavier than the design.
+const style = `:root{color-scheme:only light;--color-text:#0f172a;--color-muted:#475569;--color-subtle:#64748b;-webkit-font-smoothing:antialiased}
 ${interFonts}
 *,::before,::after{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -92,7 +93,7 @@ a:not(.button){color:var(--color-text)}
 }
 :where(button:enabled,a.button):hover{background:color-mix(in srgb,var(--color-accent),#000 12%)}
 :where(button,a,input):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
-button.secondary,a.button.secondary,button[value=deny]{background:var(--color-surface);color:var(--color-muted);border-color:var(--color-border-strong)}
+button.secondary,a.button.secondary,button[value=deny]{background:var(--color-surface);color:var(--color-subtle);border-color:var(--color-border-strong)}
 button.ghost,a.button.ghost{background:none;color:var(--color-muted);border-color:transparent}
 button:is(.secondary,.ghost,[value=deny]):enabled:hover,a.button:is(.secondary,.ghost):hover{background:var(--color-hover)}
 button.google{font:500 var(--text-sm)/var(--leading-sm) Roboto,Inter,var(--font-ui);padding:0 var(--space-16);gap:var(--space-10);background:#fff;color:#1f1f1f;border-color:#747775}
@@ -172,6 +173,7 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .choices img{width:20px;height:20px}
 .choices span{color:var(--color-muted);font-weight:400}
 .choices span:last-child{grid-column:2/-1}
+.choices span:not(:last-child){color:var(--color-subtle)}
 .connected{display:grid;gap:var(--space-28);width:min(100%,600px);margin-inline:auto}
 .connected h1{font-size:44px;line-height:52px}
 .connected h2{margin-bottom:var(--space-16);font-size:13px;line-height:18px}
@@ -181,7 +183,7 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .connected code::before,.connected code::after{content:"\\22"}
 .connected .actions{justify-content:center;margin:0}
 .connected .actions a{flex:0 1 272px}
-.connected .note{font-size:13px;text-align:center}
+.connected .note{color:var(--color-subtle);font-size:13px;text-align:center}
 .connected-art{display:flex;align-items:center;justify-content:center;gap:var(--space-8)}
 .connected-art span{display:grid;place-items:center;width:56px;height:56px;border:1px solid var(--color-border-strong);border-radius:var(--radius-lg);box-shadow:var(--shadow-menu)}
 .connected-art span img{width:28px;height:28px}
