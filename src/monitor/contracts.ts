@@ -209,7 +209,11 @@ export const activityControlMutationSchema = z.strictObject({
 export type ActivityControlMutation = z.infer<
   typeof activityControlMutationSchema
 >;
+// The top document's navigation response. Zero is an unavailable status.
+export const responseStatusSchema = z.int().min(100).max(599);
+export const pageStatusQuery = 'page_status';
 const monitorImageObservationSchema = z.strictObject({
+  response_status: responseStatusSchema.optional(),
   state: z.literal('image'),
   title: z.string().max(4096),
   url: z.string().max(8192),
@@ -421,6 +425,7 @@ export const historyEntrySchema = z.strictObject({
   // The action view this image supplied; null for a monitor-only capture.
   view: z.uuid().nullable(),
   observedAt: timestamp,
+  response_status: responseStatusSchema.optional(),
   title: z.string().max(4096),
   url: z.string().max(8192),
   file_name: localFileReceiptSchema.shape.file_name.nullable(),

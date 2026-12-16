@@ -14,6 +14,7 @@ import {
   chatLinkSchema,
   deleteChatSchema,
   monitorRequestGenerationQuery,
+  pageStatusQuery,
   pinSchema,
   visibilitySchema,
 } from './contracts.ts';
@@ -63,6 +64,7 @@ export const monitorReadSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('history'),
+    [pageStatusQuery]: z.literal('1').optional(),
     chat: chatKeySchema,
     before: z.string().max(256).optional(),
     [activityControlQuery]: activityControlOptIn,

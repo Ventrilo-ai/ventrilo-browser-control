@@ -4,6 +4,7 @@ import {
   connectorReadySchema,
   storedPageExclusionPolicySchema,
   stepCaptionSchema,
+  responseStatusSchema,
   type AppUsageIdentity,
   type TrackingResult,
 } from '../monitor/index.ts';
@@ -21,6 +22,7 @@ export const openLinkWithoutTabCapability = 'open-link-without-tab';
 export const navigateTabDetailsCapability = 'navigate-tab-details';
 export const tabStatesCapability = 'tab-states';
 export const semanticActionsCapability = 'semantic-actions';
+export const pageStatusCapability = 'page-status';
 export const videoToolsCapability = 'video-tools';
 export const browserListPath = '/browser/browsers';
 export const browserUninstallQuery = 'uninstall-report';
@@ -95,6 +97,7 @@ export const threadContextSchema = z.strictObject({
   thread: z.string().regex(/^[a-f0-9]{32}$/u),
   label: z.string().min(1).max(160).optional(),
   checkpoint: z.int().positive().optional(),
+  page_status: z.literal(true).optional(),
   // Saved on the Monitor request; the bridge never sends them to the extension.
   ...stepCaptionSchema.shape,
 });
@@ -681,6 +684,7 @@ export type BackgroundLayoutReason = (typeof BACKGROUND_LAYOUT_REASONS)[number];
 // read-only rendering, which cannot be used as an input target.
 export const readOnlyPdfView = '00000000-0000-0000-0000-000000000000';
 export const pageViewSchema = z.strictObject({
+  response_status: responseStatusSchema.optional(),
   mode: z.literal('image').default('image'),
   view: z.uuid(),
   url: z.string(),
@@ -710,6 +714,7 @@ export const pageViewSchema = z.strictObject({
 export type PageView = z.infer<typeof pageViewSchema>;
 
 export const pageTextSchema = z.strictObject({
+  response_status: responseStatusSchema.optional(),
   mode: z.literal('text'),
   url: z.string(),
   title: z.string(),

@@ -19,6 +19,7 @@ import {
   navigateTabDetailsCapability,
   tabStatesCapability,
   semanticActionsCapability,
+  pageStatusCapability,
   videoToolsCapability,
   browserUninstallQuery,
   tabsSchema,
@@ -222,6 +223,7 @@ type ToolRequest = Exclude<BrowserRequest, { type: 'read_file' }>;
 type LocalObservation =
   | {
       readonly state: 'image';
+      readonly response_status?: number | undefined;
       readonly title: string;
       readonly url: string;
       readonly png: string;
@@ -519,6 +521,7 @@ function eraseDisconnectedAccount(account: string): Promise<void> {
 }
 type MonitorTarget = { readonly tab: number } | { readonly reason: string };
 interface MonitorJob {
+  readonly pageStatus: boolean;
   readonly id: string;
   readonly token: string;
   readonly browser: string;
@@ -681,6 +684,9 @@ async function persistObservation(
       state: 'image',
       title: observation.title,
       url: observation.url,
+      ...(job.pageStatus
+        ? { response_status: observation.response_status }
+        : {}),
       file: { ...file, mime_type: 'image/png' },
     };
   } catch (cause) {
@@ -770,6 +776,7 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
     }
     observation = {
       state: 'image',
+      response_status: page.response_status,
       title: page.title.slice(0, 4096),
       url: page.url.slice(0, 8192),
       png: page.png,
@@ -877,6 +884,7 @@ async function respondToRequest(
   if (token === undefined || connection !== socket)
     throw new Error('The authenticated monitor producer has not initialized.');
   const job: MonitorJob = {
+    pageStatus: request.context.page_status === true,
     id: request.id,
     token,
     browser: request.browser,
@@ -1328,6 +1336,7 @@ async function respondToRequest(
     observation = await persistObservation(
       {
         state: 'image',
+        response_status: image.response_status,
         title: image.title.slice(0, 4096),
         url: image.url.slice(0, 8192),
         png: image.png,
@@ -1394,7 +1403,12 @@ async function respondToRequest(
   }
   if (socket.readyState !== WebSocket.OPEN)
     throw new Error('The browser disconnected before sending its response.');
-  sendBrowserResponse(socket, response, performance.now() - startedAt);
+  sendBrowserResponse(
+    socket,
+    response,
+    performance.now() - startedAt,
+    job.pageStatus,
+  );
   if (generation !== undefined)
     void (async () => {
       if (response.ok && response.type === 'open_link') {
@@ -1495,12 +1509,18 @@ function sendBrowserResponse(
   socket: WebSocket,
   response: BrowserResponse,
   extensionMs?: number,
+  pageStatus = false,
 ): void {
   const wire = browserResponseSchema.parse(response);
   const image = responseImage(wire);
   if (image?.timings !== undefined && extensionMs !== undefined)
     image.timings.extensionMs = extensionMs;
-  const serialized = JSON.stringify(wire);
+  // Older Workers strictly parse every nested page, including run_steps reads.
+  const serialized = pageStatus
+    ? JSON.stringify(wire)
+    : JSON.stringify(wire, (key, value: unknown) =>
+        key === 'response_status' ? undefined : value,
+      );
   const count = Math.ceil(serialized.length / browserResponseChunkCharacters);
   for (let index = 0; index < count; index += 1) {
     socket.send(
@@ -1538,6 +1558,7 @@ function connectSocket(
       navigateTabDetailsCapability,
       tabStatesCapability,
       semanticActionsCapability,
+      pageStatusCapability,
       videoToolsCapability,
     ].join(','),
     reconnect_attempt: String(attempts),

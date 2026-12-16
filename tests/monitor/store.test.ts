@@ -5009,6 +5009,57 @@ void it('Monitor changeActivityControl stops a still-working root when invoked o
   assert.ok(secondStopId && secondStopId !== firstStopId);
 });
 
+void it('keeps response status with the captured image and only shares it with opted-in viewers', async (context) => {
+  const { database, store, reopen } = fixture(true);
+  context.after(() => {
+    database.close();
+  });
+  connectFixture(database, store, {
+    thread: task,
+    agent: 'Claude',
+    task: 'Check the listing',
+    chat_url: null,
+  });
+  const request = crypto.randomUUID();
+  store.seen({ thread: task }, 'see_page', browserA, request);
+  const image = { ...observation(browserA), response_status: 404 };
+  for (const response_status of [0, 99, 404.5, 600, '404'])
+    assert.equal(
+      monitorObservationSchema.safeParse({ ...image, response_status }).success,
+      false,
+    );
+  store.capture(browserA, request, image);
+  store.capture(browserA, request, image);
+  assert.throws(() => {
+    store.capture(browserA, request, { ...image, response_status: 200 });
+  }, /receipt differs/u);
+  store.finish(request, 'completed');
+  const resumed = reopen();
+  const read = async (optIn: string) => {
+    const response = await monitorResponse(
+      new Request(
+        `https://monitor.example/monitor/history?chat=${task}&activity_control=${activityControlVersion}${optIn}`,
+      ),
+      resumed,
+      [],
+      () => Promise.reject(new Error('No image requested.')),
+      noFiles,
+    );
+    assert.equal(response.status, 200);
+    return historyPageSchema.parse(await response.json()).entries[0];
+  };
+  const legacy = await read('');
+  assert.ok(legacy);
+  assert.equal('response_status' in legacy, false);
+  assert.equal(legacy.status, 'completed');
+  assert.deepEqual(await read('&page_status=1'), {
+    ...legacy,
+    response_status: 404,
+  });
+  assert.deepEqual(await read('&page_status=2'), legacy);
+  assert.deepEqual(resumed.getChat(task)?.latestImage, legacy);
+});
+
 void it('persists action failedFrom, migrates older action tables, and omits failedFrom for pre-v9 viewers', async (context) => {
   const { database, store, reopen } = fixture();
   context.after(() => {

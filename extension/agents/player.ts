@@ -69,6 +69,15 @@ export function stepTitle(entry: HistoryEntry): string {
   return entry.caption_title ?? describeActivity(entry.operation);
 }
 
+export function pageIssueLabel(entry: HistoryEntry): string | null {
+  const code = entry.response_status;
+  if (code === undefined || code < 400) return null;
+  if (code === 404) return '404 Not found';
+  if (code === 429) return '429 Rate limited';
+  if (code === 403) return '403 Forbidden';
+  return `HTTP ${String(code)}`;
+}
+
 const controlDisplayChars = /[\p{Cc}\p{Bidi_Control}]/gu;
 
 /** Long names keep their start and their extension, so the caption fits. */
@@ -89,11 +98,13 @@ export function stepCaption(entry: HistoryEntry): string {
     file === null
       ? null
       : `File: ${shortName(file.file_name)} (${byteSize(file.size_bytes)})`;
-  if (entry.caption !== null)
-    return named === null ? entry.caption : `${named} · ${entry.caption}`;
-  const where = entry.title || hostOf(entry.url);
-  const what = named ?? describeActivity(entry.operation);
-  return where === '' ? what : `${what} · ${where}`;
+  const parts = [named, pageIssueLabel(entry)];
+  if (entry.caption !== null) parts.push(entry.caption);
+  else {
+    if (named === null) parts.push(describeActivity(entry.operation));
+    parts.push(entry.title || hostOf(entry.url));
+  }
+  return parts.filter(Boolean).join(' · ');
 }
 
 /** The time of day, after the date when it is not today. */

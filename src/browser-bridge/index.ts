@@ -17,6 +17,7 @@ export {
   navigateTabDetailsCapability,
   tabStatesCapability,
   semanticActionsCapability,
+  pageStatusCapability,
   videoToolsCapability,
   browserListPath,
   browserUninstallQuery,

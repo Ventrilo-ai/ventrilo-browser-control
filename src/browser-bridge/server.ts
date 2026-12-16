@@ -167,6 +167,7 @@ import {
   navigateTabDetailsCapability,
   tabStatesCapability,
   semanticActionsCapability,
+  pageStatusCapability,
   videoToolsCapability,
   browserListPath,
   browserUninstallQuery,
@@ -413,6 +414,7 @@ function parseCapabilityTags(raw: string | null): string[] {
       capability === navigateTabDetailsCapability ||
       capability === tabStatesCapability ||
       capability === semanticActionsCapability ||
+      capability === pageStatusCapability ||
       capability === videoToolsCapability
     )
       tags.add('cap:' + capability);
@@ -3484,6 +3486,9 @@ export class AccountBridge {
         : tabsBase;
     } else if (tracked) {
       const { captions, context } = splitCaptions(request.context);
+      // Opt in per request so a rolled-back Worker also gets legacy replies.
+      if (capabilities.has(pageStatusCapability)) context.page_status = true;
+      else delete context.page_status;
       const view = requestView(request);
       const tab =
         requestTab(request) ??

@@ -708,6 +708,7 @@ void test('stateless image calls return native MCP image content and the explici
     view: crypto.randomUUID(),
     mode: 'image',
     url: 'https://example.test/',
+    response_status: 429,
     title: 'Example',
     settling: 'settled',
     png: 'iVBORw0KGgo=',
@@ -757,6 +758,7 @@ void test('stateless image calls return native MCP image content and the explici
     activity_id: activity,
     status: 'working',
     tab: 3,
+    response_status: 429,
     view: page.view,
   });
   assert.equal('task' in parsed, false);
@@ -768,6 +770,7 @@ void test('stateless image calls return native MCP image content and the explici
 void test('text reads show the requested tab, extraction limit and omissions before the body', async () => {
   const page = {
     mode: 'text',
+    response_status: 404,
     title: 'Directory',
     url: 'https://example.test/directory',
     scope: 'loaded_top_document',

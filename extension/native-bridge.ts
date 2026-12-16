@@ -142,7 +142,9 @@ export function splitNativeResponse(
   // Native clients already accept images without an input target and
   // generate a fresh capture filename when view is absent.
   const serialized = JSON.stringify(payload, (key, value: unknown) =>
-    key === 'view' && value === readOnlyPdfView ? undefined : value,
+    key === 'response_status' || (key === 'view' && value === readOnlyPdfView)
+      ? undefined
+      : value,
   );
   const count = Math.max(1, Math.ceil(serialized.length / chunkSize));
   const chunks: NativeChunkMessage[] = [];

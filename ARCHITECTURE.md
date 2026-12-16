@@ -997,6 +997,18 @@ hosted monitor observes tasks from all browsers connected to the authenticated
 account, even when opened on another machine. It requires no local companion or
 native process. The owning extension must be online to retrieve its files.
 
+A tool's completion status and the captured document's HTTP status are
+independent. The top document's isolated capture helper reads Navigation Timing
+when the navigation URL matches the observation URL. It omits missing or opaque
+status and skips child frames. No extra request or permission is needed. A
+browser advertises `page-status` and receives a `page_status` opt-in per
+command. Only then can its page results and screenshot receipts carry
+`response_status`. Older Workers and native clients retain their existing wire
+shape. A nullable image column keeps this evidence with the observed frame.
+History exposes it only to viewers asking for `page_status=1`. A challenge needs
+independent evidence from the page. No title or response code alone identifies a
+bot check.
+
 The hosted monitor owns a separate change socket. The account bridge binds it to
 the authenticated browser session's hash and expiry before accepting it. Session
 revocation and the account alarm close affected viewers, and each change

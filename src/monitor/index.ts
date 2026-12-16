@@ -56,6 +56,8 @@ export {
   activityControlVersion,
   activityControlLevel,
   activityControlVersions,
+  pageStatusQuery,
+  responseStatusSchema,
   focusTargetQuery,
   focusTargetVersion,
   activityControlMutationSchema,

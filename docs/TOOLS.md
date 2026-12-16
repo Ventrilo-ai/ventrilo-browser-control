@@ -46,6 +46,15 @@ full MCP tool catalog.
 | `reload_tab`   | Reload an existing HTTP(S) tab and return a fresh image and action view                  |
 | `close_tabs`   | Close 1–100 unique HTTP(S) tab IDs in bulk with per-tab receipts                         |
 
+A completed browser action can land on an error page. When available,
+`response_status` on an image or text observation is the HTTP status of the top
+document. Monitor marks HTTP errors separately from the action result. A 404
+means the resource was missing, and a 429 means the site rate limited the
+request. A 403 alone cannot establish a bot check. Describe an observed
+challenge in the next caption or ask for help. Check the page even on a 200. A
+missing status leaves the response unknown. A navigation load error is reported
+separately in `navigation.loading_state`.
+
 ## Page Interaction & Batched Steps
 
 | Tool             | Description                                                                                                                                                                |
