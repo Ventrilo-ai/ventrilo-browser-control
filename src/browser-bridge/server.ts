@@ -54,6 +54,8 @@ import {
   type ActivityControl,
   chatKeySchema,
   extensionOriginSchema,
+  captureReasonQuery,
+  captureReasonSchema,
   captureUploadSchema,
   connectorReadySchema,
   retentionMs,
@@ -3258,18 +3260,29 @@ export class AccountBridge {
         );
       }
       const input = captureUploadSchema.parse(value);
-      const observation: MonitorObservation =
-        input.policy_revision === store.pageExclusionPolicy().revision
-          ? input.observation
-          : {
-              state: 'unavailable',
-              title: '',
-              url: '',
-              reason: 'Page exclusions changed during this capture.',
-            };
+      const currentPolicy =
+        input.policy_revision === store.pageExclusionPolicy().revision;
+      const observation: MonitorObservation = currentPolicy
+        ? input.observation
+        : {
+            state: 'unavailable',
+            title: '',
+            url: '',
+            reason: 'Page exclusions changed during this capture.',
+          };
       if (observation.state === 'image')
         this.#checkFileReceipt(observation.file);
-      store.capture(connection.browser, input.request, observation);
+      // Only known producer codes belong in retained call history. Keep raw
+      // browser diagnostics out of the log, including those from older clients.
+      const reason = captureReasonSchema.safeParse(
+        new URL(request.url).searchParams.get(captureReasonQuery),
+      );
+      store.capture(
+        connection.browser,
+        input.request,
+        observation,
+        currentPolicy ? (reason.data ?? null) : 'privacy',
+      );
 
       this.#changed();
       return Response.json({ accepted: true }, { headers: monitorHeaders });

@@ -680,6 +680,8 @@ export function WatchView({
         </header>
         <div className="watch-side">
           <ActivityList
+            chat={viewed.chat.id}
+            calls={store.calls}
             playback={playback}
             now={now}
             reveal={reveal}

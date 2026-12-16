@@ -18,6 +18,9 @@ import {
   type ActivityControl,
   type ActivityReport,
   activityNoteSchema,
+  callEntrySchema,
+  type CaptureReason,
+  type CallPage,
   chatKeySchema,
   browserSeenSchema,
   agentHost,
@@ -166,13 +169,7 @@ const requestRowSchema = z.object({
   operation: z.string().min(1).max(128),
   at: integer,
   status: z.enum(['running', 'completed', 'failed', 'unknown']),
-  capture_state: z.enum([
-    'pending',
-    'writing',
-    'published',
-    'unavailable',
-    'failed',
-  ]),
+  capture_state: callEntrySchema.shape.capture,
   tab: integer.nullable(),
 });
 type StoredRequest = z.infer<typeof requestRowSchema>;
@@ -375,6 +372,12 @@ const chatCursorSchema = z.object({
   pinned: z.boolean(),
 });
 const historyCursorSchema = z.object({ seq: integer });
+const callRowSchema = z.object(callEntrySchema.shape);
+function historyCursor(before?: string): { seq: number } | null {
+  return before === undefined
+    ? null
+    : historyCursorSchema.parse(parseJson(z.string().max(256).parse(before)));
+}
 const countSchema = z.object({ count: integer });
 
 function parseJson(value: string): unknown {
@@ -648,7 +651,7 @@ export class MonitorStore {
         seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
         chat TEXT NOT NULL, browser TEXT, operation TEXT NOT NULL, at INTEGER NOT NULL,
         status TEXT NOT NULL, capture_state TEXT NOT NULL, caption_title TEXT, caption TEXT,
-        attached_file TEXT, tab INTEGER
+        attached_file TEXT, tab INTEGER, capture_reason TEXT
       )`);
       // Requests admitted before captions, attached files or tabs existed keep nulls.
       const requestColumns = new Set(
@@ -660,6 +663,7 @@ export class MonitorStore {
       for (const [column, definition] of Object.entries({
         caption_title: 'TEXT',
         caption: 'TEXT',
+        capture_reason: 'TEXT',
         attached_file: 'TEXT',
         tab: 'INTEGER',
       }))
@@ -2435,7 +2439,8 @@ export class MonitorStore {
       );
       // An observation admitted before the clear cannot bring its file back.
       this.#sql.exec(
-        `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable'
+        `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable',
+        capture_reason = 'cleared'
         WHERE browser = ? AND capture_state = 'pending'`,
         browser,
       );
@@ -2447,6 +2452,7 @@ export class MonitorStore {
     browserId: string,
     requestId: string,
     observation: MonitorObservation,
+    reason: CaptureReason | null = null,
   ): void {
     const browser = z.uuid().parse(browserId);
     const id = z.uuid().parse(requestId);
@@ -2476,7 +2482,8 @@ export class MonitorStore {
         );
       if (value.state === 'unavailable') {
         this.#sql.exec(
-          `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable' WHERE id = ?`,
+          `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable', capture_reason = ? WHERE id = ?`,
+          reason,
           id,
         );
         this.#issue(request, { kind: 'capture', message: value.reason });
@@ -2892,12 +2899,7 @@ export class MonitorStore {
 
   history(chat: string, before?: string, browser?: string): HistoryPage {
     const id = chatKeySchema.parse(chat);
-    const cursor =
-      before === undefined
-        ? null
-        : historyCursorSchema.parse(
-            parseJson(z.string().max(256).parse(before)),
-          );
+    const cursor = historyCursor(before);
     const revision = this.#creationRevision(id);
     const streams = revision === null ? [] : this.#streams(id, revision);
     const parameters: SqlStorageValue[] = [JSON.stringify(streams)];
@@ -2924,6 +2926,36 @@ export class MonitorStore {
           ? JSON.stringify({ seq: last.seq })
           : null,
     });
+  }
+
+  /** Single-agent log, newest admissions first, including calls with no image. */
+  calls(chat: string, before?: string, browser?: string): CallPage {
+    const id = chatKeySchema.parse(chat);
+    const cursor = historyCursor(before);
+    const parameters: SqlStorageValue[] = [id];
+    if (browser !== undefined) parameters.push(z.uuid().parse(browser));
+    if (cursor !== null) parameters.push(cursor.seq);
+    if (this.#creationRevision(id) === null) return { calls: [], before: null };
+    const rows = this.#sql
+      .exec(
+        `SELECT request.seq, request.id, request.operation, request.caption_title,
+        request.caption, request.status, request.at AS admittedAt,
+        request.capture_state AS capture, request.capture_reason AS reason,
+        image.id AS image, image.observed_at AS receivedAt
+      FROM cloud_monitor_v1_requests AS request
+      LEFT JOIN cloud_monitor_v1_images AS image ON image.seq = request.seq
+      WHERE request.chat = ?${browser === undefined ? '' : ' AND request.browser = ?'}${cursor === null ? '' : ' AND request.seq < ?'}
+      ORDER BY request.seq DESC LIMIT 61`,
+        ...parameters,
+      )
+      .toArray();
+    return {
+      calls: rows.slice(0, 60).map((row) => callRowSchema.parse(row)),
+      before:
+        rows.length > 60
+          ? JSON.stringify(historyCursorSchema.parse(rows[59]))
+          : null,
+    };
   }
 
   image(id: string): HistoryEntry | null {

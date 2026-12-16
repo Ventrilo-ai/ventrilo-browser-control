@@ -14,6 +14,8 @@ import {
   type ReactElement,
 } from 'react';
 import type { HistoryEntry } from '../../src/monitor/index.ts';
+import { CallLog } from './call-log.tsx';
+import type { MonitorClient } from './client.ts';
 import { ListIcon } from './icons.tsx';
 import {
   clockTime,
@@ -128,17 +130,21 @@ const Step = memo(function Step({
 /** Open: "Step 4 of 8". Closed: "8 steps". */
 function position(playback: Playback, open: boolean): string {
   const count = playback.frames.length;
-  if (playback.loading && count === 0) return 'Loading…';
+  if (count === 0) return playback.loading ? 'Loading…' : 'No screenshots';
   return open ? stepCount(playback.index, count) : stepTotal(count);
 }
 
 export function ActivityList({
+  chat,
+  calls,
   playback,
   now,
   reveal,
   open,
   onToggle,
 }: {
+  readonly chat: string;
+  readonly calls: MonitorClient['calls'];
   readonly playback: Playback;
   readonly now: number;
   /** Bumped by the page when the step-name pill asks to reveal a row. */
@@ -149,6 +155,8 @@ export function ActivityList({
 }): ReactElement {
   const { frames, index, following, loading } = playback;
   const heading = useId();
+  const [reading, setReading] = useState(false);
+  const log = useRef<HTMLDetailsElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const watch = useNearby(() => area.current);
   const day = startOfDay(now);
@@ -245,6 +253,7 @@ export function ActivityList({
     const id = frames[reveal.index]?.id;
     const row = id === undefined ? null : rowFor(list, id);
     if (id === undefined || row === null) return;
+    if (log.current !== null) log.current.open = false;
     list.scrollIntoView({ block: 'nearest' });
     scrollWithin(list, row, 'center', 'auto');
     row.querySelector('button')?.focus({ preventScroll: true });
@@ -271,6 +280,19 @@ export function ActivityList({
       <div className="activity-progress" aria-hidden="true" hidden={!open}>
         <span style={{ inlineSize: `${String(progress)}%` }} />
       </div>
+      <details
+        ref={log}
+        hidden={!open}
+        className="call-log"
+        onToggle={(event) => {
+          setReading(event.currentTarget.open);
+        }}
+      >
+        <summary>Call history</summary>
+        {reading && open ? (
+          <CallLog key={chat} chat={chat} calls={calls} day={day} />
+        ) : null}
+      </details>
       <div ref={area} className="activity-scroll" hidden={!open}>
         {playback.truncated && frames.length > 0 ? (
           <p className="activity-truncated">
@@ -281,7 +303,7 @@ export function ActivityList({
           <p className="activity-empty">
             {playback.truncated
               ? 'This agent has no steps among the most recent ones loaded here.'
-              : 'Each step the agent takes shows up here.'}
+              : 'Open call history to check for actions without screenshots.'}
           </p>
         ) : null}
         <ol className="activity-steps">

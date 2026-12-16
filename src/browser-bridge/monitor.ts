@@ -452,6 +452,15 @@ export async function monitorResponse(
           activityLevel,
           includeFocusTarget,
         );
+      if (
+        url.pathname === '/monitor/history' &&
+        url.searchParams.get('calls') === '1'
+      ) {
+        const chat = chatKeySchema.parse(url.searchParams.get('chat'));
+        return Response.json(store.calls(chat, before, browser), {
+          headers: monitorHeaders,
+        });
+      }
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
         const page = store.history(chat, before, browser);

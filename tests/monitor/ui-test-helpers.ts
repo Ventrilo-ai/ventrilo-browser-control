@@ -72,6 +72,7 @@ export function createStaticMonitorStore(state: MonitorState): MonitorStore {
     linkChat: unused,
     loadOlder: unused,
     deleteBrowserData: unused,
+    calls: unused,
     history: unused,
     refresh: unused,
     dismissError: unused,

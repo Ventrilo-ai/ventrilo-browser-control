@@ -1127,6 +1127,16 @@ reveal a row. History pages up to 600 steps. Older steps remain explicitly
 unloaded and the list says so. Agent declarations label task cards and do not
 establish identity or authority.
 
+Opening Call history requests a separate page of up to 60 retained requests for
+the selected agent (`/monitor/history?calls=1`). The log includes calls without
+images, orders by admission sequence, and labels the time Monitor received each
+screenshot separately. The extension supplies a fixed `capture_reason` query
+code for unavailable observations. Only validated categories stay with the
+request until eviction or deletion. Raw diagnostics stay out of the log. No
+report means the cause is unknown. Neither missing frames nor calls without a
+capture target create playback steps. Older Workers returning image history
+leave the call log explicitly unavailable.
+
 The player draws where the agent acted next. Bridge's `action.ts` reads two
 facts from the validated wire messages: the pictured points a request sends
 input to (`click`, `scroll`, `write`, `upload_file`, `click_points`,

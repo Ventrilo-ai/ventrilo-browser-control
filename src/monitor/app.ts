@@ -64,6 +64,7 @@ export const monitorReadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('history'),
     chat: chatKeySchema,
+    calls: z.literal('1').optional(),
     before: z.string().max(256).optional(),
     [activityControlQuery]: activityControlOptIn,
     [monitorRequestGenerationQuery]: optionalViewerGeneration,

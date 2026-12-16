@@ -952,6 +952,79 @@ void it('gates tabs details: true on tab-states and accepts optional frozen or d
   ]);
 });
 
+void it('retains only recognized screenshot issue codes when a capture is unavailable', async (t) => {
+  const fx = createFixture(t);
+  await setupUsage(fx.namespace, account, false);
+  const thread = await fx.startActivity();
+  const browser = crypto.randomUUID();
+  const connected = await fx.connectBrowser(browser);
+  for (const [index, query] of [
+    '',
+    '?capture_reason=other',
+    '?capture_reason=queue',
+  ].entries()) {
+    const id = crypto.randomUUID();
+    const pending = fx.sendCommand({
+      type: 'see_page',
+      id,
+      browser,
+      context: { thread },
+      tab: 5,
+    });
+    await connected.socket.waitForSent(index + 1);
+    fx.respondChunked(connected.socket, {
+      id,
+      ok: true,
+      type: 'see_page',
+      page: {
+        view: crypto.randomUUID(),
+        url: 'https://example.test',
+        title: 'Test',
+        settling: 'settled',
+        png: 'iVBORw0KGgo=',
+      },
+    });
+    assert.equal((await pending).status, 200);
+    const upload = await fx.bridge.fetch(
+      new Request('https://browser/monitor/capture' + query, {
+        method: 'POST',
+        headers: {
+          ...sessionHeaders(fx.session),
+          'X-Ventrilo-Producer': 'browser',
+          'X-Ventrilo-Connection': connected.token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          request: id,
+          policy_revision: 0,
+          observation: {
+            state: 'unavailable',
+            title: '',
+            url: '',
+            reason: 'Private browser diagnostic',
+          },
+        }),
+      }),
+    );
+    assert.equal(upload.status, 200);
+  }
+  const response = await fx.bridge.fetch(
+    new Request(`https://browser/monitor/history?chat=${thread}&calls=1`, {
+      headers: sessionHeaders(fx.session),
+    }),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.doesNotMatch(body, /Private browser diagnostic/u);
+  const { calls } = z
+    .object({ calls: z.array(z.object({ reason: z.string().nullable() })) })
+    .parse(JSON.parse(body));
+  assert.deepEqual(
+    calls.map((call) => call.reason),
+    ['queue', null, null],
+  );
+});
+
 void it('settles unsupported-browser-command replies with 502 not-attempted while isolating concurrent requests and preserving Monitor state', async (t) => {
   const fx = createFixture(t);
   await setupUsage(fx.namespace, account, false);

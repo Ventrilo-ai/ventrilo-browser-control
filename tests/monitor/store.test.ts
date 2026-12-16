@@ -20,6 +20,7 @@ import {
   activityControlVersion,
   focusTargetQuery,
   focusTargetVersion,
+  callPageSchema,
   historyEntrySchema,
   historyPageSchema,
   activityControlSchema,
@@ -1038,6 +1039,101 @@ void it('records requests once without changing the saved task or reported state
   store.finish(request, 'completed');
   assert.equal(store.getChat(task)?.activity?.state, 'completed');
   assert.deepEqual(store.getChat(task)?.report, workingReport);
+});
+
+void it('keeps capture gaps with their calls and orders by admission even when receipts arrive late', async (context) => {
+  const { database, store, reopen } = fixture(true);
+  context.after(() => {
+    database.close();
+  });
+  const first = crypto.randomUUID();
+  const gap = crypto.randomUUID();
+  const latest = crypto.randomUUID();
+  const frame = observation(browserA);
+  const lastFrame = observation(browserB);
+  store.seen({ thread: task }, 'see_page', browserA, first);
+  store.seen(
+    {
+      thread: task,
+      caption_title: 'Check price',
+      caption: 'Verify the final cost before comparing offers.',
+    },
+    'click',
+    browserA,
+    gap,
+  );
+  store.seen({ thread: task }, 'open_link', browserB, latest);
+  store.capture(
+    browserA,
+    gap,
+    {
+      state: 'unavailable',
+      title: 'private',
+      url: 'https://example.test',
+      reason: 'Diagnostic with private details',
+    },
+    'queue',
+  );
+  store.capture(browserB, latest, lastFrame);
+  store.capture(browserA, first, frame);
+  for (const id of [first, gap, latest]) store.finish(id, 'completed');
+  assert.equal(store.getChat(task)?.issue, null);
+  const restored = reopen();
+  const response = await monitorResponse(
+    new Request(`https://monitor.example/monitor/history?chat=${task}&calls=1`),
+    restored,
+    [],
+    () => Promise.reject(new Error('Call log must not request an image.')),
+    { forgetScope: () => undefined },
+  );
+  assert.equal(response.status, 200);
+  const page = callPageSchema.parse(await response.json());
+  assert.deepEqual(
+    page.calls.map((c) => [c.id, c.image, c.status, c.capture, c.reason]),
+    [
+      [latest, lastFrame.file.file_id, 'completed', 'published', null],
+      [gap, null, 'completed', 'unavailable', 'queue'],
+      [first, frame.file.file_id, 'completed', 'published', null],
+    ],
+  );
+  assert.equal(page.calls[1]?.caption_title, 'Check price');
+  assert.equal(page.calls[1].receivedAt, null);
+  assert.equal(
+    page.calls[2]?.receivedAt,
+    restored.image(frame.file.file_id)?.observedAt,
+  );
+  assert.deepEqual(
+    restored.calls(task, undefined, browserA).calls.map((c) => c.id),
+    [gap, first],
+  );
+  assert.equal(restored.history(task).entries.length, 2);
+  restored.deleteChat(task, creationRevision(restored, task));
+  assert.deepEqual(restored.calls(task), { calls: [], before: null });
+});
+
+void it('paginates the selected agent including failed calls with no capture report', (context) => {
+  const { database, store } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const ids = Array.from({ length: 61 }, () => crypto.randomUUID());
+  for (const id of ids) {
+    store.seen({ thread: task }, 'open_link', browserA, id);
+    store.finish(id, 'failed');
+  }
+  const first = store.calls(task);
+  assert.equal(first.calls.length, 60);
+  assert.ok(first.before);
+  assert.equal(first.calls[0]?.status, 'failed');
+  assert.equal(first.calls[0].capture, 'pending');
+  assert.equal(first.calls[0].reason, null);
+  const last = store.calls(task, first.before);
+  assert.equal(last.before, null);
+  assert.deepEqual(
+    [...first.calls, ...last.calls].map((c) => c.id),
+    ids.reverse(),
+  );
+  assert.throws(() => store.calls(task, '{}'));
 });
 
 void it('binds file receipts to the admitted producer browser and returns metadata only', (context) => {
@@ -3883,6 +3979,16 @@ void it('root activity retains surviving concurrent work and aggregates images w
   );
   assert.deepEqual(
     store.history(a.thread).entries.map((entry) => entry.id),
+    [frameA.file.file_id],
+  );
+  assert.equal(
+    store
+      .calls(root.thread)
+      .calls.some((call) => call.image === frameA.file.file_id),
+    false,
+  );
+  assert.deepEqual(
+    store.calls(a.thread).calls.map((call) => call.image),
     [frameA.file.file_id],
   );
   assert.equal(store.image(frameB.file.file_id)?.thread, b.thread);
