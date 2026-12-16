@@ -180,6 +180,10 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
         'tabs',
         'get_ventrilo_help',
         'connect',
+        'chat_url',
+        'activity_id',
+        'monitor_url',
+        'get_activity',
         'recover_activity',
         'caption_title',
       ])
@@ -187,7 +191,14 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
           first512.includes(entry),
           `first 512 chars must route ${entry}`,
         );
-      assert.match(first512, /\bcaption\b.*follow and revisit steps/u);
+      assert.match(
+        first512,
+        /\bcaption\b.*what and why.*follow and revisit steps/u,
+      );
+      assert.match(
+        first512,
+        /\bupdate_activity\b.*task changes.*help.*finish\./u,
+      );
       assert.doesNotMatch(
         value.result.instructions,
         /\b(Codex|Claude|ChatGPT|Antigravity)\b/iu,

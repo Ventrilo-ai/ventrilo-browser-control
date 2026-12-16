@@ -577,9 +577,9 @@ function createServer(
     },
     {
       instructions: [
-        'Ventrilo connects to your Chrome profiles. Check readiness/tabs via browsers({}) or tabs({ browser }) — no task needed. For guides, call get_ventrilo_help().',
-        'Before reading pages, taking screenshots, handling files, or changing tabs, call connect once, reuse its activity_id, share monitor_url, and use get_activity/recover_activity if needed. If your shell exposes a chat URL/session env var, pass chat_url to connect.',
-        'Give each tab action a caption_title and caption so users can follow and revisit steps.',
+        'Check Chrome via browsers({}) or tabs({ browser }) without a task. For help use get_ventrilo_help().',
+        'Call connect once before page reads, screenshots, tab changes or file work. Pass chat_url if your shell has a chat URL or session ID. Reuse activity_id, share monitor_url. Use get_activity/recover_activity if needed.',
+        'Give each tab call a caption_title and caption. Say what and why so users can follow and revisit steps.',
         activityReminder,
         'On user Stop, recover activity_id if needed, acknowledge control.stop_id once with update_activity(status="stopped"), and end this turn. Keep activity_id after page/tab/transport errors.',
         'Use see_page(mode="text") on structured pages; use label (tab or view) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
