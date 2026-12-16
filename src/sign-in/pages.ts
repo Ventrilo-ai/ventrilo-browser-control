@@ -53,7 +53,7 @@ export function monitorProfileHead(email: string | null): string {
 // The setup design's look: a white page, purple actions, Inter. Fonts and
 // images are served from `/assets/`. Text uses the design's own shades, and
 // `antialiased` stops macOS from drawing it heavier than the design.
-const style = `:root{color-scheme:only light;--color-text:#0f172a;--color-muted:#475569;--color-subtle:#64748b;-webkit-font-smoothing:antialiased}
+const style = `:root{color-scheme:only light;--color-text:#0f172a;--color-muted:#475569;--color-subtle:#64748b;--tint:linear-gradient(135deg,#eef0ff,#fcf0fd);-webkit-font-smoothing:antialiased}
 ${interFonts}
 *,::before,::after{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -177,7 +177,7 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .sign-out::after{mask-image:url(/assets/icon-sign-out.svg)}
 .setup #step-browser{place-self:center;width:min(100% - 48px,536px);margin-block:var(--space-32)}
 .setup #setup-apps{display:grid;grid-template-columns:auto minmax(0,1fr)}
-.rail{display:flex;flex-direction:column;width:264px;padding:var(--space-24);border-right:1px solid var(--color-border-strong)}
+.rail{display:flex;flex-direction:column;width:264px;padding:var(--space-24);border-right:1px solid var(--color-border-strong);background:linear-gradient(#fff,#fdfcff 50%,#f5f2ff 80%,#fbeefd)}
 .rail ol{margin:var(--space-20) 0 0;padding:0;list-style:none;counter-reset:rail}
 .rail li{position:relative;display:flex;gap:var(--space-12);align-items:start;height:64px;counter-increment:rail}
 .rail li::before{content:"";flex:none;display:grid;place-items:center;width:20px;height:20px;margin:2px;border:1.5px dashed var(--color-control-border);border-radius:50%}
@@ -188,17 +188,17 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .rail button{min-height:0;padding:var(--space-2) 0;border:0;background:none;color:var(--color-subtle);font-weight:400;line-height:20px;text-align:start}
 .rail li[data-done] button{color:var(--color-accent);font-weight:500}
 .rail li[aria-current] button{color:var(--color-text);font-weight:600}
-.rail .progress{margin-top:auto;display:grid;gap:var(--space-8);color:var(--color-subtle);font-size:var(--text-xs);font-weight:500;line-height:16px;text-align:end}
-.progress i{height:2px;border-radius:2px;background:linear-gradient(var(--color-accent),var(--color-accent)) left/var(--done,20%) no-repeat var(--color-sunken)}
+.rail .progress{margin-top:auto;display:grid;gap:var(--space-8);color:var(--color-muted);font-size:var(--text-xs);font-weight:500;line-height:16px;text-align:end}
+.progress i{height:4px;border-radius:2px;background:linear-gradient(var(--color-accent),var(--color-accent)) left/var(--done,20%) no-repeat var(--color-sunken)}
 .stage{display:grid;align-items:center;padding:var(--space-40) clamp(var(--space-24),6.7vw,96px)}
 .step{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);align-items:center;gap:clamp(var(--space-28),4vw,56px)}
 .step>div{display:grid;gap:var(--space-28)}
-.step h1{margin-bottom:var(--space-12)}
+.step h1{margin-bottom:var(--space-12);line-height:40px}
 .step .actions{margin:0;align-items:center}
 .step .eyebrow{margin:0 0 var(--space-12);color:var(--color-accent);font-size:13px;font-weight:600;line-height:18px;text-transform:uppercase}
 .step ol{margin:0;padding:0;list-style:none;counter-reset:step}
 .step li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-12) var(--space-14);align-items:start;padding:var(--space-16) 0;counter-increment:step}
-.step li::before{content:counter(step);display:grid;place-items:center;width:32px;height:32px;margin-block:-4px;border:1px solid var(--color-border-strong);border-radius:var(--radius-sm);color:var(--color-subtle);font-size:var(--text-sm)}
+.step li::before{content:counter(step);display:grid;place-items:center;width:32px;height:32px;margin-block:-4px;border-radius:var(--radius-md);background:var(--tint);color:var(--color-accent);font-size:var(--text-sm)}
 .step li .copy{grid-column:2;margin:0}
 .step li .copy code{font:var(--text-sm)/20px Inter,var(--font-ui)}
 .step>img{justify-self:center;max-width:100%;height:auto;max-height:calc(100dvh - 120px);object-fit:contain}
@@ -207,13 +207,13 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .step.choose{grid-template-columns:minmax(0,860px)}
 .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-16)}
 .choices label{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:var(--space-2) var(--space-8);align-items:center;padding:var(--space-16);border:1px solid var(--color-border);border-radius:12px;color:var(--color-secondary);font-weight:500;cursor:pointer}
-.choices label:has(:checked){border-color:var(--color-accent)}
+.choices label:has(:checked){border-color:var(--color-accent);background:var(--tint)}
 .choices input{width:20px;height:20px;margin:0 var(--space-4) 0 0;accent-color:var(--color-accent)}
 .choices img{width:20px;height:20px}
 .choices span{color:var(--color-muted);font-weight:400}
 .choices span:last-child{grid-column:2/-1}
 .choices span:not(:last-child){color:var(--color-subtle)}
-.connected{display:grid;gap:var(--space-28);width:min(100%,600px);margin-inline:auto}
+.connected{display:grid;gap:var(--space-20);width:min(100%,680px);margin-inline:auto;padding:var(--space-32) var(--space-40);border-radius:20px;background:var(--color-surface);box-shadow:0 4px 10px #3321801a,0 16px 40px -8px #33218033}
 .connected h1{font-size:44px;line-height:52px}
 .connected h2{margin-bottom:var(--space-16);font-size:13px;line-height:18px}
 .connected .copy{margin-bottom:var(--space-16);padding-block:var(--space-14)}
@@ -233,9 +233,9 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 ::view-transition-group(panel){animation-duration:.35s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}}
 @media (max-width:960px){main.split{grid-template-columns:minmax(0,1fr)}.art{display:none}}
-@media (max-width:1080px){.setup #setup-apps{grid-template-columns:minmax(0,1fr);align-content:start}.rail{width:auto;padding:var(--space-16) var(--space-24);border:0}.rail ol{display:none}.rail .progress{margin-top:var(--space-12)}.stage{padding-top:var(--space-16)}.step{grid-template-columns:minmax(0,600px);justify-content:center}.account span{display:none}.step>img{max-height:none}}
+@media (max-width:1080px){.setup #setup-apps{grid-template-columns:minmax(0,1fr);align-content:start}.rail{width:auto;padding:var(--space-16) var(--space-24);border:0;background:none}.rail ol{display:none}.rail .progress{margin-top:var(--space-12)}.stage{padding-top:var(--space-16)}.step{grid-template-columns:minmax(0,600px);justify-content:center}.account span{display:none}.step>img{max-height:none}}
 @media (max-width:820px){.bar{flex-wrap:wrap;padding-inline:var(--space-24)}.switch{position:static;translate:none;order:1;width:100%}.switch button{flex:1}}
-@media (max-width:600px){main{padding:var(--space-24) var(--space-12)}.card{padding:var(--space-24)}h1{font-size:28px}.choices{grid-template-columns:minmax(0,1fr)}.connected h1{font-size:32px;line-height:1.15}.connected .actions a{flex:1 1 100%}}
+@media (max-width:600px){main{padding:var(--space-24) var(--space-12)}.card{padding:var(--space-24)}h1{font-size:28px}.choices{grid-template-columns:minmax(0,1fr)}.connected h1{font-size:32px;line-height:1.15}.connected .actions a{flex:1 1 100%}.connected{padding:var(--space-24)}}
 @media (max-height:540px){main{padding-block:var(--space-16)}.card{padding:var(--space-20) var(--space-24)}.card .brand{margin-bottom:var(--space-12)}}`;
 
 const pageStyles = `${tokens}\n${style}`.replace(
