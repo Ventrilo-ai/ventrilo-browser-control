@@ -2963,7 +2963,7 @@ void test('get_activity keeps the caller receipt and requests only exact delegat
   } as const;
   const metadata = { threadId: crypto.randomUUID() };
   const args = { activity_id: activity, delegated_activity_id: browser };
-  const lookup = (track: TrackSession) =>
+  const lookup = (track: TrackSession, host: AgentHost = 'Codex') =>
     rpc(
       'tools/call',
       {
@@ -2975,7 +2975,7 @@ void test('get_activity keeps the caller receipt and requests only exact delegat
       'account-a',
       track,
       undefined,
-      'Codex',
+      host,
     );
   const result = toolResult(
     await lookup(async (input) => {
@@ -3008,6 +3008,19 @@ void test('get_activity keeps the caller receipt and requests only exact delegat
       delegated_progress: progress,
     },
   );
+  // Only the saved issuer identifies Codex when clientInfo is absent.
+  const saved = await nativeSessionKey('account-a', metadata, 'Codex');
+  const resumed = toolResult(
+    await lookup(async (input) => {
+      assert.equal(input.kind, 'resolve');
+      assert.equal(input.native, saved);
+      return {
+        ...(await acceptedTracking(input)),
+        delegated_progress: progress,
+      };
+    }, 'ChatGPT'),
+  );
+  assert.equal(resumed.isError, undefined);
   // An older peer must never be mistaken for a worker with no activity.
   const unsupported = toolResult(await lookup(acceptedTracking));
   assert.equal(unsupported.isError, true);

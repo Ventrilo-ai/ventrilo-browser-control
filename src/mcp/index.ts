@@ -227,6 +227,15 @@ async function resolveTracking(
 ): Promise<ActivityTrackingResult> {
   try {
     const delegated = options?.delegatedActivity;
+    let nativeKey = await nativeSessionKey(
+      account,
+      metadata,
+      activity === null || delegated !== undefined ? host : undefined,
+    );
+    // A bare threadId can only match an existing Codex binding. The store
+    // requires the exact live native key before returning any progress.
+    if (delegated !== undefined && nativeKey === null)
+      nativeKey = await nativeSessionKey(account, metadata, 'Codex');
     const binding = await track(
       {
         kind: 'resolve',
@@ -237,11 +246,7 @@ async function resolveTracking(
             }),
         activity:
           activity === null ? null : await activityKey(account, activity),
-        native: await nativeSessionKey(
-          account,
-          metadata,
-          activity === null || delegated !== undefined ? host : undefined,
-        ),
+        native: nativeKey,
       },
       options?.includeActivityUsage ?? false,
     );

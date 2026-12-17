@@ -3911,6 +3911,13 @@ void it('reads exact descendants in a shared session without inferring the calle
     lookup(task, remote),
   ])
     assert.equal(denied.state, 'rejected');
+  const revision = creationRevision(store, root.thread);
+  const setRoot = database.prepare(
+    'UPDATE cloud_monitor_v1_chats SET created_revision = ? WHERE id = ?',
+  );
+  setRoot.run(revision + 1, root.thread);
+  assert.equal(lookup(otherTask, leaf).state, 'rejected');
+  setRoot.run(revision, root.thread);
   store.deleteChat(child.thread, creationRevision(store, child.thread));
   assert.equal(lookup(task, leaf).state, 'rejected');
 });
@@ -3944,7 +3951,16 @@ void it('rejects cross-session reads from shared origins and broken delegation c
   const other = workerActivity();
   registeredWorker(store, other, { parent_activity: task });
   registeredWorker(store, workerActivity(), { native, parent_activity: task });
-  assert.equal(lookup(other).state, 'rejected');
+  const denied = lookup(other);
+  assert.equal(denied.state, 'rejected');
+  assert.match(denied.message, /Check the worker in Monitor/u);
+  // An older writer can leave the shared flag unset despite multiple routes.
+  database
+    .prepare(
+      'UPDATE cloud_monitor_v1_sessions SET shared = 0 WHERE session_id = ?',
+    )
+    .run(root.session_id);
+  assert.deepEqual(lookup(other), denied);
   assert.equal(
     store.track({ kind: 'resolve', activity: task, native }).state,
     'linked',

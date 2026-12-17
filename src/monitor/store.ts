@@ -1571,10 +1571,16 @@ export class MonitorStore {
     if (thread === undefined || !this.#registered(thread)) return unavailable;
     const binding = this.#binding(session, thread, includeAnalyticsRoot);
     if (input.kind === 'resolve' && input.delegated_activity !== undefined) {
+      const denied: TrackingResult = {
+        state: 'rejected',
+        code: 'activity-unavailable',
+        message:
+          'Delegated progress is unavailable. Check the worker in Monitor.',
+      };
       if (!exact || input.native === null || session.native !== input.native)
-        return unavailable;
+        return denied;
       const target = this.#activity(input.delegated_activity);
-      if (target === undefined) return unavailable;
+      if (target === undefined) return denied;
       // Both exact IDs already resolve in the same session. Crossing into
       // another session still requires an unambiguous parent.
       if (
@@ -1583,9 +1589,9 @@ export class MonitorStore {
           session.thread !== thread ||
           this.#sessionThreads(session).length !== 1)
       )
-        return unavailable;
+        return denied;
       const progress = this.#delegatedProgress(thread, target);
-      if (progress === undefined) return unavailable;
+      if (progress === undefined) return denied;
       return { ...binding, delegated_progress: progress };
     }
     if (input.kind !== 'recover') return binding;
