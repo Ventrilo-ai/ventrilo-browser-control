@@ -1,5 +1,8 @@
 import { useState, type ReactElement } from 'react';
-import type { MonitorChat } from '../../src/monitor/index.ts';
+import type {
+  ActivityStopScope,
+  MonitorChat,
+} from '../../src/monitor/index.ts';
 import { StopIcon } from './icons.tsx';
 import type { MonitorStore } from './state.ts';
 
@@ -25,16 +28,23 @@ export function StopTaskAction({
   online,
   store,
   onStopped,
+  scope,
+  label,
 }: {
   readonly chat: MonitorChat;
   readonly online: boolean;
   readonly store: MonitorStore;
   /** Called once the monitor confirms this Stop. */
   readonly onStopped?: () => void;
+  readonly scope?: ActivityStopScope | undefined;
+  readonly label?: string | undefined;
 }): ReactElement | null {
   const [request, setRequest] = useState<'idle' | 'pending' | 'failed'>('idle');
   const control = chat.control;
-  const canStop = control?.state === 'working' || control?.can_stop === true;
+  const canStop =
+    scope === 'agent'
+      ? control?.state === 'working'
+      : control?.state === 'working' || control?.can_stop === true;
   const pending = request === 'pending';
   if (!canStop && !pending) return null;
 
@@ -46,6 +56,7 @@ export function StopTaskAction({
         chat: chat.id,
         createdRevision: chat.createdRevision,
         action: 'stop',
+        ...(scope === undefined ? {} : { scope }),
       });
       setRequest('idle');
       onStopped?.();
@@ -70,7 +81,7 @@ export function StopTaskAction({
         }}
       >
         <StopIcon />
-        {pending ? 'Stopping…' : 'Stop task'}
+        {pending ? 'Stopping…' : (label ?? 'Stop task')}
       </button>
       {request === 'failed' ? (
         <p className="stop-task-note" role="alert">

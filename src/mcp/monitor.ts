@@ -391,7 +391,7 @@ export function registerMonitorTool(
     monitorAppTools.enum.monitor_update,
     {
       description:
-        'Apply a user-requested everyday monitor action (stop task, pin, archive, chat link, browser rename, usage analytics, or delete task). Account security settings (blocked sites, disconnecting browsers, revoking connected apps, and deleting all Ventrilo data) require hosted Monitor in your browser.',
+        'Apply a user-requested everyday monitor action (stop or steer task, pin, archive, chat link, browser rename, usage analytics, or delete task). Account security settings (blocked sites, disconnecting browsers, revoking connected apps, and deleting all Ventrilo data) require hosted Monitor in your browser.',
       inputSchema: z.object({ request: monitorUpdateSchema }),
       ...titled('Update monitor', {
         readOnlyHint: false,

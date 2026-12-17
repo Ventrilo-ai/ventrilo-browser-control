@@ -9,6 +9,55 @@ export type TimelapseRatio = '16:9' | '9:16' | '1:1';
 export type TimelapseTheme = 'dark' | 'light';
 export type TimelapseDuration = 6 | 12 | 20;
 export type TimelapseExportFormat = 'mp4' | 'gif';
+export type TimelapseLayoutMode = 'single' | 'grid';
+
+export interface TimelapseGridLayout {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+/**
+ * Computes responsive grid dimensions for a Security Cam wall of `count`
+ * agents. Landscape (`16:9`) and square (`1:1`) prefer wider rows; vertical
+ * (`9:16`) swaps `cols` and `rows` whenever `cols > rows` for portrait feeds.
+ */
+export function gridDimensions(
+  count: number,
+  ratio: TimelapseRatio,
+): TimelapseGridLayout {
+  const n = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+  let cols: number;
+  let rows: number;
+  if (n <= 1) {
+    cols = 1;
+    rows = 1;
+  } else if (n === 2) {
+    cols = 2;
+    rows = 1;
+  } else if (n <= 4) {
+    cols = 2;
+    rows = 2;
+  } else if (n <= 6) {
+    cols = 3;
+    rows = 2;
+  } else if (n <= 9) {
+    cols = 3;
+    rows = 3;
+  } else if (n <= 12) {
+    cols = 4;
+    rows = 3;
+  } else if (n <= 16) {
+    cols = 4;
+    rows = 4;
+  } else {
+    cols = Math.ceil(Math.sqrt(n));
+    rows = Math.ceil(n / cols);
+  }
+  if (ratio === '9:16' && cols > rows) {
+    return { cols: rows, rows: cols };
+  }
+  return { cols, rows };
+}
 
 export interface RatioSpec {
   readonly id: TimelapseRatio;
@@ -84,31 +133,81 @@ export interface TimelapseAgent {
   readonly accent: string;
 }
 
-const agentPalette = [
-  '#a78bfa',
-  '#38bdf8',
-  '#34d399',
+const mainAgentAccent = '#a78bfa';
+
+const subAgentPalette = [
+  '#2dd4bf',
+  '#fb7185',
   '#fbbf24',
-  '#f472b6',
+  '#34d399',
   '#60a5fa',
+  '#e879f9',
+  '#fb923c',
+  '#38bdf8',
 ] as const;
 
 export interface TimelapseAgentSource {
-  readonly chat: { readonly id: string };
+  readonly chat: {
+    readonly id: string;
+    readonly firstAt?: number | undefined;
+    readonly createdRevision?: number | undefined;
+  };
   readonly agent: { readonly name: string };
 }
 
+function compareIds(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function compareSubAgentSources(
+  a: TimelapseAgentSource,
+  b: TimelapseAgentSource,
+): number {
+  const firstDiff = (a.chat.firstAt ?? 0) - (b.chat.firstAt ?? 0);
+  if (firstDiff !== 0) return firstDiff;
+  const revisionDiff =
+    (a.chat.createdRevision ?? 0) - (b.chat.createdRevision ?? 0);
+  if (revisionDiff !== 0) return revisionDiff;
+  return compareIds(a.chat.id, b.chat.id);
+}
+
+/**
+ * Orders and labels agents identically to Security Cam: `Main` first with the
+ * violet slot, followed by sub-agents sorted by `firstAt ASC, createdRevision
+ * ASC, id ASC` labeled `Agent 1`..`Agent N` across the 8 vibrant sub-agent hues.
+ */
 export function buildTimelapseAgents(
   main: TimelapseAgentSource,
   agents: readonly TimelapseAgentSource[] | null,
 ): readonly TimelapseAgent[] {
   const list = agents !== null && agents.length > 0 ? agents : [main];
-  return list.map((entry, index) => ({
-    id: entry.chat.id,
-    name: entry.agent.name,
-    role: entry.chat.id === main.chat.id ? 'main' : 'sub',
-    accent: agentPalette[index % agentPalette.length] ?? '#a78bfa',
-  }));
+  const mainEntry =
+    list.find((entry) => entry.chat.id === main.chat.id) ?? main;
+  const subs = list
+    .filter((entry) => entry.chat.id !== mainEntry.chat.id)
+    .toSorted(compareSubAgentSources);
+
+  const built: TimelapseAgent[] = [
+    {
+      id: mainEntry.chat.id,
+      name: 'Main',
+      role: 'main',
+      accent: mainAgentAccent,
+    },
+  ];
+  for (let index = 0; index < subs.length; index++) {
+    const sub = subs[index];
+    if (sub === undefined) continue;
+    built.push({
+      id: sub.chat.id,
+      name: `Agent ${String(index + 1)}`,
+      role: 'sub',
+      accent: subAgentPalette[index % subAgentPalette.length] ?? '#2dd4bf',
+    });
+  }
+  return built;
 }
 
 export interface TimelapseStep {
@@ -486,6 +585,16 @@ function lerpPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
   };
 }
 
+function normalizeElapsedSec(
+  timeline: TimelapseTimeline,
+  elapsedSec: number,
+): number {
+  return timeline.totalDurationSec > 0
+    ? ((elapsedSec % timeline.totalDurationSec) + timeline.totalDurationSec) %
+        timeline.totalDurationSec
+    : 0;
+}
+
 /**
  * Pure time-based frame sampler shared by live preview, MP4 export, and GIF
  * export. Identical timestamps always yield the identical segment and camera
@@ -508,11 +617,7 @@ export function sampleTimelapseFrame(params: {
       camera: wideCamera,
     };
   }
-  const clamped =
-    timeline.totalDurationSec > 0
-      ? ((elapsedSec % timeline.totalDurationSec) + timeline.totalDurationSec) %
-        timeline.totalDurationSec
-      : 0;
+  const clamped = normalizeElapsedSec(timeline, elapsedSec);
   const segment =
     timeline.segments.find(
       (seg) => clamped >= seg.startSec && clamped < seg.endSec,
@@ -562,6 +667,61 @@ export function sampleTimelapseFrame(params: {
     localProgress,
     camera,
   };
+}
+
+export interface GridTileState {
+  readonly agent: TimelapseAgent;
+  readonly step: TimelapseStep | null;
+  readonly active: boolean;
+}
+
+/**
+ * Samples the Security Cam wall state at `elapsedSec`: each agent tile holds
+ * its latest captured step at or before `elapsedSec` (or `null` before its
+ * first capture), and only the tile whose step is currently advancing is marked
+ * `active`.
+ */
+export function sampleGridFrameState(
+  timeline: TimelapseTimeline,
+  elapsedSec: number,
+  agents: readonly TimelapseAgent[],
+): readonly GridTileState[] {
+  if (timeline.segments.length === 0 || agents.length === 0) {
+    return agents.map((agent) => ({ agent, step: null, active: false }));
+  }
+  const clamped = normalizeElapsedSec(timeline, elapsedSec);
+  const sampled = sampleTimelapseFrame({
+    timeline,
+    ratio: '16:9',
+    sizeOf: () => undefined,
+    elapsedSec: clamped,
+  });
+  const activeStep =
+    sampled.segment?.kind === 'step' ? sampled.segment.step : null;
+
+  const knownIds = new Set(agents.map((agent) => agent.id));
+  const mainId = agents.find((agent) => agent.role === 'main')?.id ?? null;
+  const latestByAgent = new Map<string, TimelapseStep>();
+  for (const seg of timeline.stepSegments) {
+    if (seg.startSec > clamped) break;
+    const thread = seg.step.entry.thread;
+    const ownerId = knownIds.has(thread) ? thread : mainId;
+    if (ownerId !== null && knownIds.has(ownerId)) {
+      latestByAgent.set(ownerId, seg.step);
+    }
+  }
+
+  return agents.map((agent) => {
+    const step = latestByAgent.get(agent.id) ?? null;
+    return {
+      agent,
+      step,
+      active:
+        activeStep !== null &&
+        step !== null &&
+        activeStep.entry.id === step.entry.id,
+    };
+  });
 }
 
 /** Human-like pointer velocity curve: gentle takeoff, silky long deceleration. */

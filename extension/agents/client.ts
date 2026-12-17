@@ -5,6 +5,8 @@ import {
   pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
+  steeringQuery,
+  steeringVersion,
   monitorAcknowledgementSchema,
   browserDataDeletePath,
   browserDataDeletedSchema,
@@ -218,7 +220,10 @@ function snapshotQuery(): URLSearchParams {
     [browserMetadataQuery]: browserMetadataVersion,
     [activityControlQuery]: activityControlVersion,
   });
-  if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);
+  if (host === undefined) {
+    query.set(focusTargetQuery, focusTargetVersion);
+    query.set(steeringQuery, steeringVersion);
+  }
   return query;
 }
 
@@ -849,7 +854,10 @@ export function createMonitorClient(callbacks: {
         chat: id,
         [activityControlQuery]: activityControlVersion,
       });
-      if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);
+      if (host === undefined) {
+        query.set(focusTargetQuery, focusTargetVersion);
+        query.set(steeringQuery, steeringVersion);
+      }
       return monitorChatDetailSchema.parse(
         await json(`/monitor/chat?${query.toString()}`),
       );

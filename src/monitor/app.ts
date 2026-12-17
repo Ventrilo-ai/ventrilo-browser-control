@@ -4,9 +4,10 @@ import {
   monitorActivityInteraction,
 } from '../analytics/index.ts';
 import {
-  activityControlMutationSchema,
   activityControlQuery,
   activityControlVersions,
+  activityDirectiveInstructionSchema,
+  activityStopScopeSchema,
   browserRenameSchema,
   browserMetadataQuery,
   browserMetadataVersion,
@@ -83,13 +84,25 @@ export const monitorReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('connected-apps') }),
 ]);
 export const monitorUpdateSchema = z.discriminatedUnion('kind', [
-  z.object({
-    ...activityControlMutationSchema.shape,
-    kind: z.literal('activity-control'),
-    [monitorRequestGenerationQuery]: z.uuid(),
-    [browserMetadataQuery]: browserMetadataOptIn,
-    [activityControlQuery]: z.enum(activityControlVersions(3)),
-  }),
+  z
+    .object({
+      chat: chatKeySchema,
+      createdRevision: z.int().nonnegative(),
+      action: z.enum(['stop', 'steer']),
+      scope: activityStopScopeSchema.optional(),
+      instruction: activityDirectiveInstructionSchema.optional(),
+      kind: z.literal('activity-control'),
+      [monitorRequestGenerationQuery]: z.uuid(),
+      [browserMetadataQuery]: browserMetadataOptIn,
+      [activityControlQuery]: z.enum(activityControlVersions(3)),
+    })
+    .refine(
+      ({ action, instruction, scope }) =>
+        action === 'steer'
+          ? instruction !== undefined && scope === undefined
+          : instruction === undefined,
+      'A steer mutation requires instruction and must omit scope; stop must omit instruction.',
+    ),
   z.object({
     ...visibilitySchema.shape,
     kind: z.literal('visibility'),

@@ -8,9 +8,12 @@ import {
   exportFps,
   exportSampleTimestamps,
   ratioSpecs,
+  sampleGridFrameState,
   sampleTimelapseFrame,
   timelapseFilename,
+  type TimelapseAgent,
   type TimelapseExportFormat,
+  type TimelapseLayoutMode,
   type TimelapseSettings,
   type TimelapseTimeline,
 } from './model.ts';
@@ -28,6 +31,8 @@ export interface ExportTimelapseParams {
   readonly taskTitle: string;
   readonly mainAgentName: string;
   readonly agentCount: number;
+  readonly layoutMode?: TimelapseLayoutMode | undefined;
+  readonly agents?: readonly TimelapseAgent[] | undefined;
   /**
    * Resolves and decodes a step's screenshot to a settled state (`ready` or
    * `unavailable`) before its frames are rendered, never returning `loading`.
@@ -53,6 +58,8 @@ interface EncodedClip {
 
 const drainStallTimeoutMs = 15_000;
 const flushTimeoutMs = 30_000;
+const exportPrefetchConcurrency = 8;
+const exportMaxPrefetched = 12;
 
 function bytesToBlob(bytes: Uint8Array, type: string): Blob {
   const copy = new Uint8Array(bytes.byteLength);
@@ -79,6 +86,8 @@ function renderExportFrame(
     mainAgentName: params.mainAgentName,
     agentCount: params.agentCount,
     visuals,
+    layoutMode: params.layoutMode,
+    agents: params.agents,
   });
 }
 
@@ -143,23 +152,153 @@ async function resolveH264Codec(
 }
 
 /**
- * Keeps only the current and immediately previous step decoded during export
- * so memory stays bounded while ensuring every rendered step is fully settled.
+ * Keeps memory bounded during export while ensuring every rendered step is
+ * fully settled: in single mode holds at most the current and previous step;
+ * in grid mode holds at most one active decoded visual per agent tile.
  */
+function planExportEntryOrder(params: {
+  readonly timeline: TimelapseTimeline;
+  readonly ratio: TimelapseSettings['ratio'];
+  readonly timestamps: readonly number[];
+  readonly layoutMode: TimelapseLayoutMode | undefined;
+  readonly agents: readonly TimelapseAgent[] | undefined;
+}): readonly HistoryEntry[] {
+  const { timeline, ratio, timestamps, layoutMode, agents } = params;
+  const ordered: HistoryEntry[] = [];
+  const seen = new Set<string>();
+  const add = (entry: HistoryEntry): void => {
+    if (seen.has(entry.id)) return;
+    seen.add(entry.id);
+    ordered.push(entry);
+  };
+  const addGridTimestamp = (
+    elapsedSec: number,
+    gridAgents: readonly TimelapseAgent[],
+  ): void => {
+    for (const tile of sampleGridFrameState(timeline, elapsedSec, gridAgents)) {
+      if (tile.step !== null) add(tile.step.entry);
+    }
+  };
+  if (layoutMode === 'grid' && agents !== undefined && agents.length > 1) {
+    for (const elapsedSec of timestamps) addGridTimestamp(elapsedSec, agents);
+    return ordered;
+  }
+  for (const elapsedSec of timestamps) {
+    const sampled = sampleTimelapseFrame({
+      timeline,
+      ratio,
+      sizeOf: () => undefined,
+      elapsedSec,
+    });
+    if (sampled.displaySegment !== null) add(sampled.displaySegment.step.entry);
+    if (sampled.previousStep !== null) add(sampled.previousStep.entry);
+  }
+  return ordered;
+}
+
+interface PrefetchPool {
+  readonly acquire: (entry: HistoryEntry) => Promise<LoadedFrameVisual>;
+  readonly dispose: () => void;
+}
+
+/**
+ * Bounded lookahead fetcher: keeps up to `exportPrefetchConcurrency` image
+ * downloads in flight ahead of the encoder without exceeding `exportMaxPrefetched`
+ * buffered visuals or leaking unhandled rejections on abort.
+ */
+function createExportPrefetchPool(
+  orderedEntries: readonly HistoryEntry[],
+  resolveVisual: ExportTimelapseParams['resolveVisual'],
+  signal: AbortSignal | undefined,
+): PrefetchPool {
+  const buffered = new Map<string, Promise<LoadedFrameVisual>>();
+  const consumed = new Set<string>();
+  let nextIndex = 0;
+  let inFlight = 0;
+  let disposed = false;
+
+  function startFetch(entry: HistoryEntry): Promise<LoadedFrameVisual> {
+    inFlight++;
+    const promise = Promise.resolve()
+      .then(async () => await resolveVisual(entry, signal))
+      .finally(() => {
+        inFlight--;
+        if (!disposed) pump();
+      });
+    // Prevent unhandled rejection noise if export aborts before awaited.
+    void promise.catch(() => undefined);
+    return promise;
+  }
+
+  function pump(): void {
+    if (disposed || signal?.aborted === true) return;
+    while (
+      inFlight < exportPrefetchConcurrency &&
+      buffered.size < exportMaxPrefetched &&
+      nextIndex < orderedEntries.length
+    ) {
+      const entry = orderedEntries[nextIndex];
+      nextIndex++;
+      if (entry === undefined) continue;
+      if (consumed.has(entry.id) || buffered.has(entry.id)) continue;
+      buffered.set(entry.id, startFetch(entry));
+    }
+  }
+
+  pump();
+
+  return {
+    async acquire(entry: HistoryEntry): Promise<LoadedFrameVisual> {
+      consumed.add(entry.id);
+      const existing = buffered.get(entry.id);
+      if (existing !== undefined) {
+        buffered.delete(entry.id);
+        pump();
+        return await existing;
+      }
+      const direct = startFetch(entry);
+      pump();
+      return await direct;
+    },
+    dispose(): void {
+      disposed = true;
+      buffered.clear();
+    },
+  };
+}
+
 function createExportVisualWindow(
   resolveVisual: ExportTimelapseParams['resolveVisual'],
   signal: AbortSignal | undefined,
+  layoutMode: TimelapseLayoutMode | undefined,
+  agents: readonly TimelapseAgent[] | undefined,
+  orderedEntries: readonly HistoryEntry[],
 ): {
   readonly ensureForTimestamp: (
     timeline: TimelapseTimeline,
     ratio: TimelapseSettings['ratio'],
     elapsedSec: number,
   ) => Promise<ReadonlyMap<string, LoadedFrameVisual>>;
+  readonly dispose: () => void;
   readonly requireAvailableStepCount: () => number;
 } {
   const working = new Map<string, LoadedFrameVisual>();
+  const activeTileVisuals = new Map<
+    string,
+    { readonly entryId: string; readonly visual: LoadedFrameVisual }
+  >();
   const displayedStepIds = new Set<string>();
   const unavailableStepIds = new Set<string>();
+  const prefetch = createExportPrefetchPool(
+    orderedEntries,
+    resolveVisual,
+    signal,
+  );
+
+  function recordDisplayed(entryId: string, visual: LoadedFrameVisual): void {
+    displayedStepIds.add(entryId);
+    if (visual.kind !== 'ready') unavailableStepIds.add(entryId);
+  }
 
   async function ensureEntry(
     entry: HistoryEntry,
@@ -167,18 +306,63 @@ function createExportVisualWindow(
   ): Promise<void> {
     let visual = working.get(entry.id);
     if (visual === undefined) {
-      visual = await resolveVisual(entry, signal);
+      visual = await prefetch.acquire(entry);
       throwIfAborted(signal);
       working.set(entry.id, visual);
     }
-    if (isDisplayed) {
-      displayedStepIds.add(entry.id);
-      if (visual.kind !== 'ready') unavailableStepIds.add(entry.id);
+    if (isDisplayed) recordDisplayed(entry.id, visual);
+  }
+
+  async function ensureGridForTimestamp(
+    timeline: TimelapseTimeline,
+    elapsedSec: number,
+    gridAgents: readonly TimelapseAgent[],
+  ): Promise<ReadonlyMap<string, LoadedFrameVisual>> {
+    const tiles = sampleGridFrameState(timeline, elapsedSec, gridAgents);
+    const frameVisuals = new Map<string, LoadedFrameVisual>();
+    const pendingTiles: {
+      readonly agentId: string;
+      readonly entry: HistoryEntry;
+    }[] = [];
+
+    for (const tile of tiles) {
+      if (tile.step === null) {
+        activeTileVisuals.delete(tile.agent.id);
+        continue;
+      }
+      const entry = tile.step.entry;
+      const current = activeTileVisuals.get(tile.agent.id);
+      if (current?.entryId === entry.id) {
+        frameVisuals.set(entry.id, current.visual);
+        continue;
+      }
+      pendingTiles.push({ agentId: tile.agent.id, entry });
     }
+
+    if (pendingTiles.length > 0) {
+      const resolved = await Promise.all(
+        pendingTiles.map(async ({ agentId, entry }) => ({
+          agentId,
+          entry,
+          visual: await prefetch.acquire(entry),
+        })),
+      );
+      throwIfAborted(signal);
+      for (const { agentId, entry, visual } of resolved) {
+        activeTileVisuals.set(agentId, { entryId: entry.id, visual });
+        frameVisuals.set(entry.id, visual);
+        recordDisplayed(entry.id, visual);
+      }
+    }
+
+    return frameVisuals;
   }
 
   return {
     async ensureForTimestamp(timeline, ratio, elapsedSec) {
+      if (layoutMode === 'grid' && agents !== undefined && agents.length > 1) {
+        return await ensureGridForTimestamp(timeline, elapsedSec, agents);
+      }
       const sampled = sampleTimelapseFrame({
         timeline,
         ratio,
@@ -186,18 +370,23 @@ function createExportVisualWindow(
         elapsedSec,
       });
       const needed = new Set<string>();
+      const tasks: Promise<void>[] = [];
       if (sampled.displaySegment !== null) {
         needed.add(sampled.displaySegment.step.entry.id);
-        await ensureEntry(sampled.displaySegment.step.entry, true);
+        tasks.push(ensureEntry(sampled.displaySegment.step.entry, true));
       }
       if (sampled.previousStep !== null) {
         needed.add(sampled.previousStep.entry.id);
-        await ensureEntry(sampled.previousStep.entry, false);
+        tasks.push(ensureEntry(sampled.previousStep.entry, false));
       }
+      if (tasks.length > 0) await Promise.all(tasks);
       for (const id of working.keys()) {
         if (!needed.has(id)) working.delete(id);
       }
       return working;
+    },
+    dispose() {
+      prefetch.dispose();
     },
     requireAvailableStepCount() {
       if (
@@ -332,9 +521,19 @@ async function exportMp4(params: ExportTimelapseParams): Promise<EncodedClip> {
     throw new Error('Could not initialize Canvas 2D context for export.');
   }
 
+  const orderedEntries = planExportEntryOrder({
+    timeline: params.timeline,
+    ratio: params.settings.ratio,
+    timestamps,
+    layoutMode: params.layoutMode,
+    agents: params.agents,
+  });
   const visualWindow = createExportVisualWindow(
     params.resolveVisual,
     params.signal,
+    params.layoutMode,
+    params.agents,
+    orderedEntries,
   );
 
   const checkEncoderFailure = (): void => {
@@ -403,6 +602,7 @@ async function exportMp4(params: ExportTimelapseParams): Promise<EncodedClip> {
     throwIfAborted(params.signal);
     checkEncoderFailure();
   } finally {
+    visualWindow.dispose();
     if (encoder.state !== 'closed') encoder.close();
   }
 
@@ -446,33 +646,47 @@ async function exportGif(params: ExportTimelapseParams): Promise<EncodedClip> {
     throw new Error('Could not initialize Canvas 2D context for GIF export.');
 
   const gif = createGifEncoder(width, height);
+  const orderedEntries = planExportEntryOrder({
+    timeline: params.timeline,
+    ratio: params.settings.ratio,
+    timestamps,
+    layoutMode: params.layoutMode,
+    agents: params.agents,
+  });
   const visualWindow = createExportVisualWindow(
     params.resolveVisual,
     params.signal,
+    params.layoutMode,
+    params.agents,
+    orderedEntries,
   );
 
-  for (let i = 0; i < totalFrames; i++) {
-    throwIfAborted(params.signal);
+  try {
+    for (let i = 0; i < totalFrames; i++) {
+      throwIfAborted(params.signal);
 
-    const elapsedSec = timestamps[i] ?? 0;
-    const visuals = await visualWindow.ensureForTimestamp(
-      params.timeline,
-      params.settings.ratio,
-      elapsedSec,
-    );
-    throwIfAborted(params.signal);
+      const elapsedSec = timestamps[i] ?? 0;
+      const visuals = await visualWindow.ensureForTimestamp(
+        params.timeline,
+        params.settings.ratio,
+        elapsedSec,
+      );
+      throwIfAborted(params.signal);
 
-    renderExportFrame(ctx, width, height, elapsedSec, visuals, params);
+      renderExportFrame(ctx, width, height, elapsedSec, visuals, params);
 
-    const imageData = ctx.getImageData(0, 0, width, height);
-    gif.addFrame({ rgba: imageData.data, delayMs: gifFrameDelayMs(i, fps) });
+      const imageData = ctx.getImageData(0, 0, width, height);
+      gif.addFrame({ rgba: imageData.data, delayMs: gifFrameDelayMs(i, fps) });
 
-    const pct = Math.min(96, Math.round(5 + ((i + 1) / totalFrames) * 91));
-    params.onProgress?.({
-      stage: `Encoding GIF locally (${String(i + 1)}/${String(totalFrames)} frames)…`,
-      percent: pct,
-    });
-    await nextFrameYield();
+      const pct = Math.min(96, Math.round(5 + ((i + 1) / totalFrames) * 91));
+      params.onProgress?.({
+        stage: `Encoding GIF locally (${String(i + 1)}/${String(totalFrames)} frames)…`,
+        percent: pct,
+      });
+      await nextFrameYield();
+    }
+  } finally {
+    visualWindow.dispose();
   }
 
   throwIfAborted(params.signal);

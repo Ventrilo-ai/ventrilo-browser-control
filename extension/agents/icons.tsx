@@ -309,6 +309,38 @@ export function DownloadIcon(): ReactElement {
   );
 }
 
+/** A microphone: starts or stops live voice dictation to steer agents. */
+export function MicIcon(): ReactElement {
+  return (
+    <Icon>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" />
+    </Icon>
+  );
+}
+
+/** Four camera tiles: switches to the multi-agent Security Cam grid. */
+export function GridCamIcon(): ReactElement {
+  return (
+    <Icon>
+      <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
+      <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+      <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
+      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+    </Icon>
+  );
+}
+
+/** A circle with a checkmark: confirms an agent received steering guidance. */
+export function CheckCircleIcon(): ReactElement {
+  return (
+    <Icon>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 12.2l2.3 2.3 4.8-5" />
+    </Icon>
+  );
+}
+
 export function EyeIcon(): ReactElement {
   return (
     <Icon>

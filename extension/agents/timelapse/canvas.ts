@@ -3,11 +3,17 @@
 // MP4 exporter, and the GIF89a exporter — zero external network fetches.
 import { pointerArt } from '../../agent-pointer.ts';
 import {
+  formatTimecode,
+  gridDimensions,
   resolveActionPoints,
   sampleActionPointer,
+  sampleGridFrameState,
   sampleTimelapseFrame,
   type CameraPose,
   type FrameDimensions,
+  type GridTileState,
+  type TimelapseAgent,
+  type TimelapseLayoutMode,
   type TimelapseSettings,
   type TimelapseStep,
   type TimelapseTheme,
@@ -38,7 +44,11 @@ export interface FrameRenderParams {
   readonly mainAgentName: string;
   readonly agentCount: number;
   readonly visuals: ReadonlyMap<string, LoadedFrameVisual>;
+  readonly layoutMode?: TimelapseLayoutMode | undefined;
+  readonly agents?: readonly TimelapseAgent[] | undefined;
 }
+
+export type RenderTimelapseFrameParams = FrameRenderParams;
 
 const ventriloIconPath =
   'M0.0170898 0.00976562V10.8983L6.54699 17.4527V6.56418L0.0170898 0.00976562ZM13.0769 10.8983L6.54699 17.4527L13.0769 24.0072L19.6068 17.4527V6.56418L13.0769 0.00976562V10.8983Z';
@@ -698,6 +708,411 @@ function visualSizeOf(
   };
 }
 
+function drawPerimeterHairline(
+  ctx: RenderContext2D,
+  width: number,
+  height: number,
+  isLight: boolean,
+): void {
+  ctx.save();
+  ctx.strokeStyle = isLight
+    ? 'rgba(15, 23, 42, 0.10)'
+    : 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
+  ctx.restore();
+}
+
+function drawImageCoverTop(
+  ctx: RenderContext2D,
+  visual: Extract<LoadedFrameVisual, { readonly kind: 'ready' }>,
+  dest: Rect,
+): void {
+  const srcW = Math.max(1, visual.width);
+  const srcH = Math.max(1, visual.height);
+  const srcAspect = srcW / srcH;
+  const dstAspect = dest.w / Math.max(1, dest.h);
+
+  let sx = 0;
+  let sw = srcW;
+  let sh = srcH;
+  if (srcAspect > dstAspect) {
+    sw = srcH * dstAspect;
+    sx = (srcW - sw) * 0.5;
+  } else {
+    sh = srcW / dstAspect;
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(visual.image, sx, 0, sw, sh, dest.x, dest.y, dest.w, dest.h);
+}
+
+function gridTileCaption(tile: GridTileState): string {
+  if (tile.step === null) return 'Waiting…';
+  if (tile.step.title !== '') return tile.step.title;
+  return tile.step.entry.caption_title ?? tile.step.entry.title;
+}
+
+function drawGridHeader(
+  ctx: RenderContext2D,
+  rect: Rect,
+  options: {
+    readonly taskTitle: string;
+    readonly agentCount: number;
+    readonly timecode: string;
+    readonly isLight: boolean;
+    readonly unit: number;
+  },
+): void {
+  const { taskTitle, agentCount, timecode, isLight, unit } = options;
+  const cy = rect.y + rect.h / 2;
+  const titleColor = isLight ? '#0f172a' : '#f8fafc';
+  const mutedColor = isLight ? '#475569' : '#cbd5e1';
+  const accentColor = isLight ? '#7c3aed' : '#a78bfa';
+
+  ctx.save();
+  const badgeFontSize = Math.max(10, Math.round(11.5 * unit));
+  const iconH = 12 * unit;
+  const iconGap = 5 * unit;
+  const word = 'ventrilo.ai';
+  ctx.font = `600 ${String(badgeFontSize)}px ${uiFont}`;
+  const badgeW = ctx.measureText(word).width + iconGap + 20 * (iconH / 24);
+
+  drawVentriloWordmark(ctx, {
+    x: rect.x + rect.w,
+    y: cy,
+    align: 'right',
+    fontSize: badgeFontSize,
+    iconH,
+    gap: iconGap,
+    accentColor,
+    textColor: mutedColor,
+  });
+
+  const gap = 12 * unit;
+  const timeRight = rect.x + rect.w - badgeW - gap;
+  const timeFontSize = Math.max(10, Math.round(11.5 * unit));
+  ctx.font = `500 ${String(timeFontSize)}px ${monoFont}`;
+  const timeW = ctx.measureText(timecode).width;
+  ctx.fillStyle = mutedColor;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(timecode, timeRight, cy);
+
+  const pillLabel = `${String(agentCount)} agents`;
+  const pillFontSize = Math.max(9, Math.round(10.5 * unit));
+  ctx.font = `600 ${String(pillFontSize)}px ${uiFont}`;
+  const pillPadX = 9 * unit;
+  const dotR = 3 * unit;
+  const pillTextW = ctx.measureText(pillLabel).width;
+  const pillW = pillPadX * 2 + dotR * 2 + 6 * unit + pillTextW;
+  const pillH = Math.min(rect.h - 2, 22 * unit);
+  const pillRect: Rect = {
+    x: timeRight - timeW - gap - pillW,
+    y: cy - pillH / 2,
+    w: pillW,
+    h: pillH,
+  };
+  roundedRectPath(ctx, pillRect, pillH / 2);
+  ctx.fillStyle = isLight
+    ? 'rgba(124, 58, 237, 0.12)'
+    : 'rgba(167, 139, 250, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = isLight
+    ? 'rgba(124, 58, 237, 0.28)'
+    : 'rgba(167, 139, 250, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.arc(pillRect.x + pillPadX + dotR, cy, dotR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = isLight ? '#5b21b6' : '#ddd6fe';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pillLabel, pillRect.x + pillPadX + dotR * 2 + 6 * unit, cy);
+
+  const maxTitleW = Math.max(40, pillRect.x - rect.x - gap);
+  const titleFontSize = Math.max(11, Math.round(14 * unit));
+  ctx.font = `600 ${String(titleFontSize)}px ${uiFont}`;
+  ctx.fillStyle = titleColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateLine(ctx, taskTitle, maxTitleW), rect.x, cy);
+  ctx.restore();
+}
+
+function drawGridTile(args: {
+  readonly ctx: RenderContext2D;
+  readonly rect: Rect;
+  readonly tile: GridTileState;
+  readonly visual: LoadedFrameVisual | undefined;
+  readonly isLight: boolean;
+  readonly unit: number;
+  readonly tileScale: number;
+}): void {
+  const { ctx, rect, tile, visual, isLight, unit, tileScale } = args;
+  const scaledUnit = unit * tileScale;
+  const radius = Math.max(4, Math.round(10 * scaledUnit));
+
+  // Elevation shadow or subtle accent highlight glow when this tile is active.
+  ctx.save();
+  if (tile.active) {
+    ctx.shadowColor = tile.agent.accent;
+    ctx.shadowBlur = Math.max(8, 18 * scaledUnit);
+    ctx.shadowOffsetY = 0;
+  } else {
+    ctx.shadowColor = isLight
+      ? 'rgba(15, 23, 42, 0.14)'
+      : 'rgba(2, 6, 23, 0.48)';
+    ctx.shadowBlur = 14 * scaledUnit;
+    ctx.shadowOffsetY = 4 * scaledUnit;
+  }
+  roundedRectPath(ctx, rect, radius);
+  ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  roundedRectPath(ctx, rect, radius);
+  ctx.clip();
+
+  const captionH = Math.max(18, Math.round(24 * scaledUnit));
+  const mediaRect: Rect = {
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: Math.max(1, rect.h - captionH),
+  };
+  const captionRect: Rect = {
+    x: rect.x,
+    y: rect.y + mediaRect.h,
+    w: rect.w,
+    h: captionH,
+  };
+
+  ctx.fillStyle = isLight ? '#e2e8f0' : '#0f172a';
+  ctx.fillRect(mediaRect.x, mediaRect.y, mediaRect.w, mediaRect.h);
+
+  if (tile.step !== null && visual?.kind === 'ready') {
+    drawImageCoverTop(ctx, visual, mediaRect);
+  } else {
+    ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+    ctx.font = `500 ${String(Math.max(10, Math.round(12 * scaledUnit)))}px ${uiFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      tile.step === null ? 'Waiting…' : 'Loading…',
+      mediaRect.x + mediaRect.w * 0.5,
+      mediaRect.y + mediaRect.h * 0.5,
+    );
+  }
+
+  drawCornerPill(
+    ctx,
+    mediaRect,
+    tile.agent.name,
+    tile.agent.accent,
+    Math.max(0.55, scaledUnit),
+  );
+
+  // Compact bottom 1-line caption strip
+  let captionBg = 'rgba(10, 15, 28, 0.94)';
+  if (isLight) {
+    captionBg = tile.active ? '#ffffff' : '#f8fafc';
+  } else if (tile.active) {
+    captionBg = 'rgba(17, 24, 39, 0.98)';
+  }
+  ctx.fillStyle = captionBg;
+  ctx.fillRect(captionRect.x, captionRect.y, captionRect.w, captionRect.h);
+
+  ctx.fillStyle = isLight
+    ? 'rgba(15, 23, 42, 0.08)'
+    : 'rgba(255, 255, 255, 0.08)';
+  ctx.fillRect(captionRect.x, captionRect.y, captionRect.w, 1);
+
+  const captionPadX = Math.max(6, 9 * scaledUnit);
+  const captionFontSize = Math.max(9, Math.round(10.5 * scaledUnit));
+  ctx.font = `${tile.active ? '600' : '500'} ${String(captionFontSize)}px ${uiFont}`;
+  let captionTextColor = '#e2e8f0';
+  if (tile.step === null) {
+    captionTextColor = '#64748b';
+  } else if (isLight) {
+    captionTextColor = tile.active ? '#0f172a' : '#334155';
+  } else if (tile.active) {
+    captionTextColor = '#f8fafc';
+  }
+  ctx.fillStyle = captionTextColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    truncateLine(
+      ctx,
+      gridTileCaption(tile),
+      Math.max(20, captionRect.w - captionPadX * 2),
+    ),
+    captionRect.x + captionPadX,
+    captionRect.y + captionRect.h * 0.5,
+  );
+  ctx.restore();
+
+  // Crisp outer tile border (accent-highlighted when active).
+  ctx.save();
+  roundedRectPath(ctx, rect, radius);
+  if (tile.active) {
+    ctx.strokeStyle = tile.agent.accent;
+    ctx.lineWidth = Math.max(1.5, 2 * scaledUnit);
+  } else {
+    ctx.strokeStyle = isLight
+      ? 'rgba(15, 23, 42, 0.14)'
+      : 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1;
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function resolveGridTileVisual(
+  tile: GridTileState,
+  timeline: TimelapseTimeline,
+  elapsedSec: number,
+  visuals: ReadonlyMap<string, LoadedFrameVisual>,
+): LoadedFrameVisual | undefined {
+  if (tile.step === null) return undefined;
+  const direct = visuals.get(tile.step.entry.id);
+  if (direct?.kind === 'ready') return direct;
+  // Hold the agent's most recently decoded screenshot while the new step loads
+  // from Chrome IndexedDB during rapid preview playback.
+  for (let i = timeline.stepSegments.length - 1; i >= 0; i--) {
+    const segment = timeline.stepSegments[i];
+    if (
+      segment?.step.entry.thread !== tile.agent.id ||
+      segment.startSec > elapsedSec
+    )
+      continue;
+    const ready = visuals.get(segment.step.entry.id);
+    if (ready?.kind === 'ready') return ready;
+  }
+  return direct;
+}
+
+function renderGridTimelapseFrame(
+  params: FrameRenderParams,
+  agents: readonly TimelapseAgent[],
+  unit: number,
+  isLight: boolean,
+): void {
+  const {
+    ctx,
+    width,
+    height,
+    elapsedSec,
+    timeline,
+    settings,
+    taskTitle,
+    mainAgentName,
+    visuals,
+  } = params;
+
+  const clampedSec =
+    timeline.totalDurationSec > 0
+      ? ((elapsedSec % timeline.totalDurationSec) + timeline.totalDurationSec) %
+        timeline.totalDurationSec
+      : 0;
+  const sampled = sampleTimelapseFrame({
+    timeline,
+    ratio: settings.ratio,
+    sizeOf: () => undefined,
+    elapsedSec: clampedSec,
+  });
+  const tiles = sampleGridFrameState(timeline, clampedSec, agents);
+  const { cols, rows } = gridDimensions(agents.length, settings.ratio);
+
+  const isVertical = settings.ratio === '9:16';
+  const padX = Math.round(width * 0.026);
+  const padTop = Math.round(isVertical ? height * 0.055 : height * 0.024);
+  const padBottom = Math.round(isVertical ? height * 0.06 : height * 0.024);
+  const headerH = Math.round(30 * unit);
+  const headerGap = Math.round(10 * unit);
+
+  drawGridHeader(
+    ctx,
+    {
+      x: padX,
+      y: padTop,
+      w: Math.max(1, width - padX * 2),
+      h: headerH,
+    },
+    {
+      taskTitle,
+      agentCount: agents.length,
+      timecode: formatTimecode(clampedSec),
+      isLight,
+      unit,
+    },
+  );
+
+  const stageRect: Rect = {
+    x: padX,
+    y: padTop + headerH + headerGap,
+    w: Math.max(1, width - padX * 2),
+    h: Math.max(1, height - padTop - headerH - headerGap - padBottom),
+  };
+  const gap = Math.max(4, Math.round((cols >= 4 || rows >= 4 ? 7 : 10) * unit));
+  const tileW = Math.max(1, (stageRect.w - gap * (cols - 1)) / cols);
+  const tileH = Math.max(1, (stageRect.h - gap * (rows - 1)) / rows);
+  const tileScale = Math.max(
+    0.58,
+    Math.min(1, Math.min(tileW, tileH) / Math.max(1, 200 * unit)),
+  );
+
+  for (let index = 0; index < tiles.length; index++) {
+    const tile = tiles[index];
+    if (tile === undefined) continue;
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const rect: Rect = {
+      x: stageRect.x + col * (tileW + gap),
+      y: stageRect.y + row * (tileH + gap),
+      w: tileW,
+      h: tileH,
+    };
+    const visual = resolveGridTileVisual(tile, timeline, clampedSec, visuals);
+    drawGridTile({
+      ctx,
+      rect,
+      tile,
+      visual,
+      isLight,
+      unit,
+      tileScale,
+    });
+  }
+
+  if (sampled.segment?.kind === 'intro' || sampled.segment?.kind === 'outro') {
+    drawTitleCardOverlay(
+      ctx,
+      width,
+      height,
+      sampled.segment.kind,
+      {
+        taskTitle,
+        mainAgentName,
+        agentCount: agents.length,
+        stepCount: timeline.includedSteps.length,
+        realSpanSeconds: timeline.realSpanSeconds,
+        targetDuration: settings.durationSeconds,
+      },
+      unit,
+    );
+  }
+
+  drawPerimeterHairline(ctx, width, height, isLight);
+}
+
 /**
  * Renders one full WYSIWYG timelapse frame at `(width × height)` using the
  * deterministic time-based frame sampler shared by preview and export.
@@ -714,11 +1129,18 @@ export function renderTimelapseFrame(params: FrameRenderParams): void {
     mainAgentName,
     agentCount,
     visuals,
+    layoutMode = 'single',
+    agents,
   } = params;
 
   const unit = Math.min(width, height) / 600;
   const isLight = settings.theme === 'light';
   drawBackdrop(ctx, width, height, settings.theme);
+
+  if (layoutMode === 'grid' && agents !== undefined && agents.length > 1) {
+    renderGridTimelapseFrame(params, agents, unit, isLight);
+    return;
+  }
 
   const sampled = sampleTimelapseFrame({
     timeline,
@@ -791,11 +1213,5 @@ export function renderTimelapseFrame(params: FrameRenderParams): void {
   }
 
   // Crisp 1px perimeter hairline so video never bleeds into light or dark feeds.
-  ctx.save();
-  ctx.strokeStyle = isLight
-    ? 'rgba(15, 23, 42, 0.10)'
-    : 'rgba(255, 255, 255, 0.12)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
-  ctx.restore();
+  drawPerimeterHairline(ctx, width, height, isLight);
 }
