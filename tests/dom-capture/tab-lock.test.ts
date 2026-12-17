@@ -102,3 +102,22 @@ void it('cancels a waiting command without releasing another operation’s tab h
   release();
   (await locks.acquire(1, 'agent', soon()))();
 });
+
+void it('withdraws the yield request if the waiting agent disconnects', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const locks = createTabLocks();
+  const connection = new AbortController();
+  const release = await locks.acquire(1, 'monitor', soon(), undefined, () => {
+    assert.fail('no agent is waiting');
+  });
+  const waiting = locks.acquire(
+    1,
+    'agent',
+    Date.now() + 5000,
+    connection.signal,
+  );
+  connection.abort(new Error('disconnected'));
+  await assert.rejects(waiting, /disconnected/);
+  t.mock.timers.tick(5000);
+  release();
+});

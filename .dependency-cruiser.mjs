@@ -605,7 +605,7 @@ export default {
         path: '^extension/dom-capture/index\\.ts$',
       },
       to: {
-        path: '^extension/dom-capture/(?:page|scheduler|popup|popup-limits|upload|tab-lock|build|lifecycle|resources|navigation|background-media|live-overlay)\\.ts$',
+        path: '^extension/dom-capture/(?:page|scheduler|popup|popup-limits|upload|tab-lock|monitor-queue|build|lifecycle|resources|navigation|background-media|live-overlay)\\.ts$',
       },
     },
     {

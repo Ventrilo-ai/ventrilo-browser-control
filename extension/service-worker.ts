@@ -525,7 +525,8 @@ interface MonitorJob {
   readonly fileWriteRevision: number;
   readonly signal: AbortSignal;
 }
-const monitorCaptures = createMonitorCaptures(16);
+const monitorCaptureLimit = 24;
+const monitorCaptures = createMonitorCaptures(monitorCaptureLimit);
 // close_tabs first waits this long for screenshots still pending on the tabs
 // it closes. Bridge allows the whole close ten seconds.
 const closeCaptureWaitMs = 5_000;
@@ -816,7 +817,7 @@ async function observeAfterResponse(
   if (!monitorCaptures.admit(tab, () => processMonitor(local, tab)))
     await unavailableMonitor(
       local,
-      'The monitor observation queue reached its 16-call limit.',
+      `The monitor observation queue reached its ${String(monitorCaptureLimit)}-call limit.`,
     );
 }
 

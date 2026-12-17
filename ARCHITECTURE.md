@@ -1031,12 +1031,16 @@ A result that carries its own page image is recorded directly. Any other request
 with a tab target, including `open_link` and text `see_page`, gets a background
 capture of that tab (`extension/monitor-captures.ts`). Every admitted capture
 runs: a later request never cancels it. Captures of one tab run in admission
-order, with at most 16 pending. Different tabs wait for their pages
-independently, but monitor captures render one at a time so background
-observation takes at most one of the shared offscreen document's eight
-reservations. Each capture has its own 15-second envelope from when it starts,
-which covers waiting for its tab to report its page loaded, for earlier monitor
-renders and for the tab. Readiness is not rechecked after those waits. The image
+order, with at most 24 captures pending across all tabs. Different tabs wait for
+their pages independently. Up to four ready tabs prepare captures concurrently.
+Only one monitor draw at a time enters the renderer queue
+(`dom-capture/monitor-queue.ts`), so background observation takes at most one of
+the shared offscreen document's eight reservations. Each capture has its own
+15-second envelope from when it starts, which covers waiting for its tab to
+report its page loaded, for preparation and render slots and for the tab. If an
+agent waits 4.6 seconds for the same tab, the monitor stops preparing pending
+draws and restores its leases. Active work and slow cleanup can still exhaust
+the five-second wait. Readiness is not rechecked after those waits. The image
 must show one top document, checked by document identity rather than tab status.
 Recording runs after the capture and does not hold the tab's later captures. A
 capture can therefore show the tab after a later operation that ran before it
