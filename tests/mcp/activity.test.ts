@@ -535,7 +535,7 @@ void test('tab tools validate captions and accept omissions from cached catalogs
     undefined,
   );
   assert.equal(contexts[3]?.caption_title, 'Check prices');
-  assert.equal(Object.hasOwn(contexts[3] ?? {}, 'caption'), false);
+  assert.equal(Object.hasOwn(contexts[3], 'caption'), false);
   assert.deepEqual(inputs[3], { browser, tab: 3, url });
   for (const words of [
     { caption_title: '   ' },
