@@ -609,7 +609,8 @@ export function WatchView({
               }}
               onView={(id) => {
                 setPicked(id);
-                playback.jumpToCurrent();
+                if (id !== viewed.chat.id || !playback.following)
+                  playback.jumpToCurrent();
               }}
               now={now}
             />
