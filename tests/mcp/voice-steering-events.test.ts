@@ -1406,7 +1406,7 @@ void test('assertSafeWebhookUrl and verifyEventWebhook block SSRF, redirects, an
       if (typeof input === 'string') target = input;
       else if (input instanceof URL) target = input.href;
       else target = input.url;
-      if (target.includes('redirect.example.com')) {
+      if (new URL(target).hostname === 'redirect.example.com') {
         return Promise.resolve(
           new Response(null, {
             status: 307,
