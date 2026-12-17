@@ -361,7 +361,12 @@ export async function runPageScheduler(
       /** The target, held weakly as a native observer holds it. */
       readonly reference: WeakRef<Element>;
       readonly box: ResizeObserverBoxOptions;
-      last: string;
+      last: string | null;
+      /**
+       * Suppress the next native delivery if its size matches `last`, set only
+       * after background synthesis or a native-observer handoff renewal.
+       */
+      dedupe: boolean;
       issue: string | null;
     }
     interface ObserverRecord {
@@ -373,6 +378,12 @@ export async function runPageScheduler(
       native: ResizeObserver;
       generation: number;
       registered: boolean;
+      /**
+       * Whether background synthesis or a dropped hidden batch left the native
+       * observer out of sync with what the page received, requiring renewal on
+       * visibility handoff.
+       */
+      needsRefresh: boolean;
     }
     interface Delivery {
       readonly observer: PageResizeObserver;
@@ -444,7 +455,8 @@ export async function runPageScheduler(
       record.observations.set(target, {
         reference,
         box,
-        last: '0,0',
+        last: null,
+        dedupe: false,
         issue: null,
       });
       if (existing !== undefined) return;
@@ -519,23 +531,51 @@ export async function runPageScheduler(
         throw new Error('A resize entry has no observed box.');
       return `${String(size.inlineSize)},${String(size.blockSize)}`;
     }
+    function releaseResizes(): Error[] {
+      const failures: Error[] = [];
+      for (const observer of liveObservers()) {
+        try {
+          if (recordFor(observer).needsRefresh) refreshNative(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not renew page runtime resize observer.', {
+              cause,
+            }),
+          );
+        }
+        try {
+          clearResizeTracking(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not clear page runtime resize tracking.', {
+              cause,
+            }),
+          );
+        }
+      }
+      registry.length = 0;
+      return failures;
+    }
     function exhaust(reason: string): void {
       if (exhausted !== null) return;
       exhausted = reason;
       queuedResizes = [];
-      releaseIntersections();
+      for (const failure of [...releaseResizes(), ...releaseIntersections()])
+        reportPageError?.(failure);
     }
     function refreshNative(observer: PageResizeObserver): void {
-      if (retired || exhausted !== null) return;
       const record = recordFor(observer);
       record.native.disconnect();
       record.generation++;
+      record.needsRefresh = false;
       const generation = record.generation;
       record.native = new NativeResizeObserver((entries) => {
         deliverNative(observer, entries, generation);
       });
-      for (const { target, observation } of resizeTargets(record))
+      for (const { target, observation } of resizeTargets(record)) {
+        observation.dedupe = observation.last !== null;
         record.native.observe(target, { box: observation.box });
+      }
     }
     function synchronizeVisibility(): void {
       if (retired) return;
@@ -546,8 +586,12 @@ export async function runPageScheduler(
       quietIntersections = 0;
       awaitedImages.clear();
       if (hidden) return;
-      // A fresh native observer invalidates old batches and gathers current geometry.
-      for (const observer of liveObservers()) refreshNative(observer);
+      // Renew only observers whose native state diverged while hidden.
+      if (exhausted === null) {
+        for (const observer of liveObservers()) {
+          if (recordFor(observer).needsRefresh) refreshNative(observer);
+        }
+      }
       for (const observer of liveIntersectionObservers())
         handOffIntersections(observer);
     }
@@ -582,6 +626,7 @@ export async function runPageScheduler(
         const fresh = changedEntry(target, observation);
         if (fresh === null) continue;
         observation.last = fresh.key;
+        observation.dedupe = true;
         current.push(fresh.entry);
       }
       if (current.length > 0) record.callback.call(observer, current, observer);
@@ -602,12 +647,13 @@ export async function runPageScheduler(
         return;
       }
       if (isDocumentHidden()) {
+        record.needsRefresh = true;
         if (stacked) deliverStacked(observer, record, entries);
         return;
       }
       if (hidden) {
         synchronizeVisibility();
-        return;
+        if (generation !== record.generation) return;
       }
       const changed: ResizeObserverEntry[] = [];
       for (const entry of entries) {
@@ -618,7 +664,9 @@ export async function runPageScheduler(
         }
         observation.issue = null;
         const key = sizeKey(entry, observation.box);
-        if (key === observation.last) continue;
+        const shouldDedupe = observation.dedupe;
+        observation.dedupe = false;
+        if (shouldDedupe && key === observation.last) continue;
         observation.last = key;
         changed.push(entry);
       }
@@ -637,6 +685,7 @@ export async function runPageScheduler(
           }),
           generation: 0,
           registered: false,
+          needsRefresh: false,
         });
       }
       observe(target: unknown, options?: unknown): void {
@@ -652,8 +701,13 @@ export async function runPageScheduler(
         if (!isElement(target))
           throw new TypeError('A resize target must be an Element.');
         const box = observedBox(options);
-        record.native.observe(target, { box });
-        if (record.observations.get(target)?.box === box) return;
+        if (hidden && !isDocumentHidden()) synchronizeVisibility();
+        if (record.observations.get(target)?.box === box) {
+          record.native.observe(target, { box });
+          return;
+        }
+        // Check budgets before the native call: exhaustion can renew a diverged
+        // native observer, which would drop a target observed before renewal.
         // Collected targets leave through finalization; at the limit they are
         // pruned first, so only live targets count against it.
         const count = (prune: boolean) =>
@@ -671,6 +725,7 @@ export async function runPageScheduler(
           count(true) >= 4096
         ) {
           exhaust('Page runtime exceeded 4096 observed resize targets.');
+          record.native.observe(target, { box });
           return;
         }
         if (!record.registered && liveObservers().length >= 256) {
@@ -680,16 +735,17 @@ export async function runPageScheduler(
             resizeTargets(recordFor(observer));
           if (liveObservers().length >= 256) {
             exhaust('Page runtime exceeded 256 active resize observers.');
+            record.native.observe(target, { box });
             return;
           }
         }
+        record.native.observe(target, { box });
         cancelQueued(this);
         trackResizeTarget(record, target, box);
         if (!record.registered) {
           registry.push(new WeakRef(this));
           record.registered = true;
         }
-        if (!isDocumentHidden()) refreshNative(this);
       }
       unobserve(target: unknown): void {
         const record = recordFor(this);
@@ -704,21 +760,21 @@ export async function runPageScheduler(
         }
         if (!isElement(target))
           throw new TypeError('A resize target must be an Element.');
+        if (hidden && !isDocumentHidden()) synchronizeVisibility();
         record.native.unobserve(target);
         if (!untrackResizeTarget(record, target)) return;
         cancelQueued(this);
-        if (!isDocumentHidden()) refreshNative(this);
       }
       disconnect(): void {
         const record = recordFor(this);
         record.native.disconnect();
+        record.needsRefresh = false;
         if (retired || exhausted !== null) {
           clearResizeTracking(this);
           return;
         }
         untrackResizeTargets(record);
         cancelQueued(this);
-        refreshNative(this);
       }
     }
 
@@ -850,6 +906,11 @@ export async function runPageScheduler(
       last: IntersectionState | null;
       /** The latest state the page received. */
       seen: IntersectionState | null;
+      /**
+       * Suppress the next native delivery if its state matches `last`, set only
+       * after background synthesis or a native-observer handoff renewal.
+       */
+      dedupe: boolean;
       /** When advance() last computed this target, for the observer's delay. */
       updated: number;
     }
@@ -954,6 +1015,7 @@ export async function runPageScheduler(
         reference,
         last: null,
         seen: null,
+        dedupe: false,
         updated: -Infinity,
       });
       record.references.add(reference);
@@ -1003,8 +1065,11 @@ export async function runPageScheduler(
         record.generation,
       );
       record.synthesized = false;
-      for (const target of observedTargets(record))
+      for (const target of observedTargets(record)) {
+        const sighting = record.sightings.get(target);
+        if (sighting !== undefined) sighting.dedupe = sighting.last !== null;
         record.native.observe(target);
+      }
     }
     function handOffIntersections(observer: PageIntersectionObserver): void {
       const record = intersectionRecordFor(observer);
@@ -1032,14 +1097,32 @@ export async function runPageScheduler(
     // Retirement and exhaustion leave each native observer serving the page
     // unfiltered. One that the page outran in the background starts afresh,
     // so a stale native state cannot hide the next real change.
-    function releaseIntersections(): void {
+    function releaseIntersections(): Error[] {
+      const failures: Error[] = [];
       for (const observer of liveIntersectionObservers()) {
-        if (intersectionRecordFor(observer).synthesized)
-          renewIntersections(observer);
-        clearIntersectionTracking(observer);
+        try {
+          if (intersectionRecordFor(observer).synthesized)
+            renewIntersections(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not renew page runtime intersection observer.', {
+              cause,
+            }),
+          );
+        }
+        try {
+          clearIntersectionTracking(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not clear page runtime intersection tracking.', {
+              cause,
+            }),
+          );
+        }
       }
       intersectionRegistry = [];
       intersectionTargets = 0;
+      return failures;
     }
     function acceptNative(
       record: IntersectionRecord,
@@ -1058,7 +1141,9 @@ export async function runPageScheduler(
           entry.intersectionRatio,
           Reflect.get(entry, 'isVisible') === true,
         );
-        if (!rules.changed(sighting.last, state)) continue;
+        const shouldDedupe = sighting.dedupe;
+        sighting.dedupe = false;
+        if (shouldDedupe && !rules.changed(sighting.last, state)) continue;
         sighting.last = state;
         sighting.seen = state;
         if (record.queue.length > 0)
@@ -1215,7 +1300,10 @@ export async function runPageScheduler(
         if (retired || exhausted !== null) return native;
         const queued = record.queue;
         record.queue = [];
-        for (const item of queued) item.sighting.seen = item.state;
+        for (const item of queued) {
+          item.sighting.seen = item.state;
+          item.sighting.dedupe = true;
+        }
         if (queued.length > 0) record.synthesized = true;
         return [
           ...queued.map((item) => item.entry),
@@ -1566,7 +1654,10 @@ export async function runPageScheduler(
         // Consume before invoking application code; a thrown callback is never replayed.
         const batch = record.queue;
         record.queue = [];
-        for (const item of batch) item.sighting.seen = item.state;
+        for (const item of batch) {
+          item.sighting.seen = item.state;
+          item.sighting.dedupe = true;
+        }
         record.synthesized = true;
         budget.callbacks++;
         delivered += batch.length;
@@ -1612,7 +1703,7 @@ export async function runPageScheduler(
         throw new TypeError('Animation callbacks must be callable.');
       const handle = originalRequest((timestamp) => {
         pending.delete(handle);
-        callback.call(window, timestamp);
+        callback(timestamp);
       });
       if (pending.size >= 4096)
         exhaust('Page runtime exceeded 4096 pending animation callbacks.');
@@ -1735,7 +1826,11 @@ export async function runPageScheduler(
             observation.last !== key,
         );
         if (current.length === 0) continue;
-        for (const item of current) item.observation.last = item.key;
+        for (const item of current) {
+          item.observation.last = item.key;
+          item.observation.dedupe = true;
+        }
+        record.needsRefresh = true;
         budget.callbacks++;
         delivered += current.length;
         requireCapacity();
@@ -1766,7 +1861,7 @@ export async function runPageScheduler(
           originalCancel(handle);
           budget.callbacks++;
           runCallback(budget, () => {
-            callback.call(window, timestamp);
+            callback(timestamp);
           });
           advanced++;
           await scheduler.yield();
@@ -1953,25 +2048,18 @@ export async function runPageScheduler(
         );
       }
       queuedResizes = [];
-      for (const reference of registry) {
-        try {
-          const observer = reference.deref();
-          if (observer === undefined) continue;
-          const record = recordFor(observer);
-          untrackResizeTargets(record);
-          record.registered = false;
-        } catch (cause) {
-          failures.push(
-            new Error('Could not clear page runtime resize tracking.', {
-              cause,
-            }),
-          );
-        }
+      try {
+        failures.push(...releaseResizes());
+      } catch (cause) {
+        failures.push(
+          new Error('Could not clear page runtime resize tracking.', {
+            cause,
+          }),
+        );
       }
-      registry.length = 0;
       awaitedImages.clear();
       try {
-        releaseIntersections();
+        failures.push(...releaseIntersections());
       } catch (cause) {
         failures.push(
           new Error('Could not release page runtime intersection tracking.', {
@@ -2026,6 +2114,70 @@ export async function runPageScheduler(
       }
       disposalFailure = undefined;
     }
+    // WebIDL interface prototype operations and attributes are enumerable,
+    // unlike ES6 class bodies. Patchers such as Angular's Zone.js enumerate
+    // `for (prop in new Observer(() => {}))` to forward methods and getters
+    // onto their wrapper prototype; non-enumerable members are silently lost.
+    function alignWebIdlClass(
+      ctor: { readonly prototype: object },
+      name: string,
+      methodLengths?: Readonly<Record<string, number>>,
+    ): void {
+      Object.defineProperties(ctor, {
+        name: {
+          value: name,
+          writable: false,
+          enumerable: false,
+          configurable: true,
+        },
+        length: {
+          value: 1,
+          writable: false,
+          enumerable: false,
+          configurable: true,
+        },
+      });
+      for (const key of Object.getOwnPropertyNames(ctor.prototype)) {
+        if (key === 'constructor') continue;
+        const descriptor = Object.getOwnPropertyDescriptor(ctor.prototype, key);
+        if (descriptor === undefined) continue;
+        const methodLength = methodLengths?.[key];
+        if (
+          methodLength !== undefined &&
+          typeof descriptor.value === 'function'
+        )
+          Object.defineProperty(descriptor.value, 'length', {
+            value: methodLength,
+            writable: false,
+            enumerable: false,
+            configurable: true,
+          });
+        Object.defineProperty(ctor.prototype, key, {
+          ...descriptor,
+          enumerable: true,
+        });
+      }
+      Object.defineProperty(ctor.prototype, Symbol.toStringTag, {
+        value: name,
+        writable: false,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    alignWebIdlClass(PageResizeObserver, 'ResizeObserver', { observe: 1 });
+    alignWebIdlClass(PageIntersectionObserver, 'IntersectionObserver');
+    Object.defineProperty(request, 'name', {
+      value: 'requestAnimationFrame',
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    Object.defineProperty(cancel, 'name', {
+      value: 'cancelAnimationFrame',
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
     const controller: ResidentScheduler = {
       version: 9,
       build,

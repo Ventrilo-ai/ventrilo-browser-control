@@ -3643,12 +3643,20 @@ hidden. The wrapper holds targets weakly, as the native observer does, so a
 target the page drops can be collected. A collected target leaves its observer
 when its finalization runs or a pass over the targets finds it; at the
 4096-target and 256-observer limits, collected targets are pruned before the
-runtime gives up. Visible ownership uses native delivery. Native observers are
-recreated with generation identities at visibility handoff and visible
-registration changes, so old queued batches cannot roll measured state backward.
-Actual last-broadcast box sizes suppress duplicate delivery;
-unobserve/disconnect cancel retained work. This is an extension-owned
-notification adapter, not a claim of native implementation identity.
+runtime gives up. Visible ownership uses native delivery without filtering or
+recreating native observers when background synthesis has not diverged from
+native state. Native observers are recreated with generation identities only
+when visibility handoff reconciles background synthesis or a dropped hidden
+batch, suppressing one duplicate handoff delivery per target before returning to
+pure visible pass-through; unobserve/disconnect cancel retained work. Both
+observer wrappers keep WebIDL-compatible constructor metadata (`name`, `length`,
+`Symbol.toStringTag`) and enumerable prototype methods and getters (excluding
+`constructor`), and `requestAnimationFrame`/`cancelAnimationFrame` keep their
+native `name`, `length`, and WebIDL callback receiver semantics, so page
+patchers that enumerate observer instances (such as Angular's Zone.js
+`patchClass`) retain all observer methods and attributes. This is an
+extension-owned notification adapter, not a claim of native implementation
+identity.
 
 Hidden intersection delivery follows the update intersection observations steps:
 the root is the implicit top-level viewport, a Document's viewport or an
