@@ -5628,7 +5628,13 @@ void it('keeps a saved completion note on retry only for the same objective', (c
     store.track({ ...update, ...task, report: { state: 'done' } });
     assert.deepEqual(store.getChat(thread)?.report, report);
   }
-  store.track({ ...update, task: 'Compare fares.', report: { state: 'done' } });
+  store.track({ ...update, task: 'Compare fares.' });
+  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
+  store.track({ ...update, report: { state: 'done' } });
+  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
+
+  store.track({ ...update, report });
+  store.track({ ...update, task: 'Check seats.', report: { state: 'done' } });
   assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
 });
 

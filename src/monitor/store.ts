@@ -1720,24 +1720,25 @@ export class MonitorStore {
           };
     const now = Date.now();
     const task = input.task ?? null;
-    const hasReport = input.report !== undefined;
+    // A legacy completion note belongs to one objective. Preserve it on a
+    // retry, but clear it when the objective changes, even in a separate call.
+    let nextReport = input.report;
+    const previous = prior?.activity_report;
+    if (previous?.state === 'done' && previous.note !== undefined) {
+      if (task !== null && task !== prior?.saved_task)
+        nextReport ??= { state: 'done' };
+      else if (nextReport?.state === 'done' && nextReport.note === undefined)
+        nextReport = previous;
+    }
+    const hasReport = nextReport !== undefined;
     let report: string | null = null;
-    if (input.report !== undefined)
+    if (nextReport !== undefined)
       report =
-        input.report.state === 'done'
+        nextReport.state === 'done'
           ? '{"state":"done"}'
-          : JSON.stringify(input.report);
-    // MCP drops completion text from cached clients. A repeated completion
-    // must not erase a note saved before the upgrade.
-    const previousNote =
-      prior?.activity_report?.state === 'done' &&
-      (task === null || task === prior.saved_task)
-        ? prior.activity_report.note
-        : undefined;
+          : JSON.stringify(nextReport);
     const doneNote =
-      input.report?.state === 'done'
-        ? (input.report.note ?? previousNote ?? null)
-        : null;
+      nextReport?.state === 'done' ? (nextReport.note ?? null) : null;
     const rawHost = prior?.usage_client ?? null;
     const savedHost = agentHost(rawHost);
     const nextHost = nextStoredHost(rawHost, input.usage_client ?? null);
