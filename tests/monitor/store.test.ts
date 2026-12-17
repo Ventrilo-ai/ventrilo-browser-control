@@ -3791,6 +3791,9 @@ void it('reads only the requested descendant’s retained progress without chang
         delegated_activity,
       }),
     );
+  const anonymous = lookup(grand, unrelated, native);
+  assert.equal(anonymous.state, 'rejected');
+  assert.match(anonymous.message, /Check the worker in Monitor/u);
   const empty = lookup(otherTask);
   assert.equal(empty.state, 'linked');
   assert.equal(empty.thread, root.thread);

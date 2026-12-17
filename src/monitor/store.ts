@@ -84,6 +84,11 @@ const activityRowSchema = z.object({
   session_id: z.uuid(),
   thread: chatKeySchema,
 });
+const delegatedUnavailable: TrackingResult = {
+  state: 'rejected',
+  code: 'activity-unavailable',
+  message: 'Delegated progress is unavailable. Check the worker in Monitor.',
+};
 const maxWorkerDepth = 16;
 const workerRowSchema = z.object({
   thread: chatKeySchema,
@@ -1571,16 +1576,10 @@ export class MonitorStore {
     if (thread === undefined || !this.#registered(thread)) return unavailable;
     const binding = this.#binding(session, thread, includeAnalyticsRoot);
     if (input.kind === 'resolve' && input.delegated_activity !== undefined) {
-      const denied: TrackingResult = {
-        state: 'rejected',
-        code: 'activity-unavailable',
-        message:
-          'Delegated progress is unavailable. Check the worker in Monitor.',
-      };
       if (!exact || input.native === null || session.native !== input.native)
-        return denied;
+        return delegatedUnavailable;
       const target = this.#activity(input.delegated_activity);
-      if (target === undefined) return denied;
+      if (target === undefined) return delegatedUnavailable;
       // Both exact IDs already resolve in the same session. Crossing into
       // another session still requires an unambiguous parent.
       if (
@@ -1589,9 +1588,9 @@ export class MonitorStore {
           session.thread !== thread ||
           this.#sessionThreads(session).length !== 1)
       )
-        return denied;
+        return delegatedUnavailable;
       const progress = this.#delegatedProgress(thread, target);
-      if (progress === undefined) return denied;
+      if (progress === undefined) return delegatedUnavailable;
       return { ...binding, delegated_progress: progress };
     }
     if (input.kind !== 'recover') return binding;
@@ -1714,13 +1713,16 @@ export class MonitorStore {
         session !== undefined &&
         input.native !== null &&
         (session.native ?? session.retired_native) !== input.native
-      )
+      ) {
+        if (input.kind === 'resolve' && input.delegated_activity !== undefined)
+          return delegatedUnavailable;
         return {
           state: 'rejected',
           message:
             'The activity_id belongs to a different conversation. ' +
             trackingRecovery,
         };
+      }
       if (input.kind === 'resolve' || input.kind === 'recover')
         return this.#resolveActivity(
           input,
