@@ -914,7 +914,8 @@ export function Player({
       }
       if (
         key === 'k' ||
-        (event.key === ' ' && !(target instanceof HTMLButtonElement))
+        (event.key === ' ' &&
+          !(target instanceof Element && target.matches('button, summary')))
       ) {
         event.preventDefault();
         if (canPlay && !event.repeat) current.togglePlay();
