@@ -193,7 +193,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     contexts?: () => Promise<unknown[]>;
     beforeFrame?: () => Promise<void> | void;
     loading?: ReadonlySet<number>;
-    onPageCommand?: (command: unknown) => void;
+    onPageCommand?: (command: unknown) => void | Promise<void>;
     observations: number;
     installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
@@ -255,7 +255,6 @@ function captureFixture(t: TestContext, includeChild = false) {
     );
     const parentTitle =
       documentId === 'destination' ? 'Destination' : 'Parent page';
-    state.onPageCommand?.(command.type);
     switch (command.type) {
       case 'begin-monitor-capture':
         if (state.installMonitorHelper) return { type: 'page-helper-missing' };
@@ -579,13 +578,13 @@ function captureFixture(t: TestContext, includeChild = false) {
         const reply = [
           { documentId: source.documentId, frameId: source.frameId, result },
         ];
-        if (
-          state.cleanupMs &&
-          typeof args[0] === 'object' &&
-          args[0] &&
-          'type' in args[0] &&
-          args[0].type === 'end-monitor-capture'
-        )
+        const command =
+          typeof args[0] === 'object' && args[0] && 'type' in args[0]
+            ? args[0].type
+            : undefined;
+        const delay = state.onPageCommand?.(command);
+        if (delay) return delay.then(() => reply);
+        if (state.cleanupMs && command === 'end-monitor-capture')
           return new Promise((resolve) =>
             setTimeout(() => {
               resolve(reply);
@@ -1923,3 +1922,30 @@ for (const phase of ['capture', 'bind-frames']) {
     },
   );
 }
+
+void it('restores the lease without waiting for frame identities after agent yield', async (t) => {
+  const f = monitorFixture(t, true);
+  const binding = Promise.withResolvers<undefined>();
+  const reply = Promise.withResolvers<undefined>();
+  const commands: unknown[] = [];
+  f.state.onPageCommand = (command) => {
+    commands.push(command);
+    if (command === 'bind-frames') {
+      binding.resolve(undefined);
+      return reply.promise;
+    }
+    return undefined;
+  };
+  const monitor = assert.rejects(
+    f.captureMonitorObservation(tab, new AbortController().signal),
+    /yielded/,
+  );
+  await advanceUntilSettled(t, binding.promise);
+  const read = f.seePage({ tab, mode: 'text' });
+  await advanceBy(t, 4700);
+  reply.resolve(undefined);
+  const [text] = await advanceUntilSettled(t, Promise.all([read, monitor]));
+  assert.ok('text' in text && text.text === 'ok');
+  assert.deepEqual(f.ended, ['top']);
+  assert.ok(!commands.includes('end-observation'));
+});
