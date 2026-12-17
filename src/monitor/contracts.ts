@@ -458,8 +458,8 @@ export const callEntrySchema = z.strictObject({
   status: historyEntrySchema.shape.status,
   admittedAt: timestamp,
   capture: z.enum(['pending', 'writing', 'published', 'unavailable', 'failed']),
-  reason: captureReasonSchema.nullable(),
-  image: z.uuid().nullable(),
+  // Future producers may add categories while this reader is still open.
+  reason: captureReasonSchema.nullable().catch(null),
   receivedAt: timestamp.nullable(),
 });
 export type CallEntry = z.infer<typeof callEntrySchema>;

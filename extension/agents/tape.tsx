@@ -915,7 +915,10 @@ export function Player({
       if (
         key === 'k' ||
         (event.key === ' ' &&
-          !(target instanceof Element && target.matches('button, summary')))
+          !(
+            target instanceof Element &&
+            target.closest('button, details') !== null
+          ))
       ) {
         event.preventDefault();
         if (canPlay && !event.repeat) current.togglePlay();

@@ -2941,7 +2941,7 @@ export class MonitorStore {
         `SELECT request.seq, request.id, request.operation, request.caption_title,
         request.caption, request.status, request.at AS admittedAt,
         request.capture_state AS capture, request.capture_reason AS reason,
-        image.id AS image, image.observed_at AS receivedAt
+        image.observed_at AS receivedAt
       FROM cloud_monitor_v1_requests AS request
       LEFT JOIN cloud_monitor_v1_images AS image ON image.seq = request.seq
       WHERE request.chat = ?${browser === undefined ? '' : ' AND request.browser = ?'}${cursor === null ? '' : ' AND request.seq < ?'}

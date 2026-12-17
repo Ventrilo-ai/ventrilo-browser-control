@@ -213,10 +213,10 @@ export function ActivityList({
       list === null || current.current === null
         ? null
         : rowFor(list, current.current);
-    if (!open || list === null || row === null) return;
+    if (!open || reading || list === null || row === null) return;
     scrollWithin(list, row, 'nearest', 'instant');
     inView.current = true;
-  }, [open]);
+  }, [open, reading]);
   useEffect(() => {
     const list = area.current;
     if (list === null) return;

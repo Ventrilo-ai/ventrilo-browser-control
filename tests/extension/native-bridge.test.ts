@@ -19,6 +19,7 @@ import {
   type NativeChunkMessage,
 } from '../../extension/native-bridge.ts';
 import {
+  beginObservationCheck,
   beginObservationPrivacyCheck,
   cacheAccountPageExclusions,
   clearAccountPageExclusions,
@@ -499,6 +500,11 @@ void it('rechecks tab privacy and exclusion policy post-capture for tab-addresse
     }),
     { ok: false, error: tabObservationUnavailableMessage },
   );
+
+  assert.deepEqual(await beginObservationCheck()(15), {
+    issue: 'target',
+    reason: tabObservationUnavailableMessage,
+  });
 
   // 5. Unresolved view fails closed if execute unexpectedly returns a result.
   tabLookupError = null;

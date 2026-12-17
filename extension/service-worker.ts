@@ -112,6 +112,7 @@ import {
 } from './local-cli-control.ts';
 import { startNativeBridge, type NativeAction } from './native-bridge.ts';
 import {
+  beginObservationCheck,
   beginObservationPrivacyCheck,
   clearCachedPageExclusions,
   clearPrivateEntry,
@@ -787,12 +788,12 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
   if (job.signal.aborted) return;
   let observation: LocalObservation;
   const revision = currentExclusionPolicy()?.revision ?? 0;
-  const checkPrivacy = beginObservationPrivacyCheck();
+  const checkPrivacy = beginObservationCheck();
   try {
     const page = await captureMonitorObservation(tab, job.signal);
     const privacy = await checkPrivacy(tab);
     if (privacy !== null) {
-      await unavailableMonitor('privacy', job, privacy);
+      await unavailableMonitor(privacy.issue, job, privacy.reason);
       return;
     }
     observation = {
@@ -829,9 +830,9 @@ async function observeAfterResponse(
     resolved = { tab: response.tab };
   if (resolved === null) return;
   if ('tab' in resolved) {
-    const privacy = await tabPrivacyReason(resolved.tab);
+    const privacy = await beginObservationCheck()(resolved.tab);
     if (privacy !== null) {
-      await unavailableMonitor('privacy', local, privacy);
+      await unavailableMonitor(privacy.issue, local, privacy.reason);
       return;
     }
   }
@@ -913,7 +914,7 @@ async function respondToRequest(
     signal,
   };
   const policyRevision = currentExclusionPolicy()?.revision ?? 0;
-  const checkObservationPrivacy = beginObservationPrivacyCheck();
+  const checkObservationPrivacy = beginObservationCheck();
   const observationTarget = monitorTarget(request);
   const threadStopAtStart =
     threadStopRevisions.get(request.context.thread) ?? 0;
@@ -1348,7 +1349,11 @@ async function respondToRequest(
   if (response.ok && responseHasObservation(response)) {
     const unavailable = await checkObservationPrivacy(observationPrivacyTarget);
     if (unavailable !== null)
-      response = withoutObservation(response, 'page-private', unavailable);
+      response = withoutObservation(
+        response,
+        'page-private',
+        unavailable.reason,
+      );
   }
   let observation: PersistedObservation | null = null;
   const image = responseImage(response);
@@ -1365,7 +1370,11 @@ async function respondToRequest(
     );
     const unavailable = await checkObservationPrivacy(observationPrivacyTarget);
     if (unavailable !== null) {
-      response = withoutObservation(response, 'page-private', unavailable);
+      response = withoutObservation(
+        response,
+        'page-private',
+        unavailable.reason,
+      );
       if (observation.state === 'image' && owner !== undefined)
         await deleteLocalFiles(
           [observation.file.file_id],
@@ -1382,8 +1391,7 @@ async function respondToRequest(
         state: 'unavailable',
         title: '',
         url: '',
-        issue: 'privacy',
-        reason: unavailable,
+        ...unavailable,
       };
     } else if (observation.state === 'storage-error') {
       response = withoutObservation(

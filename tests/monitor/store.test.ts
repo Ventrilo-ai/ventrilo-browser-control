@@ -1089,11 +1089,11 @@ void it('keeps capture gaps with their calls and orders by admission even when r
   assert.equal(response.status, 200);
   const page = callPageSchema.parse(await response.json());
   assert.deepEqual(
-    page.calls.map((c) => [c.id, c.image, c.status, c.capture, c.reason]),
+    page.calls.map((c) => [c.id, c.status, c.capture, c.reason]),
     [
-      [latest, lastFrame.file.file_id, 'completed', 'published', null],
-      [gap, null, 'completed', 'unavailable', 'queue'],
-      [first, frame.file.file_id, 'completed', 'published', null],
+      [latest, 'completed', 'published', null],
+      [gap, 'completed', 'unavailable', 'queue'],
+      [first, 'completed', 'published', null],
     ],
   );
   assert.equal(page.calls[1]?.caption_title, 'Check price');
@@ -1105,6 +1105,19 @@ void it('keeps capture gaps with their calls and orders by admission even when r
   assert.deepEqual(
     restored.calls(task, undefined, browserA).calls.map((c) => c.id),
     [gap, first],
+  );
+  database
+    .prepare(
+      "UPDATE cloud_monitor_v1_requests SET capture_reason = 'future' WHERE id = ?",
+    )
+    .run(gap);
+  assert.deepEqual(
+    restored.calls(task).calls.map((c) => [c.id, c.reason]),
+    [
+      [latest, null],
+      [gap, null],
+      [first, null],
+    ],
   );
   assert.equal(restored.history(task).entries.length, 2);
   restored.deleteChat(task, creationRevision(restored, task));
@@ -3982,14 +3995,12 @@ void it('root activity retains surviving concurrent work and aggregates images w
     [frameA.file.file_id],
   );
   assert.equal(
-    store
-      .calls(root.thread)
-      .calls.some((call) => call.image === frameA.file.file_id),
+    store.calls(root.thread).calls.some((call) => call.id === requestA),
     false,
   );
   assert.deepEqual(
-    store.calls(a.thread).calls.map((call) => call.image),
-    [frameA.file.file_id],
+    store.calls(a.thread).calls.map((call) => call.id),
+    [requestA],
   );
   assert.equal(store.image(frameB.file.file_id)?.thread, b.thread);
   assert.equal(

@@ -3813,7 +3813,6 @@ button.player-jump:hover:not(:disabled) {
     transition: inline-size var(--step-glide) ease;
   }
 }
-/* Reaching either end never scrolls the page behind the list. */
 .call-log {
   flex: none;
   min-block-size: 0;
@@ -3878,6 +3877,7 @@ button.player-jump:hover:not(:disabled) {
   line-height: var(--leading-sm);
   color: var(--color-text);
 }
+/* Reaching either end never scrolls the page behind the list. */
 .activity-scroll {
   flex: 1 1 auto;
   min-block-size: 0;

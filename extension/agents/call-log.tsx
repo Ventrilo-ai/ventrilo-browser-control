@@ -72,11 +72,12 @@ export function CallLog({
       current = false;
     };
   }, [chat, calls, request]);
-  function load(before: string | null): void {
+  function load(before?: string): void {
     heading.current?.focus();
     setPage(null);
-    setRequest(before === null ? {} : { before });
+    setRequest(before === undefined ? {} : { before });
   }
+  const action = request.before === undefined ? 'Refresh' : 'Latest';
   return (
     <div className="call-page">
       <div className="call-controls">
@@ -87,16 +88,16 @@ export function CallLog({
           type="button"
           disabled={page === null}
           onClick={() => {
-            load(null);
+            load(page === 'error' ? request.before : undefined);
           }}
         >
-          {request.before === undefined ? 'Refresh' : 'Latest'}
+          {page === 'error' ? 'Retry' : action}
         </button>
         {page !== null && page !== 'error' && page.before !== null ? (
           <button
             type="button"
             onClick={() => {
-              load(page.before);
+              load(page.before ?? undefined);
             }}
           >
             Older

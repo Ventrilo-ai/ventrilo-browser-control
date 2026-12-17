@@ -3281,7 +3281,9 @@ export class AccountBridge {
         connection.browser,
         input.request,
         observation,
-        currentPolicy ? (reason.data ?? null) : 'privacy',
+        !currentPolicy && input.observation.state === 'image'
+          ? 'privacy'
+          : (reason.data ?? null),
       );
 
       this.#changed();

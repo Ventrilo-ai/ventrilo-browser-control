@@ -996,7 +996,7 @@ void it('retains only recognized screenshot issue codes when a capture is unavai
         },
         body: JSON.stringify({
           request: id,
-          policy_revision: 0,
+          policy_revision: index === 2 ? 1 : 0,
           observation: {
             state: 'unavailable',
             title: '',
