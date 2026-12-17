@@ -52,6 +52,7 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
       cafCalls: 0,
       rafQueue: new Map(),
       nextRafId: 0,
+      reportedErrors: [],
     };
 
     const defineGlobal = (name, value, enumerable = false) =>
@@ -81,6 +82,9 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
       true,
     );
     window.queueMicrotask = (callback) => void Promise.resolve().then(callback);
+    window.reportError = (cause) => {
+      nativeStats.reportedErrors.push(cause);
+    };
     window.getComputedStyle = () => ({});
 
     class NativeResizeObserver {
@@ -1272,6 +1276,9 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
       return {
         healthyRoRenewed: renewedHealthyRo !== undefined,
         healthyIoRenewed: renewedHealthyIo !== undefined,
+        reportedCauses: nativeStats.reportedErrors.map(
+          (err) => err?.cause?.message ?? err?.message,
+        ),
       };
       `,
     );
@@ -1279,6 +1286,7 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     assert.deepEqual(isoResult, {
       healthyRoRenewed: true,
       healthyIoRenewed: true,
+      reportedCauses: ['broken observer renewal'],
     });
   });
 
@@ -1494,15 +1502,19 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
       `
       const el = new HTMLElement(100, 50);
       const elFail = new HTMLElement(100, 50);
+      const elIoFail = new HTMLElement(100, 50, 0, 0);
       const seen = [];
       const roFail = new window.ResizeObserver(() => {});
       const ro = new window.ResizeObserver((entries) => {
         for (const e of entries) seen.push(boxSize(e));
       });
+      const ioFail = new window.IntersectionObserver(() => {});
       roFail.observe(elFail);
       ro.observe(el);
+      ioFail.observe(elIoFail);
       const initialFailNative = nativeStats.resizeInstances[0];
       const initialNativeRo = nativeStats.resizeInstances[1];
+      const initialFailIoNative = nativeStats.intersectionInstances[0];
       initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
 
       setHidden(true);
@@ -1518,7 +1530,10 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
       page,
       `
       initialFailNative.disconnect = () => {
-        throw new Error('dispose renewal failure');
+        throw new Error('dispose resize renewal failure');
+      };
+      initialFailIoNative.disconnect = () => {
+        throw new Error('dispose intersection renewal failure');
       };
       let aggregateCauses = [];
       try {
@@ -1543,7 +1558,10 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     );
 
     assert.deepEqual(result, {
-      aggregateCauses: ['dispose renewal failure'],
+      aggregateCauses: [
+        'dispose resize renewal failure',
+        'dispose intersection renewal failure',
+      ],
       renewed: true,
       seen: [
         [100, 50],

@@ -531,24 +531,37 @@ export async function runPageScheduler(
         throw new Error('A resize entry has no observed box.');
       return `${String(size.inlineSize)},${String(size.blockSize)}`;
     }
-    function releaseResizes(): void {
+    function releaseResizes(): Error[] {
+      const failures: Error[] = [];
       for (const observer of liveObservers()) {
-        const record = recordFor(observer);
         try {
-          if (record.needsRefresh) refreshNative(observer);
-        } catch {
-          // Keep reconciling independent observers and intersection tracking.
+          if (recordFor(observer).needsRefresh) refreshNative(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not renew page runtime resize observer.', {
+              cause,
+            }),
+          );
         }
-        clearResizeTracking(observer);
+        try {
+          clearResizeTracking(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not clear page runtime resize tracking.', {
+              cause,
+            }),
+          );
+        }
       }
       registry.length = 0;
+      return failures;
     }
     function exhaust(reason: string): void {
       if (exhausted !== null) return;
       exhausted = reason;
       queuedResizes = [];
-      releaseResizes();
-      releaseIntersections();
+      for (const failure of [...releaseResizes(), ...releaseIntersections()])
+        reportPageError?.(failure);
     }
     function refreshNative(observer: PageResizeObserver): void {
       const record = recordFor(observer);
@@ -1084,18 +1097,32 @@ export async function runPageScheduler(
     // Retirement and exhaustion leave each native observer serving the page
     // unfiltered. One that the page outran in the background starts afresh,
     // so a stale native state cannot hide the next real change.
-    function releaseIntersections(): void {
+    function releaseIntersections(): Error[] {
+      const failures: Error[] = [];
       for (const observer of liveIntersectionObservers()) {
         try {
           if (intersectionRecordFor(observer).synthesized)
             renewIntersections(observer);
-        } catch {
-          // Keep reconciling independent observers.
+        } catch (cause) {
+          failures.push(
+            new Error('Could not renew page runtime intersection observer.', {
+              cause,
+            }),
+          );
         }
-        clearIntersectionTracking(observer);
+        try {
+          clearIntersectionTracking(observer);
+        } catch (cause) {
+          failures.push(
+            new Error('Could not clear page runtime intersection tracking.', {
+              cause,
+            }),
+          );
+        }
       }
       intersectionRegistry = [];
       intersectionTargets = 0;
+      return failures;
     }
     function acceptNative(
       record: IntersectionRecord,
@@ -2021,26 +2048,18 @@ export async function runPageScheduler(
         );
       }
       queuedResizes = [];
-      for (const reference of registry) {
-        try {
-          const observer = reference.deref();
-          if (observer === undefined) continue;
-          const record = recordFor(observer);
-          if (record.needsRefresh) refreshNative(observer);
-          untrackResizeTargets(record);
-          record.registered = false;
-        } catch (cause) {
-          failures.push(
-            new Error('Could not clear page runtime resize tracking.', {
-              cause,
-            }),
-          );
-        }
+      try {
+        failures.push(...releaseResizes());
+      } catch (cause) {
+        failures.push(
+          new Error('Could not clear page runtime resize tracking.', {
+            cause,
+          }),
+        );
       }
-      registry.length = 0;
       awaitedImages.clear();
       try {
-        releaseIntersections();
+        failures.push(...releaseIntersections());
       } catch (cause) {
         failures.push(
           new Error('Could not release page runtime intersection tracking.', {
