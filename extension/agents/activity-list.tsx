@@ -187,6 +187,9 @@ export function ActivityList({
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = { id: currentId, following };
+    // Hidden rows have no geometry. Preserve the last visible follow decision
+    // until ResizeObserver can position the list again.
+    if (log.current?.open) return;
     const list = area.current;
     if (list === null || currentId === null) return;
     const row = rowFor(list, currentId);
@@ -213,10 +216,10 @@ export function ActivityList({
       list === null || current.current === null
         ? null
         : rowFor(list, current.current);
-    if (!open || reading || list === null || row === null) return;
+    if (!open || list === null || row === null) return;
     scrollWithin(list, row, 'nearest', 'instant');
     inView.current = true;
-  }, [open, reading]);
+  }, [open]);
   useEffect(() => {
     const list = area.current;
     if (list === null) return;
@@ -228,6 +231,7 @@ export function ActivityList({
         scrollWithin(list, row, 'nearest', 'instant');
     };
     const look = (): void => {
+      if (log.current?.open) return;
       const row = currentRow();
       inView.current = row !== null && overlaps(row, list);
     };

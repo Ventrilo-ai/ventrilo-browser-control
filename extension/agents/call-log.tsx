@@ -77,7 +77,9 @@ export function CallLog({
     setPage(null);
     setRequest(before === undefined ? {} : { before });
   }
-  const action = request.before === undefined ? 'Refresh' : 'Latest';
+  const latest = request.before === undefined;
+  const action = page === 'error' && latest ? 'Retry' : 'Refresh';
+  const before = page === 'error' ? request.before : page?.before;
   return (
     <div className="call-page">
       <div className="call-controls">
@@ -88,19 +90,19 @@ export function CallLog({
           type="button"
           disabled={page === null}
           onClick={() => {
-            load(page === 'error' ? request.before : undefined);
+            load();
           }}
         >
-          {page === 'error' ? 'Retry' : action}
+          {latest ? action : 'Latest'}
         </button>
-        {page !== null && page !== 'error' && page.before !== null ? (
+        {before !== null && before !== undefined ? (
           <button
             type="button"
             onClick={() => {
-              load(page.before ?? undefined);
+              load(before);
             }}
           >
-            Older
+            {page === 'error' ? 'Retry' : 'Older'}
           </button>
         ) : null}
       </div>

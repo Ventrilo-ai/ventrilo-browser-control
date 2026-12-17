@@ -807,7 +807,11 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
       state: 'unavailable',
       title: '',
       url: '',
-      issue: 'capture',
+      issue:
+        cause instanceof BrowserOperationError &&
+        cause.failure.code === 'page-private'
+          ? 'privacy'
+          : 'capture',
       reason: `Monitor capture unavailable: ${errorMessage(cause)}`.slice(
         0,
         512,
