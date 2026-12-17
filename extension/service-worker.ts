@@ -722,7 +722,17 @@ async function recordMonitor(
   // and a request reaching it now would begin a new record.
   if (job.token !== producerToken) return;
   try {
-    const response = await fetch(`${serverOrigin}/monitor/capture`, {
+    // A delayed upload can reach a rolled-back bridge with a strict body parser.
+    const url = new URL('/monitor/capture', serverOrigin);
+    if (
+      observation.state === 'image' &&
+      observation.response_status !== undefined
+    )
+      url.searchParams.set(
+        'response_status',
+        String(observation.response_status),
+      );
+    const response = await fetch(url, {
       method: 'POST',
       credentials: 'include',
       redirect: 'error',
@@ -733,7 +743,10 @@ async function recordMonitor(
       body: JSON.stringify({
         request: job.id,
         policy_revision: revision,
-        observation,
+        observation:
+          observation.state === 'image'
+            ? { ...observation, response_status: undefined }
+            : observation,
       }),
       signal: AbortSignal.timeout(20_000),
     });

@@ -55,6 +55,7 @@ import {
   chatKeySchema,
   extensionOriginSchema,
   captureUploadSchema,
+  responseStatusSchema,
   connectorReadySchema,
   retentionMs,
   browserDataDeletePath,
@@ -3199,7 +3200,8 @@ export class AccountBridge {
           403,
         );
       const connection = connectionSchema.parse(actor.deserializeAttachment());
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
       const value = await readMonitorBody(
         request,
         monitorRequestBodyLimit(path),
@@ -3269,8 +3271,19 @@ export class AccountBridge {
               url: '',
               reason: 'Page exclusions changed during this capture.',
             };
-      if (observation.state === 'image')
+      if (observation.state === 'image') {
+        const status = url.searchParams.get('response_status');
+        if (status !== null)
+          observation.response_status = responseStatusSchema.parse(
+            Number(
+              z
+                .string()
+                .regex(/^\d{3}$/u)
+                .parse(status),
+            ),
+          );
         this.#checkFileReceipt(observation.file);
+      }
       store.capture(connection.browser, input.request, observation);
 
       this.#changed();

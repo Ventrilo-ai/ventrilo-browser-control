@@ -1058,7 +1058,7 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
   assert.equal(seedResponse.status, 200);
 
   const uploadRes = await fx.bridge.fetch(
-    new Request('https://browser/monitor/capture', {
+    new Request('https://browser/monitor/capture?response_status=404', {
       method: 'POST',
       headers: {
         ...sessionHeaders(fx.session),
@@ -1086,6 +1086,17 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
     }),
   );
   assert.equal(uploadRes.status, 200);
+  const history = await fx.bridge.fetch(
+    new Request(
+      `https://browser/monitor/history?chat=${activeThread}&page_status=1`,
+      {
+        headers: sessionHeaders(fx.session),
+      },
+    ),
+  );
+  z.object({
+    entries: z.tuple([z.object({ response_status: z.literal(404) })]),
+  }).parse(await history.json());
 
   const readChat = async () => {
     const stateResponse = await fx.bridge.fetch(
