@@ -30,6 +30,16 @@ full MCP tool catalog.
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |
 
+To check a worker across conversations, use
+`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
+top level still describes your task. Read the worker's status,
+`retained_requests` and `latest_request` under `delegated_progress`. The latest
+request uses admission order and `at` is Unix time in milliseconds. A zero count
+means Monitor has no retained requests for that worker. The call requires your
+original host conversation and a live delegation chain. In a shared session,
+both IDs must belong to that session. Use Monitor for other workers or if
+conversation identity or this option is unavailable.
+
 ## Observation & Search
 
 | Tool        | Description                                                                                                                                                                |

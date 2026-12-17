@@ -266,6 +266,20 @@ Chrome or creating Monitor activity; it keeps shared tool schemas host-neutral
 and orders host-specific `chat_linking` sections at call time from the resolved
 host. `get_activity({ activity_id })` reads the task receipt independently of
 Chrome, including when checking a candidate ID from an uncertain registration.
+For `get_activity({ activity_id, delegated_activity_id })`, the caller keeps its
+own receipt and Monitor URL. The account Monitor store requires an exact
+originating activity and a matching live native session. A shared session can
+only read progress for exact worker IDs already mapped to that session.
+Cross-session reads require an unshared originating session. The store verifies
+each saved delegation edge and creation revision through the root in the same
+transaction. Only a strict ancestor can request this projection. A missing,
+recreated or unrelated link fails the lookup. The nested `delegated_progress`
+reports the worker's status, retained request count and latest admitted
+operation, request status and admission time. It carries no session, control,
+note or page data and grants no execution rights. These are Monitor
+relationships within the authenticated account. Native metadata alone cannot
+authenticate host lineage.
+
 `recover_activity({})` returns a receipt for an unambiguous originating task.
 The internal session tracks stream membership and file admission. Ordinary
 connects with an established host identity preserve the canonical stream and

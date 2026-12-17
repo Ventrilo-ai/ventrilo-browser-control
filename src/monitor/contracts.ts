@@ -798,6 +798,7 @@ export const trackingRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('resolve'),
     activity: chatKeySchema.nullable(),
+    delegated_activity: chatKeySchema.optional(),
     ...trackingIdentity,
   }),
   z.strictObject({
@@ -826,6 +827,19 @@ export const trackingResultSchema = z.discriminatedUnion('state', [
     parent_thread: chatKeySchema.optional(),
     root_thread: chatKeySchema.optional(),
     root_available: z.boolean().optional(),
+    delegated_progress: z
+      .strictObject({
+        status: activityStatusSchema,
+        retained_requests: timestamp,
+        latest_request: z
+          .strictObject({
+            operation: historyEntrySchema.shape.operation,
+            status: historyEntrySchema.shape.status,
+            at: timestamp,
+          })
+          .nullable(),
+      })
+      .optional(),
     task: savedTaskSchema.optional(),
     report: activityReportSchema.nullable().optional(),
     control: activityControlSchema.optional(),
