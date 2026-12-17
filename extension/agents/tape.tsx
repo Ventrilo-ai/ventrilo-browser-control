@@ -190,6 +190,8 @@ export interface Playback extends Steps {
   readonly paused: boolean;
   /** Holds at the step, or follows when it is the newest. */
   readonly seek: (index: number) => void;
+  /** Only explicit jumps ask a scrolled-back list to resume following. */
+  readonly jumpCount: number;
   readonly jumpToCurrent: () => void;
   readonly togglePlay: () => void;
   readonly step: (delta: -1 | 1) => void;
@@ -235,6 +237,7 @@ export function usePlayback(
     position: follow,
     reviewedHistory: false,
   });
+  const [jumpCount, setJumpCount] = useState(0);
   const position = placed(playback.position, frames);
   // The replay timer reads the steps loaded when it fires.
   const loaded = useRef(frames);
@@ -267,7 +270,9 @@ export function usePlayback(
     seek: (index) => {
       choose(() => seekTo(frames, index));
     },
+    jumpCount,
     jumpToCurrent: () => {
+      setJumpCount((count) => count + 1);
       move((current) => movePlayback(current, follow));
     },
     togglePlay: () => {

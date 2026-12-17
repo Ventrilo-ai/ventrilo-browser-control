@@ -160,7 +160,7 @@ export function ActivityList({
   /** Absent when the list always stays open. */
   readonly onToggle?: (() => void) | undefined;
 }): ReactElement {
-  const { frames, index, following, loading } = playback;
+  const { frames, index, jumpCount, loading } = playback;
   const heading = useId();
   const [reading, setReading] = useState(false);
   const log = useRef<HTMLDetailsElement>(null);
@@ -184,8 +184,8 @@ export function ActivityList({
   const currentId = frames[index]?.id ?? null;
   const shown = useRef<{
     readonly id: string | null;
-    readonly following: boolean;
-  }>({ id: null, following });
+    readonly jumpCount: number;
+  }>({ id: null, jumpCount });
   // Whether the current row was in view when the list last moved. Rows loading
   // around it and the list resizing keep it there only then.
   const inView = useRef(true);
@@ -193,14 +193,12 @@ export function ActivityList({
   current.current = currentId;
   useLayoutEffect(() => {
     const before = shown.current;
-    const jumped = following && !before.following;
+    const jumped = jumpCount !== before.jumpCount;
     // Compare against the last visible row, even if a step arrives as the
     // log closes. A jump or a newly opened panel starts at the current row.
-    if (reading || !open) {
-      shown.current = { id: reading && !jumped ? before.id : null, following };
-      return;
-    }
-    shown.current = { id: currentId, following };
+    if (reading) return;
+    shown.current = { id: open ? currentId : null, jumpCount };
+    if (!open) return;
     const list = area.current;
     if (list === null || currentId === null) return;
     const row = rowFor(list, currentId);
@@ -216,7 +214,7 @@ export function ActivityList({
     }
     if (follow) scrollWithin(list, row, 'nearest', behavior);
     inView.current = follow || overlaps(row, list);
-  }, [currentId, following, frames.length, reading, open]);
+  }, [currentId, jumpCount, frames.length, reading, open]);
   useEffect(() => {
     const list = area.current;
     if (list === null) return;
