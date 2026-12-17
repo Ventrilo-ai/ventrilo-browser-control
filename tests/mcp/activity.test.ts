@@ -679,6 +679,19 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
       false,
     );
   const update = tools.find(({ name }) => name === 'update_activity');
+  const descriptor = z.object({ description: z.string() });
+  assert.match(
+    descriptor.parse(connect?.inputSchema.properties?.['task']).description,
+    /specific source or question/u,
+  );
+  assert.match(
+    descriptor.parse(update?.inputSchema.properties?.['task']).description,
+    /only when the objective changes/u,
+  );
+  assert.match(
+    descriptor.parse(update?.inputSchema.properties?.['note']).description,
+    /only with needs_help/u,
+  );
   assert.deepEqual(Object.keys(update?.inputSchema.properties ?? {}).sort(), [
     'activity_id',
     'chat_url',
@@ -2802,8 +2815,10 @@ void test('Stop acknowledgment ends only the current turn and the same activity 
   assert.notEqual(result.isError, true);
   assert.partialDeepStrictEqual(tracked[1], {
     kind: 'update',
-    report: { state: 'stopped', note },
     stop_id: stopId,
+  });
+  assert.deepEqual(tracked[1]?.kind === 'update' && tracked[1].report, {
+    state: 'stopped',
   });
   const acknowledgment = result.content[0];
   assert.ok(acknowledgment);
@@ -2826,10 +2841,12 @@ void test('Stop acknowledgment ends only the current turn and the same activity 
   assert.partialDeepStrictEqual(JSON.parse(snapshot.text), {
     activity_id: activity,
     status: 'stopped',
-    note,
     control: acknowledgedStop,
   });
-  assert.doesNotMatch(snapshot.text, /End this turn|stop_id|Acknowledge/u);
+  assert.doesNotMatch(
+    snapshot.text,
+    /End this turn|stop_id|Acknowledge|"note"/u,
+  );
 
   const continued = toolResult(
     await rpc(
@@ -2940,7 +2957,7 @@ void test('only a fresh help or completion report asks the agent to end the turn
   }
 });
 
-void test('a legacy agent pause reaches the agent as a stopped note without a Stop to acknowledge', async () => {
+void test('a legacy pause returns stopped without old text or a Stop to acknowledge', async () => {
   // The store reads a legacy { state: 'paused', note } row as this report.
   const report = {
     state: 'stopped',
@@ -2964,11 +2981,10 @@ void test('a legacy agent pause reaches the agent as a stopped note without a St
   assert.partialDeepStrictEqual(JSON.parse(snapshot.text), {
     activity_id: activity,
     status: 'stopped',
-    note: report.note,
     control: stoppedControl,
     reminder: activityReminder,
   });
-  assert.doesNotMatch(snapshot.text, /Acknowledge|stop_id/u);
+  assert.doesNotMatch(snapshot.text, /Acknowledge|stop_id|"note"/u);
 });
 
 /** The JSON content block that carries the named key. */
@@ -3569,6 +3585,9 @@ void test('get_ventrilo_help serves overview and guides without creating tasks o
   assert.notEqual(overview.isError, true);
   const overviewText = overview.content[0]?.text ?? '';
   assert.match(overviewText, /browsers\(\{\}\)/u);
+  assert.ok(
+    overviewText.includes('update_activity({ activity_id, status: "done" })'),
+  );
   assert.match(overviewText, /file_uploading/u);
   assert.match(overviewText, /chat_linking/u);
   for (const requirement of [
@@ -4255,7 +4274,7 @@ void test('text-only and image tools emit single-JSON or [image, JSON] with lean
   );
 });
 
-void test('update_activity accepts an optional trimmed note on done and echoes it in the receipt', async () => {
+void test('update_activity accepts a cached done request without saving or echoing its note', async () => {
   const note = 'Booked the nonstop flight and saved confirmation details.';
   const tracked: TrackingRequest[] = [];
   let savedReport: ActivityReport = { state: 'working' };
@@ -4292,13 +4311,13 @@ void test('update_activity accepts an optional trimmed note on done and echoes i
     kind: 'update',
     session_id: activity,
     activity: await activityKey('account-a', activity),
-    report: { state: 'done', note },
+    report: { state: 'done' },
   });
+  assert.doesNotMatch(result.content[0]?.text ?? '', /"note"/u);
   assert.partialDeepStrictEqual(JSON.parse(result.content[0]?.text ?? ''), {
     activity_id: activity,
     task: flightTask,
     status: 'done',
-    note,
     control: stoppedControl,
     reminder: 'Share the final result if you just finished. End this turn.',
   });

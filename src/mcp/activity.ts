@@ -19,7 +19,7 @@ export type ActivityBinding = Extract<TrackingResult, { state: 'linked' }> & {
 type ActivityRejection = Extract<TrackingResult, { state: 'rejected' }>;
 
 export const activityReminder =
-  'Call update_activity when the task changes, you need the user’s help, or you finish. Continue the same activity when the user follows up in the originating chat.';
+  'Call update_activity when the objective changes, you need the user’s help, or you finish. Continue the same activity when the user follows up in the originating chat.';
 
 export const connectReminder =
   'Keep this activity_id for later calls and share monitor_url with the user. If you delegate browser work to subagents, give each child this activity_id as parent_activity_id so each worker calls connect and uses its own returned activity_id. ' +
@@ -42,7 +42,7 @@ export function activityUpdateReminder(
   status: ActivityReport['state'] | undefined,
 ): string | undefined {
   if (status === 'needs_help')
-    return 'If the action in the note is still needed, ask the user in the originating chat. End this turn.';
+    return 'If you still need help, ask the user in the originating chat. End this turn.';
   if (status === 'done')
     return 'Share the final result if you just finished. End this turn.';
   if (status === 'stopped') return stoppedReminder;
@@ -134,7 +134,9 @@ export function withActivity(
     status = 'stopped';
   const monitorUrl = options.monitor_url ?? binding.monitor_url;
   const note =
-    report?.state === status && 'note' in report ? report.note : undefined;
+    status === 'needs_help' && report?.state === 'needs_help'
+      ? report.note
+      : undefined;
   const reminder =
     pendingStopReminder(control, activityId) ??
     options.reminder ??

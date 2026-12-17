@@ -304,13 +304,14 @@ Connect accepts one natural task sentence (1–1,200 trimmed characters). Monito
 registers the stream, alias and task in one transaction. New streams start in
 Working. The agent uses `update_activity` to change the task or report that it
 needs help, finished or acknowledged a Stop. A request for help includes the
-user's next action; `done` and `stopped` optionally accept a short `note`.
-Identical updates are no-ops. Reports leave browser history, recency, pins and
-chat links intact. SQLite saves new task text in the existing description column
-and derives a short label for older Workers. The task projection preserves both
-fields on older records when they contain distinct text, including edits during
-rollback. Registration refreshes stream recency directly and records no
-synthetic browser step.
+user's next action. MCP only forwards and returns a `note` for active
+`needs_help` reports. Valid completion and Stop notes from cached catalogs are
+ignored without blocking the status update. Identical updates are no-ops.
+Reports leave browser history, recency, pins and chat links intact. SQLite saves
+new task text in the existing description column and derives a short label for
+older Workers. The task projection preserves both fields on older records when
+they contain distinct text, including edits during rollback. Registration
+refreshes stream recency directly and records no synthetic browser step.
 
 The account Durable Object SQLite store owns session admission,
 activity-to-stream bindings and worker relationships. Bridge's execution wire
@@ -968,10 +969,9 @@ active task family Stopped and records an abort keyed to the root's creation
 revision. The account bridge blocks new browser and file work while the
 activity's abort is pending. Each active family member receives the same
 `stop_id`, acknowledges its delivery with `update_activity`, and ends the turn.
-Each acknowledgment clears its member's delivery and can record a note. The host
-owns turn termination. If a host ends without reporting and without another
-Ventrilo tool response, the next tool response can still carry the pending
-abort.
+Each acknowledgment clears its member's delivery. The host owns turn
+termination. If a host ends without reporting and without another Ventrilo tool
+response, the next tool response can still carry the pending abort.
 
 Already-admitted work keeps its actual receipt. The next request in the
 originating chat can use the same activity, conversation, and history. Admission
@@ -985,7 +985,7 @@ Hosted and embedded Monitor controls use the same account operation and send the
 viewer generation with the task's creation revision. Version 4 uses Stopped in
 its snapshots. Earlier viewers receive their existing state shape. Existing user
 holds remain Stopped. The store reads a legacy agent pause report as a `stopped`
-report that keeps its note, so the agent receives it as a stopped note with no
+report that keeps its note. MCP returns the status without the note and with no
 Stop to acknowledge.
 
 ## Cloud monitor

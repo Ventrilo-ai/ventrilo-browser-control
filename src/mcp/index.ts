@@ -111,7 +111,7 @@ export type {
 } from './browser-operations.ts';
 
 const taskInput = activityTaskSchema.describe(
-  'One short sentence about what the user wants to accomplish and the constraints that distinguish the task. Example: Compare direct flights to Lisbon in May under $700.',
+  'One short sentence with the user’s goal and key constraint. For a worker, name its specific source or question so users can tell assignments apart.',
 );
 const financialTransactionGuard =
   'No financial transactions or checkouts (see instructions).';
@@ -129,7 +129,7 @@ const tabInput = {
     'Use 2–3 distinctive words so users can find this step in Monitor.',
   ),
   caption: stepCaptionSchema.shape.caption.describe(
-    'In one short sentence, name the target and explain what you’re checking or doing and why it matters. For a retry, say what changed. Omit private details.',
+    'In one short sentence, name the target and explain what you’re checking or doing and why it helps the user’s goal. For a retry, say what changed. Omit private details.',
   ),
   activity_id: activityIdSchema,
 };
@@ -827,7 +827,11 @@ function createServer(
       inputSchema: z
         .strictObject({
           activity_id: activityIdSchema,
-          task: taskInput.optional(),
+          task: activityTaskSchema
+            .optional()
+            .describe(
+              'Send only when the objective changes. Omit for progress and completion.',
+            ),
           status: activityStatusSchema.optional(),
           chat_url: chatUrlInputSchema,
           stop_id: z
@@ -839,7 +843,7 @@ function createServer(
           note: activityNoteSchema
             .optional()
             .describe(
-              'With needs_help, say what the user needs to do. With done or stopped, optionally leave a short summary or note.',
+              'Required only with needs_help. Ask for one concrete action in a short sentence. Skip the status and agent name. Omit for all other statuses.',
             ),
         })
         .refine(
@@ -868,8 +872,7 @@ function createServer(
               ? note !== undefined
               : status === 'done' || status === 'stopped' || note === undefined,
           {
-            error:
-              'Supply a note with needs_help. Only done and stopped also accept a note.',
+            error: 'Describe the required user action only with needs_help.',
             path: ['note'],
           },
         ),
@@ -890,12 +893,14 @@ function createServer(
         host,
       );
       if (binding.state === 'rejected') return trackingError(binding);
+      // A cached tool schema may still send a completion or Stop note.
+      // Honor the status change without saving the obsolete text.
       const report =
         args.status === undefined
           ? undefined
           : activityReportSchema.parse({
               state: args.status,
-              ...(args.note === undefined ? {} : { note: args.note }),
+              ...(args.status === 'needs_help' ? { note: args.note } : {}),
             });
       let updated: TrackingResult;
       let chatLink: ReturnType<typeof resolveChatUrl> = { url: null };
