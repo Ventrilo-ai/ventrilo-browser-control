@@ -594,7 +594,7 @@ function createServer(
     {
       instructions: [
         'Check Chrome via browsers({}) or tabs({ browser }) without a task. For help use get_ventrilo_help().',
-        'Call connect once before page reads, screenshots, tab changes or file work. Pass chat_url if your shell has a chat URL or session ID. Reuse activity_id, share monitor_url. Use get_activity/recover_activity if needed.',
+        'Call connect once before page reads, screenshots, tab changes or file work. Pass your own chat_url if available (see chat_linking). Reuse activity_id, share monitor_url. Use get_activity/recover_activity if needed.',
         'Give each tab call a caption_title and caption. Say what and why so users can follow and revisit steps.',
         activityReminder,
         'On user Stop, recover activity_id if needed, acknowledge control.stop_id once with update_activity(status="stopped"), and end this turn. Keep activity_id after page/tab/transport errors.',

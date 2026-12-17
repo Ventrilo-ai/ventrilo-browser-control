@@ -162,8 +162,9 @@ occur before an error; never blindly replay uncertain input or substitute
 another driver.
 
 Judge every new tool by the same lens: if it acts on a tab, it takes the shared
-`caption_title` and `caption` arguments through `tabTool`. Require both in the
-MCP catalog. Accept omissions from cached catalogs at dispatch.
+`caption_title` and `caption` arguments from `tabInput`. Wrap the extended
+schema in `tabTool` to require both in the MCP catalog. Accept omissions from
+cached catalogs at dispatch.
 
 Keep the webpage attachment tool, server instructions and packaged skill
 consistent with
