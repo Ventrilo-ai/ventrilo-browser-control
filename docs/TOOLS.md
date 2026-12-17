@@ -36,9 +36,9 @@ top level still describes your task. Read the worker's status,
 `retained_requests` and `latest_request` under `delegated_progress`. The latest
 request uses admission order and `at` is Unix time in milliseconds. A zero count
 means Monitor has no retained requests for that worker. The call requires your
-original, unshared host conversation and a live delegation chain. If your host
-lacks conversation identity or the catalog lacks this option, use the shared
-Monitor link.
+original host conversation and a live delegation chain. In a shared session,
+both IDs must belong to that session. Use Monitor for other workers or if
+conversation identity or this option is unavailable.
 
 ## Observation & Search
 

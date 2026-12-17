@@ -1499,10 +1499,9 @@ export class MonitorStore {
   // root. Sharing a root or a session alone does not establish descent.
   #delegatedProgress(
     parent: string,
-    activity: string,
+    target: z.infer<typeof activityRowSchema>,
   ): Extract<TrackingResult, { state: 'linked' }>['delegated_progress'] {
-    const target = this.#activity(activity);
-    if (target === undefined || target.thread === parent) return;
+    if (target.thread === parent) return;
     const state = this.#findActivityControlState(target.thread);
     if (state === null) return;
     let ancestor = false;
@@ -1572,21 +1571,20 @@ export class MonitorStore {
     if (thread === undefined || !this.#registered(thread)) return unavailable;
     const binding = this.#binding(session, thread, includeAnalyticsRoot);
     if (input.kind === 'resolve' && input.delegated_activity !== undefined) {
-      // The worker knows its parent handle. Require a live, unshared
-      // originating conversation in addition to that handle.
+      if (!exact || input.native === null || session.native !== input.native)
+        return unavailable;
+      const target = this.#activity(input.delegated_activity);
+      if (target === undefined) return unavailable;
+      // Both exact IDs already resolve in the same session. Crossing into
+      // another session still requires an unambiguous parent.
       if (
-        !exact ||
-        input.native === null ||
-        session.native !== input.native ||
-        session.shared === 1 ||
-        session.thread !== thread ||
-        this.#sessionThreads(session).length !== 1
+        target.session_id !== session.session_id &&
+        (session.shared === 1 ||
+          session.thread !== thread ||
+          this.#sessionThreads(session).length !== 1)
       )
         return unavailable;
-      const progress = this.#delegatedProgress(
-        thread,
-        input.delegated_activity,
-      );
+      const progress = this.#delegatedProgress(thread, target);
       if (progress === undefined) return unavailable;
       return { ...binding, delegated_progress: progress };
     }

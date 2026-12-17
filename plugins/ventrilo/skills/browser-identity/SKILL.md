@@ -70,12 +70,13 @@ A child may inherit `CODEX_THREAD_ID` from its parent. Supply a child reference
 only when the host establishes that the ID belongs to the child. The root and
 worker have independent bookmarks.
 
-To check a descendant's progress from your original unshared conversation, ask
-the worker for its activity ID. If the catalog supports it, call
+To check a descendant's progress from your original conversation, ask the worker
+for its activity ID. If the catalog supports it, call
 `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
 worker's status and latest operation are in `delegated_progress`. The top-level
-receipt belongs to you. Use the shared Monitor link if this option or host
-conversation identity is unavailable.
+receipt belongs to you. In a shared session, both IDs must belong to that
+session. Use Monitor for other workers or if this option or host conversation
+identity is unavailable.
 
 Resume a worker with its own previously returned activity handle. An explicit
 new child `connect` creates a new worker, even if labels repeat. Unknown,

@@ -121,7 +121,7 @@ const helpTopics = {
       '3. Each worker calls `connect` with `parent_activity_id`, its own `agent` label, and its scoped `task`. It uses its own returned `activity_id` for all browser and file calls (never the parent’s handle).',
       '4. Nested workers pass their immediate worker parent’s `activity_id`, not the root’s.',
       '5. If a worker’s `connect` outcome is uncertain, check the candidate handle with `get_activity({ activity_id })` before registering again.',
-      '6. To check progress from your unshared originating conversation, ask the worker for its ID and use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. Read `delegated_progress` for its status, retained request count and latest operation. If unavailable, use the shared Monitor link.',
+      '6. To check progress from your original conversation, ask the worker for its ID and use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. Read `delegated_progress` for its status, retained request count and latest operation. In a shared session, use Monitor for workers in other sessions.',
       '7. Each worker works in its own tabs, closes only temporary tabs it created, and reports completion with `update_activity({ activity_id, status: "done", note? })`.',
     ].join('\n\n'),
   },

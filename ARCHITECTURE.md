@@ -268,7 +268,9 @@ host. `get_activity({ activity_id })` reads the task receipt independently of
 Chrome, including when checking a candidate ID from an uncertain registration.
 For `get_activity({ activity_id, delegated_activity_id })`, the caller keeps its
 own receipt and Monitor URL. The account Monitor store requires an exact
-originating activity and a matching live, unshared native session. It verifies
+originating activity and a matching live native session. A shared session can
+only read progress for exact worker IDs already mapped to that session.
+Cross-session reads require an unshared originating session. The store verifies
 each saved delegation edge and creation revision through the root in the same
 transaction. Only a strict ancestor can request this projection. A missing,
 recreated or unrelated link fails the lookup. The nested `delegated_progress`

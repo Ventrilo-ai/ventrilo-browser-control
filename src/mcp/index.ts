@@ -968,7 +968,7 @@ function createServer(
     'get_activity',
     {
       description:
-        'Read your saved task, status, pending Stop and Monitor URL by exact activity_id, even offline. To check a delegated worker from your own unshared conversation, keep your own activity_id and also provide delegated_activity_id for read-only progress.',
+        'Read your saved task, status, pending Stop and Monitor URL by exact activity_id, even offline. For read-only worker progress, pass your own activity_id and set delegated_activity_id to the worker’s activity_id. In a shared session both IDs must belong to that session.',
       inputSchema: z.strictObject({
         activity_id: activityIdSchema,
         delegated_activity_id: activityIdSchema

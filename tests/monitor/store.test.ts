@@ -3860,7 +3860,62 @@ void it('reads only the requested descendant’s retained progress without chang
   );
 });
 
-void it('rejects shared origins and broken delegation chains even when handles survive', (context) => {
+void it('reads exact descendants in a shared session without inferring the caller', (context) => {
+  const { store, database } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const native = 'codex:' + task;
+  const root = registeredWorker(store, task, { native });
+  const child = registeredWorker(store, otherTask, {
+    native,
+    parent_activity: task,
+  });
+  const leaf = workerActivity();
+  registeredWorker(store, leaf, { native, parent_activity: otherTask });
+  const sibling = workerActivity();
+  registeredWorker(store, sibling, { native, parent_activity: task });
+  const remote = workerActivity();
+  registeredWorker(store, remote, {
+    native: 'chatgpt:' + task,
+    parent_activity: task,
+  });
+  const lookup = (
+    activity: string | null,
+    delegated_activity: string,
+    caller: string | null = native,
+  ) =>
+    store.track({
+      kind: 'resolve',
+      activity,
+      native: caller,
+      delegated_activity,
+    });
+  const result = lookup(task, otherTask);
+  assert.equal(result.state, 'linked');
+  assert.equal(result.thread, root.thread);
+  assert.deepEqual(result.delegated_progress, {
+    status: 'working',
+    retained_requests: 0,
+    latest_request: null,
+  });
+  assert.equal(lookup(task, leaf).state, 'linked');
+  assert.equal(lookup(otherTask, leaf).state, 'linked');
+  for (const denied of [
+    lookup(null, otherTask),
+    lookup(task, otherTask, null),
+    lookup(task, otherTask, 'chatgpt:' + task),
+    lookup(task, task),
+    lookup(otherTask, task),
+    lookup(otherTask, sibling),
+    lookup(task, remote),
+  ])
+    assert.equal(denied.state, 'rejected');
+  store.deleteChat(child.thread, creationRevision(store, child.thread));
+  assert.equal(lookup(task, leaf).state, 'rejected');
+});
+
+void it('rejects cross-session reads from shared origins and broken delegation chains', (context) => {
   const { store, database } = fixture();
   context.after(() => {
     database.close();
