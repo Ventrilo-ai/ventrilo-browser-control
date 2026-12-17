@@ -192,6 +192,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     };
     contexts?: () => Promise<unknown[]>;
     beforeFrame?: () => Promise<void> | void;
+    installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
     endMonitor?: (documentId: string) => void;
     onSeek?: () => void;
@@ -252,6 +253,7 @@ function captureFixture(t: TestContext, includeChild = false) {
       documentId === 'destination' ? 'Destination' : 'Parent page';
     switch (command.type) {
       case 'begin-monitor-capture':
+        if (state.installMonitorHelper) return { type: 'page-helper-missing' };
         monitorLeases.push(documentId);
         return { type: 'monitor-capture-begun' };
       case 'end-monitor-capture':
@@ -486,6 +488,11 @@ function captureFixture(t: TestContext, includeChild = false) {
           if (files?.includes('dom-capture/pdf.js') === true)
             return Promise.resolve([]);
           if (files?.includes('dom-capture/page-entry.js') === true) {
+            if (state.installMonitorHelper) {
+              const installed = state.installMonitorHelper;
+              delete state.installMonitorHelper;
+              return installed.then(() => []);
+            }
             if (state.hangSeekHelperInstall) return unanswered();
             return Promise.resolve([
               {
@@ -643,7 +650,9 @@ async function advanceUntilSettled<T>(
     progress.settled = true;
   };
   work.then(settle, settle);
+  const deadline = Date.now() + 60_000;
   while (!progress.settled) {
+    assert.ok(Date.now() < deadline, 'fixture exceeded one simulated minute');
     t.mock.timers.tick(50);
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -1713,7 +1722,10 @@ void it('keeps the queue timeout visible through two expired leases', async (t) 
   const f = monitorFixture(t, true);
   f.state.render = unanswered;
   f.state.endMonitor = (id) => {
-    if (id === 'top' || id === 'child') throw new Error('expired lease');
+    if (id === 'top' || id === 'child') {
+      f.ended.push(id);
+      throw new Error('expired lease');
+    }
   };
   const results = await advanceUntilSettled(
     t,
@@ -1723,7 +1735,11 @@ void it('keeps the queue timeout visible through two expired leases', async (t) 
   );
   const last = results.at(-1);
   assert.ok(last?.status === 'rejected');
-  assert.match(String(last.reason), /queue wait exceeded.*cleanup failed/);
+  assert.deepEqual(f.ended.slice(-2), ['child', 'top']);
+  assert.match(
+    String(last.reason),
+    /queue wait exceeded the 15-second capture budget\. Monitor capture cleanup failed\.$/,
+  );
 });
 
 void it('withdraws a queued monitor on disconnect without stopping the active draw', async (t) => {
@@ -1762,7 +1778,28 @@ void it('yields behind queued agent images without dispatching a stale monitor d
   assert.equal(f.renders.length, 2);
 });
 
-for (const stage of ['access lookup', 'lease', 'renderer']) {
+void it('skips cleanup if a missing helper never received the lease', async (t) => {
+  const f = monitorFixture(t);
+  const installed = Promise.withResolvers<undefined>();
+  f.state.installMonitorHelper = installed.promise;
+  const monitor = assert.rejects(f.captureMonitorObservation(tab), /yielded/);
+  await advanceBy(t, 500);
+  assert.equal(f.state.installMonitorHelper, undefined);
+  const read = f.seePage({ tab, mode: 'text' });
+  setTimeout(() => {
+    installed.resolve(undefined);
+  }, 4700);
+  await advanceUntilSettled(t, Promise.all([monitor, read]));
+  assert.deepEqual(f.monitorLeases, []);
+  assert.deepEqual(f.ended, []);
+});
+
+for (const [stage, lookup] of [
+  ['access lookup', 1],
+  ['lease', 2],
+  ['observation', 3],
+  ['renderer', 0],
+] as const) {
   void it(
     'yields during the last check before dispatching the ' + stage,
     async (t) => {
@@ -1773,15 +1810,15 @@ for (const stage of ['access lookup', 'lease', 'renderer']) {
       let calls = 0;
       if (stage !== 'renderer') {
         f.state.beforeFrame = () => {
-          if (++calls === (stage === 'access lookup' ? 1 : 2)) {
+          if (++calls === lookup) {
             checking.resolve(undefined);
             return resume.promise;
           }
-          if (stage === 'access lookup' && calls === 2)
+          if (calls === lookup + 1)
             return new Promise<void>((resolve) => setTimeout(resolve, 400));
           return undefined;
         };
-        f.state.cleanupMs = 350;
+        f.state.cleanupMs = stage === 'observation' ? 150 : 350;
       } else {
         f.state.contexts = async () => {
           checking.resolve(undefined);
@@ -1801,7 +1838,10 @@ for (const stage of ['access lookup', 'lease', 'renderer']) {
         }, 4700);
       await advanceUntilSettled(t, Promise.all([monitor, text]));
       resume.resolve(undefined);
-      assert.equal(f.monitorLeases.length, stage !== 'renderer' ? 0 : 1);
+      assert.equal(
+        f.monitorLeases.length,
+        lookup === 1 || lookup === 2 ? 0 : 1,
+      );
       assert.equal(f.renders.length, 0);
       assert.deepEqual(f.documents, []);
     },

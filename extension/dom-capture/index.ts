@@ -399,7 +399,9 @@ function requireConnection(signal: AbortSignal | undefined): void {
 }
 
 function requireDispatch(tab: number): void {
-  requireConnection(operating.get(tab)?.signal);
+  const budget = operating.get(tab);
+  budget?.monitorWait?.throwIfAborted();
+  requireConnection(budget?.signal);
 }
 
 function openCommandLink(
@@ -634,6 +636,7 @@ async function requireDocumentAccess(
   tab: number,
   documentId: string,
 ): Promise<void> {
+  requireDispatch(tab);
   const frame = await chrome.webNavigation.getFrame({ tabId: tab, documentId });
   if (frame?.documentId !== documentId || frame.documentLifecycle !== 'active')
     throw new Error(
@@ -684,23 +687,24 @@ async function sourceCommand(
   options?: {
     readonly immediate?: boolean;
     readonly untilMs?: number;
-    readonly beforeDispatch?: () => void;
+    readonly monitorLease?: { dispatched: boolean };
   },
 ): Promise<Exclude<PageResult, { type: 'error' }>> {
   const cleanup = cleanupCommands.has(command.type);
   const immediate = options?.immediate !== false;
   const target = { tabId: tab, documentIds: [source.documentId] };
   async function invokeInstalled(): Promise<unknown> {
-    options?.beforeDispatch?.();
     const results = await inject(
       tab,
-      () =>
-        chrome.scripting.executeScript({
+      () => {
+        if (options?.monitorLease) options.monitorLease.dispatched = true;
+        return chrome.scripting.executeScript({
           ...(immediate ? { injectImmediately: true } : {}),
           target,
           func: runInstalledPage,
           args: [command, contentRuntimeBuild],
-        }),
+        });
+      },
       cleanup,
       options?.untilMs,
     );
@@ -717,6 +721,8 @@ async function sourceCommand(
       raw !== null &&
       Reflect.get(raw, 'type') === 'page-helper-missing'
     ) {
+      // A missing helper confirms the probe never ran the command.
+      if (options?.monitorLease) options.monitorLease.dispatched = false;
       await inject(
         tab,
         () =>
@@ -744,6 +750,7 @@ async function sourceCommand(
       command.type === 'resolve-live-control' ||
       command.type === 'extract-text')
   ) {
+    if (options?.monitorLease) options.monitorLease.dispatched = false;
     await requireDocumentAccess(tab, source.documentId);
     requireDispatch(tab);
     const operationUntil = injectionUntil(tab);
@@ -1285,7 +1292,6 @@ async function captureFrame(
     if (policy === 'retry') holdMs = slowFrameRenderMaxMs;
   }
   if (!monitor) return composeFrame(tab, frame, budget, depth, false, holdMs);
-  budget.monitorWait?.throwIfAborted();
   const lease = { dispatched: false };
   const leaseId = crypto.randomUUID();
   const measured = await (async () => {
@@ -1299,16 +1305,10 @@ async function captureFrame(
           Date.now() +
           Math.max(0, 15000 - (performance.now() - budget.startedAt)),
       },
-      {
-        beforeDispatch: () => {
-          budget.monitorWait?.throwIfAborted();
-          lease.dispatched = true;
-        },
-      },
+      { monitorLease: lease },
     );
     if (begun.type !== 'monitor-capture-begun')
       throw new Error('The document did not preserve its action capture.');
-    budget.monitorWait?.throwIfAborted();
     return composeFrame(tab, frame, budget, depth, true, holdMs);
   })().then(
     (value) => ({ ok: true, value }) as const,
@@ -1602,6 +1602,8 @@ async function composeFrame(
     const rendered = monitor
       ? await renderMonitor(request.deadline, budget.monitorWait, draw)
       : await draw();
+    // A completed top draw still needs its status and document checks.
+    if (monitor && depth === 0) delete budget.monitorWait;
     // A top image that painted no pixel where the measured document pictures
     // text, images or controls drew nothing: an explicit failure, not a blank
     // view.
@@ -1985,7 +1987,7 @@ function monitorCapture(
   readonly title: string;
   readonly url: string;
 }> {
-  // Interrupt only the wait for a background draw. Active draws and lease
+  // Yield pending work before the top draw. Active draws and lease
   // cleanup keep the original connection signal and exclusive tab ownership.
   const queued = new AbortController();
   return exclusively(
