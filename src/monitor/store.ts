@@ -379,7 +379,6 @@ const chatCursorSchema = z.object({
   pinned: z.boolean(),
 });
 const historyCursorSchema = z.object({ seq: integer });
-const callRowSchema = z.object(callEntrySchema.shape);
 function historyCursor(before?: string): { seq: number } | null {
   return before === undefined
     ? null
@@ -2530,8 +2529,7 @@ export class MonitorStore {
       );
       // An observation admitted before the clear cannot bring its file back.
       this.#sql.exec(
-        `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable',
-        capture_reason = 'cleared'
+        `UPDATE cloud_monitor_v1_requests SET capture_state = 'unavailable'
         WHERE browser = ? AND capture_state = 'pending'`,
         browser,
       );
@@ -3048,7 +3046,7 @@ export class MonitorStore {
       )
       .toArray();
     return {
-      calls: rows.slice(0, 60).map((row) => callRowSchema.parse(row)),
+      calls: rows.slice(0, 60).map((row) => callEntrySchema.parse(row)),
       before:
         rows.length > 60
           ? JSON.stringify(historyCursorSchema.parse(rows[59]))

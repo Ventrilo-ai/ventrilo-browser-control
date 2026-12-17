@@ -14,7 +14,6 @@ const reasons: Record<NonNullable<CallEntry['reason']>, string> = {
   capture: 'Page capture failed',
   storage: 'Could not save the screenshot locally',
   stopped: 'Task stopped before capture finished',
-  cleared: 'Local files cleared before capture finished',
 };
 
 function captureLabel(call: CallEntry, day: number): string {
@@ -36,10 +35,14 @@ function captureLabel(call: CallEntry, day: number): string {
   }
 }
 
-function logStatus(page: CallPage | 'error' | null): string | null {
-  if (page === null) return 'Loading calls…';
-  if (page === 'error') return 'Call history unavailable.';
-  return page.calls.length === 0 ? 'No calls recorded for this agent.' : null;
+type LoadStatus = 'loading' | 'error' | 'ready';
+function logStatus(page: CallPage | null, status: LoadStatus): string | null {
+  if (status === 'loading') return 'Loading calls…';
+  if (status === 'error')
+    return page === null
+      ? 'Call history unavailable.'
+      : 'Refresh failed. Showing earlier results.';
+  return page?.calls.length === 0 ? 'No calls recorded for this agent.' : null;
 }
 
 export function CallLog({
@@ -53,19 +56,22 @@ export function CallLog({
 }): ReactElement {
   const heading = useRef<HTMLSpanElement>(null);
   const [request, setRequest] = useState<{ before?: string }>({});
-  const [page, setPage] = useState<CallPage | 'error' | null>(null);
+  const [page, setPage] = useState<CallPage | null>(null);
+  const [status, setStatus] = useState<LoadStatus>('loading');
   useEffect(() => {
     let current = true;
     void calls(chat, request.before).then(
       (value) => {
-        if (current) setPage(value);
+        if (!current) return;
+        setPage(value);
+        setStatus('ready');
       },
       (cause: unknown) => {
         if (!current) return;
         console.error(
           new Error('Could not read Monitor call history.', { cause }),
         );
-        setPage('error');
+        setStatus('error');
       },
     );
     return () => {
@@ -74,12 +80,13 @@ export function CallLog({
   }, [chat, calls, request]);
   function load(before?: string): void {
     heading.current?.focus();
-    setPage(null);
+    if (before !== request.before) setPage(null);
+    setStatus('loading');
     setRequest(before === undefined ? {} : { before });
   }
   const latest = request.before === undefined;
-  const action = page === 'error' && latest ? 'Retry' : 'Refresh';
-  const before = page === 'error' ? request.before : page?.before;
+  const action = status === 'error' && latest ? 'Retry' : 'Refresh';
+  const before = status === 'error' ? request.before : page?.before;
   return (
     <div className="call-page">
       <div className="call-controls">
@@ -88,26 +95,26 @@ export function CallLog({
         </span>
         <button
           type="button"
-          disabled={page === null}
+          disabled={status === 'loading'}
           onClick={() => {
             load();
           }}
         >
           {latest ? action : 'Latest'}
         </button>
-        {before !== null && before !== undefined ? (
+        {status !== 'loading' && before !== null && before !== undefined ? (
           <button
             type="button"
             onClick={() => {
               load(before);
             }}
           >
-            {page === 'error' ? 'Retry' : 'Older'}
+            {status === 'error' ? 'Retry' : 'Older'}
           </button>
         ) : null}
       </div>
-      <div role="status">{logStatus(page)}</div>
-      {page !== null && page !== 'error' ? (
+      <div role="status">{logStatus(page, status)}</div>
+      {page !== null ? (
         <ol>
           {page.calls.map((call) => (
             <li key={call.id}>

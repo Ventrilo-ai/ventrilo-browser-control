@@ -382,7 +382,6 @@ export const captureReasonSchema = z.enum([
   'capture',
   'storage',
   'stopped',
-  'cleared',
 ]);
 export type CaptureReason = z.infer<typeof captureReasonSchema>;
 export const captureUploadSchema = z.strictObject({
@@ -394,9 +393,12 @@ export const captureUploadSchema = z.strictObject({
 export function captureUpload(
   origin: string,
   input: z.infer<typeof captureUploadSchema>,
+  reason?: CaptureReason,
 ): { url: URL; body: string } {
   const url = new URL('/monitor/capture', origin);
   const { observation } = input;
+  if (observation.state === 'unavailable' && reason !== undefined)
+    url.searchParams.set(captureReasonQuery, reason);
   if (
     observation.state !== 'image' ||
     observation.response_status === undefined
@@ -471,7 +473,7 @@ export const historyPageSchema = z.strictObject({
 });
 export type HistoryPage = z.infer<typeof historyPageSchema>;
 // Unlike screenshot history, a call page belongs to exactly one selected agent.
-export const callEntrySchema = z.strictObject({
+export const callEntrySchema = z.object({
   id: z.uuid(),
   operation: historyEntrySchema.shape.operation,
   caption_title: historyEntrySchema.shape.caption_title,
@@ -484,7 +486,7 @@ export const callEntrySchema = z.strictObject({
   receivedAt: timestamp.nullable(),
 });
 export type CallEntry = z.infer<typeof callEntrySchema>;
-export const callPageSchema = z.strictObject({
+export const callPageSchema = z.object({
   calls: z.array(callEntrySchema).max(60),
   before: historyPageSchema.shape.before,
 });

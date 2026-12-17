@@ -155,7 +155,7 @@ export function ActivityList({
   readonly playback: Playback;
   readonly now: number;
   /** Bumped by the page when the step-name pill asks to reveal a row. */
-  readonly reveal: { readonly index: number; readonly at: number } | null;
+  readonly reveal: { readonly id: string; readonly at: number } | null;
   readonly open: boolean;
   /** Absent when the list always stays open. */
   readonly onToggle?: (() => void) | undefined;
@@ -192,10 +192,14 @@ export function ActivityList({
   const current = useRef(currentId);
   current.current = currentId;
   useLayoutEffect(() => {
-    // Leave the list mounted at the reader's scroll position. On return,
-    // compare against the last step they could see, never a hidden update.
-    if (reading) return;
     const before = shown.current;
+    const jumped = following && !before.following;
+    // Compare against the last visible row, even if a step arrives as the
+    // log closes. A jump or a newly opened panel starts at the current row.
+    if (reading || !open) {
+      shown.current = { id: reading && !jumped ? before.id : null, following };
+      return;
+    }
     shown.current = { id: currentId, following };
     const list = area.current;
     if (list === null || currentId === null) return;
@@ -203,30 +207,16 @@ export function ActivityList({
     if (row === null) return;
     // New rows, or the same step with rows loading around it: stay in view
     // only if it was. A new step: follow from a row the person could see.
-    let follow = before.id === null || inView.current;
+    let follow = jumped || before.id === null || inView.current;
     let behavior: ScrollBehavior = 'instant';
     if (before.id !== null && currentId !== before.id) {
       const left = rowFor(list, before.id);
-      follow =
-        left === null ||
-        overlaps(left, list) ||
-        (following && !before.following);
+      follow = jumped || left === null || overlaps(left, list);
       behavior = 'auto';
     }
     if (follow) scrollWithin(list, row, 'nearest', behavior);
     inView.current = follow || overlaps(row, list);
-  }, [currentId, following, frames.length, reading]);
-  // A closed list has no rows on screen; opening it shows the current step.
-  useLayoutEffect(() => {
-    const list = area.current;
-    const row =
-      list === null || current.current === null
-        ? null
-        : rowFor(list, current.current);
-    if (!open || list === null || row === null) return;
-    scrollWithin(list, row, 'nearest', 'instant');
-    inView.current = true;
-  }, [open]);
+  }, [currentId, following, frames.length, reading, open]);
   useEffect(() => {
     const list = area.current;
     if (list === null) return;
@@ -261,9 +251,8 @@ export function ActivityList({
   useEffect(() => {
     const list = area.current;
     if (list === null || reveal === null || flash?.at === reveal.at) return;
-    const id = frames[reveal.index]?.id;
-    const row = id === undefined ? null : rowFor(list, id);
-    if (id === undefined || row === null) return;
+    const row = rowFor(list, reveal.id);
+    if (row === null) return;
     if (reading && log.current !== null) {
       log.current.open = false;
       return;
@@ -271,8 +260,7 @@ export function ActivityList({
     list.scrollIntoView({ block: 'nearest' });
     scrollWithin(list, row, 'center', 'auto');
     row.querySelector('button')?.focus({ preventScroll: true });
-    setFlash({ id, at: reveal.at });
-    // Only a new reveal moves the list; frames are read for the row's ID.
+    setFlash(reveal);
   }, [reveal, reading]);
 
   const progress = playedFraction(index, frames.length) * 100;

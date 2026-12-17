@@ -399,11 +399,13 @@ export function beginObservationCheck(): (
     } as const;
     if (target === 'unresolved') return unavailable;
     if (typeof target === 'number') {
-      const privacy = await tabPrivacyReason(target).catch(() => unavailable);
-      if (privacy !== null)
-        return typeof privacy === 'string'
-          ? { issue: 'privacy', reason: privacy }
-          : privacy;
+      try {
+        const reason = await tabPrivacyReason(target);
+        if (reason !== null) return { issue: 'privacy', reason };
+      } catch (cause) {
+        console.error(new Error(tabObservationUnavailableMessage, { cause }));
+        return unavailable;
+      }
     }
     return policy !== currentExclusionPolicy()
       ? { issue: 'privacy', reason: exclusionsChangedMessage }

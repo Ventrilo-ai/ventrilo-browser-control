@@ -389,7 +389,7 @@ export function WatchView({
   const activityOpen = family === null || activityChosen;
   const [agentsOpen, setAgentsOpen] = useState(true);
   const [reveal, setReveal] = useState<{
-    readonly index: number;
+    readonly id: string;
     readonly at: number;
   } | null>(null);
   const [tabFocus, setTabFocus] = useState<TabFocusState | null>(null);
@@ -474,10 +474,10 @@ export function WatchView({
             playback={playback}
             visible={visible}
             now={now}
-            onRevealStep={(index) => {
+            onRevealStep={(id) => {
               setActivityOpen(true);
               setReveal((previous) => ({
-                index,
+                id,
                 at: (previous?.at ?? 0) + 1,
               }));
             }}

@@ -754,7 +754,7 @@ export function Player({
   readonly visible: boolean;
   readonly now: number;
   /** The step-name pill asks the page to show that step's Activity row. */
-  readonly onRevealStep: (index: number) => void;
+  readonly onRevealStep: (id: string) => void;
 }): ReactElement {
   const { chat, agent, status } = member;
   const { frames, index, following, paused } = playback;
@@ -1076,7 +1076,7 @@ export function Player({
                 className="player-step"
                 onClick={() => {
                   setMaximized(false);
-                  onRevealStep(index);
+                  onRevealStep(entry.id);
                 }}
               >
                 <span className="visually-hidden">Show </span>

@@ -284,6 +284,9 @@ void it('clears one browser’s receipts while retaining the task and its histor
     files.forgetBrowser(browserA);
   });
   assert.ok(store.getChat(task));
+  const fenced = store.calls(task).calls.find((call) => call.id === pendingA);
+  assert.equal(fenced?.capture, 'unavailable');
+  assert.equal(fenced.reason, null);
   const cleared = { ...imageA, file_name: null, sha256: null };
   assert.deepEqual(store.history(task).entries, [imageB, cleared]);
   assert.equal(files.find(fileA.file_id), null);
@@ -1043,6 +1046,26 @@ void it('records requests once without changing the saved task or reported state
   assert.deepEqual(store.getChat(task)?.report, workingReport);
 });
 
+void it('keeps unavailable capture metadata outside the legacy upload body', () => {
+  const input = {
+    request: crypto.randomUUID(),
+    policy_revision: 0,
+    observation: {
+      state: 'unavailable',
+      title: '',
+      url: '',
+      reason: 'Queue full',
+    },
+  } as const;
+  const { url, body } = captureUpload(
+    'https://monitor.example',
+    input,
+    'queue',
+  );
+  assert.equal(url.searchParams.get('capture_reason'), 'queue');
+  assert.deepEqual(JSON.parse(body), input);
+});
+
 void it('keeps capture gaps with their calls and orders by admission even when receipts arrive late', async (context) => {
   const { database, store, reopen } = fixture(true);
   context.after(() => {
@@ -1097,6 +1120,14 @@ void it('keeps capture gaps with their calls and orders by admission even when r
       [gap, 'completed', 'unavailable', 'queue'],
       [first, 'completed', 'published', null],
     ],
+  );
+  assert.deepEqual(
+    callPageSchema.parse({
+      ...page,
+      future: true,
+      calls: page.calls.map((call) => ({ ...call, future: 1 })),
+    }),
+    page,
   );
   assert.equal(page.calls[1]?.caption_title, 'Check price');
   assert.equal(page.calls[1].receivedAt, null);

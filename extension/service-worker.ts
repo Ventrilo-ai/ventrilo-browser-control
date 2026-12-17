@@ -49,7 +49,6 @@ import {
   browserEnrollmentPath,
   browserPlatformSchema,
   browserRemovedCloseCode,
-  captureReasonQuery,
   type CaptureReason,
   focusTabResultSchema,
   captureUpload,
@@ -742,16 +741,18 @@ async function recordMonitor(
   // and a request reaching it now would begin a new record.
   if (job.token !== producerToken) return;
   try {
-    const { url, body } = captureUpload(serverOrigin, {
-      request: job.id,
-      policy_revision: revision,
-      observation,
-    });
-    if (capture.state !== 'image')
-      url.searchParams.set(
-        captureReasonQuery,
-        capture.state === 'storage-error' ? 'storage' : capture.issue,
-      );
+    let reason: CaptureReason | undefined;
+    if (capture.state === 'storage-error') reason = 'storage';
+    if (capture.state === 'unavailable') reason = capture.issue;
+    const { url, body } = captureUpload(
+      serverOrigin,
+      {
+        request: job.id,
+        policy_revision: revision,
+        observation,
+      },
+      reason,
+    );
     const response = await fetch(url, {
       method: 'POST',
       credentials: 'include',
