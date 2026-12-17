@@ -122,6 +122,8 @@ button:disabled{opacity:.6;cursor:default}
 .provider-actions img[src="/assets/sign-in-openai-blossom.svg"]{scale:2}
 .terms-notice{margin:var(--space-12) 0 0;font-size:var(--text-sm);line-height:var(--leading-sm);color:var(--color-muted)}
 .terms-notice a{color:var(--color-accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+.local-setup{margin:var(--space-24) 0 0;font-size:var(--text-sm);line-height:var(--leading-sm);color:var(--color-muted)}
+.local-setup a{color:var(--color-accent);text-decoration:underline;text-underline-offset:2px}
 a.button[aria-disabled]{pointer-events:none}
 button[hidden]{display:none}
 code{font:13px/1.5 var(--font-code);background:var(--color-sunken);padding:var(--space-2) var(--space-6);border-radius:var(--radius-sm);color:var(--color-text);overflow-wrap:anywhere}
@@ -278,6 +280,11 @@ export function signInPage(
     ? `<p class="terms-notice" id="terms-notice">By clicking ${termsActions}, you agree to our <a href="https://ventrilo.ai/terms-of-use" target="_blank" rel="noopener noreferrer">Terms of Use</a> and acknowledge our <a href="https://ventrilo.ai/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>`
     : '';
   const termsRef = needsTerms ? ' aria-describedby="terms-notice"' : '';
+  // A new install lands here signed out; terminal-only use needs no account.
+  const localSetup =
+    browser && session === null
+      ? `<p class="local-setup">Using a terminal? <a href="${localCliPath}">Set up locally without an account</a>.</p>`
+      : '';
   return page(
     title,
     `<section class="card"><span class="brand" role="img" aria-label="Ventrilo"></span><h1>${title}</h1>
@@ -285,7 +292,7 @@ export function signInPage(
 <form id="sign-in-page" ${browser ? 'data-browser-connect' : ''} ${needsTerms ? `data-terms-version="${termsVersion}"` : ''} data-account-stamp="${escape(session?.stamp ?? '')}" data-api-key="${escape(config.apiKey)}" data-auth-domain="${escape(config.authDomain)}" data-project-id="${escape(config.projectId)}" data-return-to="${escape(returnTo)}">
 <div class="actions${chatgptProvider ? ' provider-actions' : ''}"><button id="sign-in"${googleSignIn ? ' class="google"' : ''} type="submit" disabled${termsRef}>${googleSignIn ? '<img src="/assets/mark-google.svg" alt="" width="18" height="18">' : ''}${label}</button>${chatgptProvider ? `<button type="submit" value="${escape(chatgptProvider)}" data-oai-siwc-button disabled${termsRef}><img src="/assets/sign-in-openai-blossom.svg" alt="" width="18" height="18">Continue with ChatGPT</button>` : ''}</div>
 ${termsNotice}</form>
-${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}<p id="status" role="status"></p></section>${session ? signOutFooter : ''}`,
+${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}${localSetup}<p id="status" role="status"></p></section>${session ? signOutFooter : ''}`,
     (browser?.meta ?? '') +
       '<link rel="preload" as="image" href="/assets/wordmark.svg"><script type="module" src="/signin/page.js"></script>',
     'auth',

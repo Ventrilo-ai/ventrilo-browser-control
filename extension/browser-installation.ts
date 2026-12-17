@@ -401,6 +401,73 @@ export function currentLocalCliDocument(
   );
 }
 
+/** Narrow Chrome tab fields needed to choose where a new install lands. */
+export type InstallLandingTab = Pick<
+  chrome.tabs.Tab,
+  'id' | 'windowId' | 'incognito' | 'url'
+>;
+
+/** Where a new install lands: an open hosted page to return to, or a new Connect tab. */
+export type InstallLanding =
+  | { readonly kind: 'open'; readonly url: string }
+  | {
+      readonly kind: 'return';
+      readonly tab: number;
+      readonly window: number;
+      /** The address to load in that tab, or `null` to reload the page it shows. */
+      readonly url: string | null;
+    };
+
+/**
+ * Return a new install to the hosted page the person installed from. An account
+ * connection in progress wins; otherwise an open `/local-cli` page keeps a
+ * no-account setup away from sign-in. With neither, Connect opens in a new tab.
+ */
+export function installLanding(
+  tabs: readonly InstallLandingTab[],
+  origin: string,
+): InstallLanding {
+  const pages = tabs.flatMap((tab) => {
+    if (tab.url === undefined || tab.incognito) return [];
+    const url = URL.parse(tab.url);
+    if (url?.origin !== origin) return [];
+    // A sign-in redirect stands for the page it returns to.
+    const path =
+      url.pathname === '/signin'
+        ? url.searchParams.get('return')
+        : url.pathname + url.search;
+    return [{ tab, pathname: url.pathname, path }];
+  });
+  const account =
+    pages.find(({ pathname }) => pathname === browserConnectPath) ??
+    pages.find(({ path }) => path?.startsWith('/authorize?')) ??
+    pages.find(({ path }) => path === '/setup');
+  const connect = new URL(browserConnectPath, origin);
+  if (account?.path?.startsWith('/authorize?'))
+    connect.searchParams.set('return', account.path);
+  if (account !== undefined) {
+    if (account.tab.id === undefined)
+      return { kind: 'open', url: connect.href };
+    return {
+      kind: 'return',
+      tab: account.tab.id,
+      window: account.tab.windowId,
+      url: account.pathname === browserConnectPath ? null : connect.href,
+    };
+  }
+  const localCli = pages.find(
+    ({ tab, pathname }) => pathname === localCliPath && tab.id !== undefined,
+  );
+  if (localCli?.tab.id !== undefined)
+    return {
+      kind: 'return',
+      tab: localCli.tab.id,
+      window: localCli.tab.windowId,
+      url: null,
+    };
+  return { kind: 'open', url: connect.href };
+}
+
 /** Narrow Chrome tab fields needed to validate and focus a tab. */
 export type FocusableChromeTab = Pick<
   chrome.tabs.Tab,

@@ -18,6 +18,7 @@ import {
   executeFocusTab,
   focusTabTimeoutMs,
   hasControlledTab,
+  installLanding,
   isEligibleControlledTab,
   readBrowserPageRequest,
   readChromeProfileEmail,
@@ -1065,4 +1066,106 @@ void test('/local-cli external messages are strictly scoped to the active top-le
   assert.equal(await currentLocalCliDocument(localCliPage, origin), false);
   frame = { ...frame, url: localCliPage.url, documentId: 'changed-doc' };
   assert.equal(await currentLocalCliDocument(localCliPage, origin), false);
+});
+
+void test('a new install returns to the hosted page it came from', () => {
+  const connect = `${origin}/connect-browser`;
+  const tab = (id: number, url: string, incognito = false) => ({
+    id,
+    windowId: id + 100,
+    incognito,
+    url,
+  });
+  const returnTo = (id: number, url: string | null) => ({
+    kind: 'return',
+    tab: id,
+    window: id + 100,
+    url,
+  });
+
+  // With no hosted page open, Connect opens in a new tab.
+  assert.deepEqual(installLanding([], origin), { kind: 'open', url: connect });
+  assert.deepEqual(
+    installLanding(
+      [
+        tab(1, 'https://other.example/local-cli'),
+        tab(2, `${origin}/local-cli`, true),
+        tab(3, `${origin}/monitor/`),
+        { id: 4, windowId: 104, incognito: false, url: undefined },
+      ],
+      origin,
+    ),
+    { kind: 'open', url: connect },
+  );
+
+  // A no-account setup page is reloaded in place instead of opening sign-in.
+  assert.deepEqual(
+    installLanding([tab(1, `${origin}/local-cli`)], origin),
+    returnTo(1, null),
+  );
+  assert.deepEqual(
+    installLanding(
+      [
+        {
+          id: undefined,
+          windowId: 100,
+          incognito: false,
+          url: `${origin}/local-cli`,
+        },
+        tab(2, `${origin}/local-cli#enable`),
+      ],
+      origin,
+    ),
+    returnTo(2, null),
+  );
+
+  // An account connection in progress keeps its place ahead of local setup.
+  const localCli = tab(9, `${origin}/local-cli`);
+  assert.deepEqual(
+    installLanding([localCli, tab(1, `${connect}?return=%2Fsetup`)], origin),
+    returnTo(1, null),
+  );
+  assert.deepEqual(
+    installLanding([localCli, tab(2, `${origin}/setup`)], origin),
+    returnTo(2, connect),
+  );
+  assert.deepEqual(
+    installLanding(
+      [localCli, tab(3, `${origin}/authorize?client_id=app`)],
+      origin,
+    ),
+    returnTo(3, `${connect}?return=%2Fauthorize%3Fclient_id%3Dapp`),
+  );
+  // A sign-in redirect stands for the authorization it returns to.
+  assert.deepEqual(
+    installLanding(
+      [
+        tab(
+          4,
+          `${origin}/signin?return=${encodeURIComponent('/authorize?client_id=app')}`,
+        ),
+      ],
+      origin,
+    ),
+    returnTo(4, `${connect}?return=%2Fauthorize%3Fclient_id%3Dapp`),
+  );
+  // Connect wins over a setup tab, and a tab Chrome cannot address opens a new one.
+  assert.deepEqual(
+    installLanding([tab(5, `${origin}/setup`), tab(6, connect)], origin),
+    returnTo(6, null),
+  );
+  assert.deepEqual(
+    installLanding(
+      [
+        {
+          id: undefined,
+          windowId: 100,
+          incognito: false,
+          url: `${origin}/setup`,
+        },
+      ],
+      origin,
+    ),
+    { kind: 'open', url: connect },
+  );
 });
