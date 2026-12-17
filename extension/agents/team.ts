@@ -72,8 +72,7 @@ export function displayAgent(
         label.startsWith(`${host.toLowerCase()} `) &&
         !agentHostSchema.options.some(
           (other) =>
-            other.length > host.length &&
-            label.startsWith(`${other.toLowerCase()} `),
+            other.length > host.length && label.startsWith(other.toLowerCase()),
         );
       name = repeatsHost
         ? host + display.slice(host.length)
@@ -161,7 +160,7 @@ export type ListSort = 'newest' | 'oldest';
 
 /** Who produced an observation in a root's combined activity. */
 export interface Source {
-  readonly assignment?: string;
+  readonly label?: string;
   readonly name: string;
   readonly agent: AgentDisplay;
 }
@@ -524,14 +523,8 @@ export function sourceOf(
   const worker = chats.get(thread);
   if (worker !== undefined && rootOf(worker) === root.id) {
     const agent = displayAgent(worker.agent, worker.host ?? null);
-    return {
-      assignment: worker.task,
-      name: workerLabel(
-        worker,
-        distinctText(worker.task, root.task) ?? agent.name,
-      ),
-      agent,
-    };
+    const label = distinctText(worker.task, root.task) ?? agent.name;
+    return { name: workerLabel(worker, label), label, agent };
   }
   return { name: 'A worker not loaded here', agent: displayAgent(null, null) };
 }
@@ -564,11 +557,7 @@ export function leadActivity(
   const source = imageSource(member.chat, chats);
   return [
     familyNow(member, chats),
-    distinctText(
-      member.where,
-      member.chat.task,
-      source?.assignment ?? source?.name,
-    ),
+    distinctText(member.where, member.chat.task, source?.label ?? source?.name),
     source === null ||
     member.chat.activityThread === member.chat.latestImage?.thread
       ? ''

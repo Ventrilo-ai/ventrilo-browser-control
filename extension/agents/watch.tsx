@@ -312,16 +312,16 @@ export function WatchView({
   const subAgents = (family?.agents ?? [])
     .filter((agent) => !isMainAgent(agent))
     .map((agent) => agent.chat.id);
-  // Once the steps have loaded, a page nobody has picked on opens where
-  // `openingAgent` says, and stays there until the person picks.
-  if (picked === null && !steps.loading) {
+  // A visible request settles selection immediately. Otherwise wait for
+  // successful history, including a retry, before choosing a stream.
+  if (picked === null) {
     const opening = openingAgent(
-      steps.frames,
+      steps.loading || steps.error !== null ? null : steps.frames,
       chat.id,
       subAgents,
       member.helpRequest !== null,
     );
-    setPicked(opening);
+    if (opening !== null) setPicked(opening);
   }
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSettings, setStudioSettings] = useState<TimelapseSettings>(
