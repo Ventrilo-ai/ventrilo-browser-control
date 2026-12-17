@@ -531,14 +531,22 @@ export async function runPageScheduler(
         throw new Error('A resize entry has no observed box.');
       return `${String(size.inlineSize)},${String(size.blockSize)}`;
     }
+    function releaseResizes(): void {
+      for (const observer of liveObservers()) {
+        const record = recordFor(observer);
+        if (record.needsRefresh) refreshNative(observer);
+        clearResizeTracking(observer);
+      }
+      registry.length = 0;
+    }
     function exhaust(reason: string): void {
       if (exhausted !== null) return;
       exhausted = reason;
       queuedResizes = [];
+      releaseResizes();
       releaseIntersections();
     }
     function refreshNative(observer: PageResizeObserver): void {
-      if (retired || exhausted !== null) return;
       const record = recordFor(observer);
       record.native.disconnect();
       record.generation++;
@@ -562,8 +570,10 @@ export async function runPageScheduler(
       awaitedImages.clear();
       if (hidden) return;
       // Renew only observers whose native state diverged while hidden.
-      for (const observer of liveObservers()) {
-        if (recordFor(observer).needsRefresh) refreshNative(observer);
+      if (exhausted === null) {
+        for (const observer of liveObservers()) {
+          if (recordFor(observer).needsRefresh) refreshNative(observer);
+        }
       }
       for (const observer of liveIntersectionObservers())
         handOffIntersections(observer);
@@ -600,7 +610,6 @@ export async function runPageScheduler(
         if (fresh === null) continue;
         observation.last = fresh.key;
         observation.dedupe = true;
-        record.needsRefresh = true;
         current.push(fresh.entry);
       }
       if (current.length > 0) record.callback.call(observer, current, observer);
@@ -621,14 +630,13 @@ export async function runPageScheduler(
         return;
       }
       if (isDocumentHidden()) {
+        record.needsRefresh = true;
         if (stacked) deliverStacked(observer, record, entries);
-        else record.needsRefresh = true;
         return;
       }
       if (hidden) {
-        const hadDivergence = record.needsRefresh;
         synchronizeVisibility();
-        if (hadDivergence) return;
+        if (generation !== record.generation) return;
       }
       const changed: ResizeObserverEntry[] = [];
       for (const entry of entries) {
@@ -2003,6 +2011,7 @@ export async function runPageScheduler(
           const observer = reference.deref();
           if (observer === undefined) continue;
           const record = recordFor(observer);
+          if (record.needsRefresh) refreshNative(observer);
           untrackResizeTargets(record);
           record.registered = false;
         } catch (cause) {

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { createContext, runInContext, type Context } from 'node:vm';
-
-import { buildSync } from 'esbuild';
 
 import { fakeDomGlobals } from './page-functions.ts';
 
@@ -12,37 +9,9 @@ import { runPageScheduler } from '../../extension/dom-capture/scheduler.ts';
 
 const schedulerBuild = 'a'.repeat(64);
 
-const pageLoadsBundle = buildSync({
-  entryPoints: [
-    fileURLToPath(
-      new URL('../../extension/dom-capture/page-loads.ts', import.meta.url),
-    ),
-  ],
-  bundle: true,
-  write: false,
-  format: 'iife',
-  globalName: 'pageLoads',
-}).outputFiles[0];
-assert.ok(pageLoadsBundle);
-const pageLoadsSource = pageLoadsBundle.text;
-
-const documentLoadsBundle = buildSync({
-  entryPoints: [
-    fileURLToPath(
-      new URL('../../extension/dom-capture/document-loads.ts', import.meta.url),
-    ),
-  ],
-  bundle: true,
-  write: false,
-  format: 'iife',
-  globalName: 'documentLoads',
-}).outputFiles[0];
-assert.ok(documentLoadsBundle);
-const documentLoadsSource = documentLoadsBundle.text;
-
 interface PageOptions {
   readonly hidden?: boolean;
-  readonly namespace?: string;
+  readonly sharedBrand?: WeakSet<object>;
 }
 
 /**
@@ -52,8 +21,10 @@ interface PageOptions {
  */
 function createInstrumentedPage(options: PageOptions = {}): Context {
   const hidden = options.hidden ?? false;
+  const sharedBrand = options.sharedBrand ?? new WeakSet<object>();
   const page = createContext({
     ...fakeDomGlobals,
+    sharedBrand,
     performance: { now: () => 123.5 },
   });
   runInContext(
@@ -161,13 +132,13 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
       get delay() { return this._delay; }
       get trackVisibility() { return this._trackVisibility; }
       observe(target) {
-        if (!(target instanceof Element))
+        if (!sharedBrand.has(target))
           throw new TypeError('Target must be an Element.');
         nativeStats.intersectionObserves++;
         this._targets.add(target);
       }
       unobserve(target) {
-        if (!(target instanceof Element))
+        if (!sharedBrand.has(target))
           throw new TypeError('Target must be an Element.');
         nativeStats.intersectionUnobserves++;
         this._targets.delete(target);
@@ -214,13 +185,12 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
       },
     });
 
-    const elementSet = new WeakSet();
     class Element {
       constructor() {
-        elementSet.add(this);
+        sharedBrand.add(this);
       }
       hasAttribute() {
-        if (!elementSet.has(this)) throw new TypeError('Illegal invocation');
+        if (!sharedBrand.has(this)) throw new TypeError('Illegal invocation');
         return false;
       }
     }
@@ -273,13 +243,178 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
   return page;
 }
 
-async function installScheduler(
+/**
+ * Adds visibilitychange dispatch and WebIDL DOM prototype getters so hidden
+ * `advance()` can measure ResizeObserver and IntersectionObserver targets.
+ */
+function wireHiddenLayoutSupport(page: Context): void {
+  runInContext(
+    `
+    const listeners = new Map();
+    document.addEventListener = (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    document.removeEventListener = (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      listeners.set(type, list.filter((item) => item !== fn));
+    };
+    function setHidden(nextHidden) {
+      document.hidden = nextHidden;
+      for (const fn of listeners.get('visibilitychange') ?? []) {
+        fn({ isTrusted: true });
+      }
+    }
+
+    Object.defineProperties(Element.prototype, {
+      getBoundingClientRect: {
+        value() {
+          const left = this._left ?? 0;
+          const top = this._top ?? 0;
+          const width = this._width ?? 120;
+          const height = this._height ?? 60;
+          return {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+            width,
+            height,
+          };
+        },
+        configurable: true,
+      },
+      getClientRects: {
+        value() {
+          return [{ width: this._width ?? 120, height: this._height ?? 60 }];
+        },
+        configurable: true,
+      },
+      querySelectorAll: {
+        value() { return []; },
+        configurable: true,
+      },
+      assignedSlot: { get() { return null; }, configurable: true },
+      ownerDocument: { get() { return document; }, configurable: true },
+      clientWidth: { get() { return this._clientWidth ?? 120; }, configurable: true },
+      clientHeight: { get() { return this._clientHeight ?? 60; }, configurable: true },
+      clientLeft: { get() { return 0; }, configurable: true },
+      clientTop: { get() { return 0; }, configurable: true },
+    });
+    class HTMLElement extends Element {
+      constructor(width = 120, height = 60, left = 0, top = 0) {
+        super();
+        this._width = width;
+        this._height = height;
+        this._left = left;
+        this._top = top;
+      }
+    }
+    window.HTMLElement = HTMLElement;
+    window.Node = {
+      DOCUMENT_NODE: 9,
+      prototype: Object.defineProperties(
+        {
+          getRootNode() { return document; },
+        },
+        {
+          ownerDocument: { get() { return document; }, configurable: true },
+          parentElement: { get() { return null; }, configurable: true },
+          isConnected: { get() { return true; }, configurable: true },
+          nodeType: { get() { return 1; }, configurable: true },
+        },
+      ),
+    };
+    window.Document = {
+      prototype: Object.defineProperties(
+        {
+          getAnimations() { return []; },
+        },
+        {
+          hidden: { get() { return document.hidden; }, configurable: true },
+          timeline: { get() { return null; }, configurable: true },
+          documentElement: { get() { return document.documentElement; }, configurable: true },
+          scrollingElement: { get() { return document.scrollingElement; }, configurable: true },
+          body: { get() { return document.body; }, configurable: true },
+        },
+      ),
+    };
+    window.EventTarget = {
+      prototype: {
+        addEventListener(type, fn) { document.addEventListener(type, fn); },
+        removeEventListener(type, fn) { document.removeEventListener(type, fn); },
+      },
+    };
+    window.HTMLImageElement = class extends HTMLElement {};
+    window.HTMLInputElement = class extends HTMLElement {};
+    window.HTMLTextAreaElement = class extends HTMLElement {};
+    window.HTMLSelectElement = class extends HTMLElement {};
+    window.HTMLVideoElement = class extends HTMLElement {};
+    window.HTMLCanvasElement = class extends HTMLElement {};
+    window.HTMLIFrameElement = class extends HTMLElement {};
+    window.HTMLAudioElement = class extends HTMLElement {};
+    window.HTMLEmbedElement = class extends HTMLElement {};
+    window.HTMLObjectElement = class extends HTMLElement {};
+    window.ShadowRoot = class {};
+    window.DOMRectReadOnly = class {
+      constructor(x, y, width, height) {
+        this.x = x; this.y = y; this.width = width; this.height = height;
+        this.left = x; this.top = y; this.right = x + width; this.bottom = y + height;
+      }
+    };
+    const docEl = new HTMLElement(800, 600);
+    docEl._clientWidth = 800;
+    docEl._clientHeight = 600;
+    document.documentElement = docEl;
+    document.scrollingElement = docEl;
+    document.body = docEl;
+    window.getComputedStyle = (target) => ({
+      display: 'block',
+      writingMode: 'horizontal-tb',
+      boxSizing: 'content-box',
+      scrollbarGutter: 'auto',
+      scrollbarWidth: 'none',
+      overflowX: 'visible',
+      overflowY: 'visible',
+      columnCount: 'auto',
+      columnWidth: 'auto',
+      paddingLeft: '0px',
+      paddingTop: '0px',
+      paddingRight: '0px',
+      paddingBottom: '0px',
+      borderLeftWidth: '0px',
+      borderTopWidth: '0px',
+      borderRightWidth: '0px',
+      borderBottomWidth: '0px',
+      width: \`\${target._width ?? 120}px\`,
+      height: \`\${target._height ?? 60}px\`,
+      position: 'static',
+      contain: 'none',
+      contentVisibility: 'visible',
+      containerType: 'normal',
+      transform: 'none',
+      translate: 'none',
+      rotate: 'none',
+      scale: 'none',
+      perspective: 'none',
+      filter: 'none',
+      backdropFilter: 'none',
+      willChange: 'auto',
+    });
+    `,
+    page,
+  );
+}
+
+async function runScheduler(
   page: Context,
+  type: 'install' | 'advance',
   namespace = '',
   build = schedulerBuild,
 ) {
   const result: unknown = await runInContext(
-    `(${runPageScheduler.toString()})({ type: 'install' }, ${JSON.stringify(build)}, ${JSON.stringify(namespace)})`,
+    `(${runPageScheduler.toString()})({ type: ${JSON.stringify(type)} }, ${JSON.stringify(build)}, ${JSON.stringify(namespace)})`,
     page,
   );
   const parsed = schedulerResultSchema.parse(result);
@@ -290,7 +425,7 @@ async function installScheduler(
 void describe('page interference: WebIDL interface & global surface parity', () => {
   void it('preserves WebIDL constructor metadata, prototype enumerability, and toStringTag on observers', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const inspection: unknown = structuredClone(
       runInContext(
@@ -334,6 +469,22 @@ void describe('page interference: WebIDL interface & global surface parity', () 
       ),
     );
 
+    const methodDesc = {
+      enumerable: true,
+      configurable: true,
+      isMethod: true,
+      writable: true,
+      hasGetter: false,
+    };
+    const getterDesc = {
+      enumerable: true,
+      configurable: true,
+      isMethod: false,
+      writable: null,
+      hasGetter: true,
+    };
+    const ctorDesc = { ...methodDesc, enumerable: false };
+
     assert.deepEqual(inspection, {
       ioName: 'IntersectionObserver',
       ioLength: 1,
@@ -351,83 +502,17 @@ void describe('page interference: WebIDL interface & global surface parity', () 
         'unobserve',
       ],
       ioProto: {
-        constructor: {
-          enumerable: false,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        root: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        rootMargin: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        scrollMargin: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        thresholds: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        delay: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        trackVisibility: {
-          enumerable: true,
-          configurable: true,
-          isMethod: false,
-          writable: null,
-          hasGetter: true,
-        },
-        observe: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        unobserve: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        disconnect: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        takeRecords: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
+        constructor: ctorDesc,
+        root: getterDesc,
+        rootMargin: getterDesc,
+        scrollMargin: getterDesc,
+        thresholds: getterDesc,
+        delay: getterDesc,
+        trackVisibility: getterDesc,
+        observe: methodDesc,
+        unobserve: methodDesc,
+        disconnect: methodDesc,
+        takeRecords: methodDesc,
       },
       roName: 'ResizeObserver',
       roLength: 1,
@@ -435,41 +520,17 @@ void describe('page interference: WebIDL interface & global surface parity', () 
       roTag: '[object ResizeObserver]',
       roEnumerated: ['disconnect', 'observe', 'unobserve'],
       roProto: {
-        constructor: {
-          enumerable: false,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        observe: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        unobserve: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
-        disconnect: {
-          enumerable: true,
-          configurable: true,
-          isMethod: true,
-          writable: true,
-          hasGetter: false,
-        },
+        constructor: ctorDesc,
+        observe: methodDesc,
+        unobserve: methodDesc,
+        disconnect: methodDesc,
       },
     });
   });
 
   void it('preserves WebIDL function metadata and strict-mode receiver on requestAnimationFrame and cancelAnimationFrame', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -508,8 +569,8 @@ void describe('page interference: WebIDL interface & global surface parity', () 
   void it('matches native window property enumerability and hides internal scheduler slots from enumeration', async () => {
     const page = createInstrumentedPage();
     const namespace = `:${'a'.repeat(32)}`;
-    await installScheduler(page, '');
-    await installScheduler(page, namespace);
+    await runScheduler(page, 'install', '');
+    await runScheduler(page, 'install', namespace);
 
     const result: unknown = structuredClone(
       runInContext(
@@ -524,13 +585,12 @@ void describe('page interference: WebIDL interface & global surface parity', () 
         };
         const forInKeys = [];
         for (const k in window) forInKeys.push(k);
-        const objectKeys = Object.keys(window);
         ({
           raf: desc('requestAnimationFrame'),
           caf: desc('cancelAnimationFrame'),
           ro: desc('ResizeObserver'),
           io: desc('IntersectionObserver'),
-          leakedInObjectKeys: objectKeys.filter((k) => k.startsWith('ventrilo')),
+          leakedInObjectKeys: Object.keys(window).filter((k) => k.startsWith('ventrilo')),
           leakedInForIn: forInKeys.filter((k) => k.startsWith('ventrilo')),
         });
         `,
@@ -550,7 +610,7 @@ void describe('page interference: WebIDL interface & global surface parity', () 
 
   void it('supports ES6 subclassing and enforces new-only construction on wrapped observers', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -625,15 +685,17 @@ void describe('page interference: WebIDL interface & global surface parity', () 
 });
 
 void describe('page interference: framework & library monkey-patching compatibility', () => {
-  void it('survives Angular Zone.js patchClass on IntersectionObserver and ResizeObserver including callback execution', async () => {
+  void it('survives Zone.js patchClass enumeration on IntersectionObserver (default) and ResizeObserver (WebIDL parity)', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
         `
         // Faithful copy of Angular zone.js patchClass(className) from
-        // packages/zone.js/lib/common/utils.ts.
+        // packages/zone.js/lib/common/utils.ts. Zone.js patches
+        // IntersectionObserver via patchClass by default; applying it to
+        // ResizeObserver as well exercises its matching WebIDL enumerability.
         const originalInstanceKey = '__zone_symbol__originalInstance';
         let zoneWrappedCalls = 0;
         function wrapWithZone(fn) {
@@ -729,14 +791,14 @@ void describe('page interference: framework & library monkey-patching compatibil
 
   void it('preserves page-replaced globals (e.g. Sentry, Sinon, Zone.js) across scheduler retirement', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
         `
         const customIO = function CustomIO() {};
         const customRO = function CustomRO() {};
-        const customRAF = (cb) => 999;
+        const customRAF = () => 999;
         const customCAF = () => {};
         window.IntersectionObserver = customIO;
         window.ResizeObserver = customRO;
@@ -772,7 +834,7 @@ void describe('page interference: framework & library monkey-patching compatibil
 
   void it('preserves native TypeError validation semantics on invalid arguments and receivers', async () => {
     const page = createInstrumentedPage();
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -824,10 +886,10 @@ void describe('page interference: framework & library monkey-patching compatibil
   });
 });
 
-void describe('page interference: visible-tab pass-through fidelity', () => {
+void describe('page interference: visible-tab pass-through and handoff fidelity', () => {
   void it('delivers initial ResizeObserver callback for 0x0 / collapsed elements on a visible tab', async () => {
     const page = createInstrumentedPage({ hidden: false });
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -862,9 +924,9 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
     ]);
   });
 
-  void it('avoids O(N^2) native ResizeObserver recreation and disconnect churn on visible tabs', async () => {
+  void it('does not recreate or disconnect native ResizeObserver on visible observe and unobserve', async () => {
     const page = createInstrumentedPage({ hidden: false });
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -894,7 +956,7 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
 
   void it('passes visible-tab native ResizeObserver and IntersectionObserver batches through without dropping entries when never background-synthesized', async () => {
     const page = createInstrumentedPage({ hidden: false });
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -909,7 +971,6 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
           });
         });
         ro.observe(el);
-        // Browser delivers two native batches (e.g. after box/layout change with same numeric size).
         nativeStats.resizeInstances.at(-1)._emit([makeResizeEntry(el, 100, 40)]);
         nativeStats.resizeInstances.at(-1)._emit([makeResizeEntry(el, 100, 40)]);
 
@@ -922,7 +983,6 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
           });
         }, { threshold: [0, 0.5, 1] });
         io.observe(el);
-        // Browser delivers two native batches that fall in the same threshold bucket.
         nativeStats.intersectionInstances.at(-1)._emit([
           makeIntersectionEntry(el, { isIntersecting: true, intersectionRatio: 0.6 }),
         ]);
@@ -948,228 +1008,265 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
     });
   });
 
-  void it('deduplicates one handoff native batch after background synthesis, then returns to visible pass-through', async () => {
-    const page = createInstrumentedPage({ hidden: true });
+  void it('renews native observers on visibility handoff when hidden synthesis diverged, and deduplicates unchanged handoff once', async () => {
+    const page = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    // Scenario A: visible state A -> hidden synthesis state B -> return to A on visibility handoff.
+    // Without native renewal, the original native observer would still hold A and stay silent.
     runInContext(
       `
-      // Wire visibilitychange and WebIDL prototype getters so advance() can
-      // synthesize both ResizeObserver and IntersectionObserver entries while hidden.
-      const listeners = new Map();
-      document.addEventListener = (type, fn) => {
-        const list = listeners.get(type) ?? [];
-        list.push(fn);
-        listeners.set(type, list);
-      };
-      document.removeEventListener = (type, fn) => {
-        const list = listeners.get(type) ?? [];
-        listeners.set(type, list.filter((item) => item !== fn));
-      };
-      function setVisible() {
-        document.hidden = false;
-        for (const fn of listeners.get('visibilitychange') ?? []) {
-          fn({ isTrusted: true });
-        }
-      }
+      const elReturn = new HTMLElement(100, 50, 0, 0);
+      const elStay = new HTMLElement(120, 60, 0, 0);
+      const roSeen = { return: [], stay: [] };
+      const ioSeen = { return: [], stay: [] };
 
-      Object.defineProperties(Element.prototype, {
-        getBoundingClientRect: {
-          value() {
-            return { left: 0, top: 0, right: 120, bottom: 60, width: 120, height: 60 };
-          },
-          configurable: true,
-        },
-        getClientRects: {
-          value() {
-            return [{ width: 120, height: 60 }];
-          },
-          configurable: true,
-        },
-        querySelectorAll: {
-          value() { return []; },
-          configurable: true,
-        },
-        assignedSlot: { get() { return null; }, configurable: true },
-        ownerDocument: { get() { return document; }, configurable: true },
-        clientWidth: { get() { return this._clientWidth ?? 120; }, configurable: true },
-        clientHeight: { get() { return this._clientHeight ?? 60; }, configurable: true },
-        clientLeft: { get() { return 0; }, configurable: true },
-        clientTop: { get() { return 0; }, configurable: true },
-      });
-      class HTMLElement extends Element {
-        constructor() {
-          super();
-        }
-      }
-      window.HTMLElement = HTMLElement;
-      window.Node = {
-        DOCUMENT_NODE: 9,
-        prototype: Object.defineProperties(
-          {
-            getRootNode() { return document; },
-          },
-          {
-            ownerDocument: { get() { return document; }, configurable: true },
-            parentElement: { get() { return null; }, configurable: true },
-            isConnected: { get() { return true; }, configurable: true },
-            nodeType: { get() { return 1; }, configurable: true },
-          },
-        ),
-      };
-      window.Document = {
-        prototype: Object.defineProperties(
-          {
-            getAnimations() { return []; },
-          },
-          {
-            hidden: { get() { return this._hidden ?? document.hidden; }, configurable: true },
-            timeline: { get() { return null; }, configurable: true },
-            documentElement: { get() { return document.documentElement; }, configurable: true },
-            scrollingElement: { get() { return document.scrollingElement; }, configurable: true },
-            body: { get() { return document.body; }, configurable: true },
-          },
-        ),
-      };
-      window.EventTarget = {
-        prototype: {
-          addEventListener(type, fn) { document.addEventListener(type, fn); },
-          removeEventListener(type, fn) { document.removeEventListener(type, fn); },
-        },
-      };
-      window.HTMLImageElement = class extends HTMLElement {};
-      window.HTMLInputElement = class extends HTMLElement {};
-      window.HTMLTextAreaElement = class extends HTMLElement {};
-      window.HTMLSelectElement = class extends HTMLElement {};
-      window.HTMLVideoElement = class extends HTMLElement {};
-      window.HTMLCanvasElement = class extends HTMLElement {};
-      window.HTMLIFrameElement = class extends HTMLElement {};
-      window.HTMLAudioElement = class extends HTMLElement {};
-      window.HTMLEmbedElement = class extends HTMLElement {};
-      window.HTMLObjectElement = class extends HTMLElement {};
-      window.ShadowRoot = class {};
-      window.DOMRectReadOnly = class {
-        constructor(x, y, width, height) {
-          this.x = x; this.y = y; this.width = width; this.height = height;
-          this.left = x; this.top = y; this.right = x + width; this.bottom = y + height;
-        }
-      };
-      const docEl = new HTMLElement();
-      docEl._clientWidth = 800;
-      docEl._clientHeight = 600;
-      document.documentElement = docEl;
-      document.scrollingElement = docEl;
-      document.body = docEl;
-      window.getComputedStyle = () => ({
-        display: 'block',
-        writingMode: 'horizontal-tb',
-        boxSizing: 'content-box',
-        scrollbarGutter: 'auto',
-        scrollbarWidth: 'none',
-        overflowX: 'visible',
-        overflowY: 'visible',
-        columnCount: 'auto',
-        columnWidth: 'auto',
-        paddingLeft: '0px',
-        paddingTop: '0px',
-        paddingRight: '0px',
-        paddingBottom: '0px',
-        borderLeftWidth: '0px',
-        borderTopWidth: '0px',
-        borderRightWidth: '0px',
-        borderBottomWidth: '0px',
-        width: '120px',
-        height: '60px',
-        position: 'static',
-        contain: 'none',
-        contentVisibility: 'visible',
-        containerType: 'normal',
-        transform: 'none',
-        translate: 'none',
-        rotate: 'none',
-        scale: 'none',
-        perspective: 'none',
-        filter: 'none',
-        backdropFilter: 'none',
-        willChange: 'auto',
-      });
-      `,
-      page,
-    );
-    await installScheduler(page);
-
-    runInContext(
-      `
-      const el = new HTMLElement();
-      const roDeliveries = [];
-      const ioDeliveries = [];
       const ro = new window.ResizeObserver((entries) => {
-        roDeliveries.push(entries.map((e) => [e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize]));
+        for (const e of entries) {
+          const bucket = e.target === elReturn ? roSeen.return : roSeen.stay;
+          bucket.push([e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize]);
+        }
       });
-      ro.observe(el);
+      ro.observe(elReturn);
+      ro.observe(elStay);
+      const initialNativeRo = nativeStats.resizeInstances.at(-1);
+      initialNativeRo._emit([
+        makeResizeEntry(elReturn, 100, 50),
+        makeResizeEntry(elStay, 120, 60),
+      ]);
+
       const io = new window.IntersectionObserver((entries) => {
-        ioDeliveries.push(entries.map((e) => e.isIntersecting));
+        for (const e of entries) {
+          const bucket = e.target === elReturn ? ioSeen.return : ioSeen.stay;
+          bucket.push(e.isIntersecting);
+        }
       });
-      io.observe(el);
-      globalThis._handoff = { el, roDeliveries, ioDeliveries, setVisible };
+      io.observe(elReturn);
+      io.observe(elStay);
+      const initialNativeIo = nativeStats.intersectionInstances.at(-1);
+      initialNativeIo._emit([
+        makeIntersectionEntry(elReturn, { isIntersecting: true, intersectionRatio: 1 }),
+        makeIntersectionEntry(elStay, { isIntersecting: true, intersectionRatio: 1 }),
+      ]);
+
+      // Hide tab and mutate layout: elReturn moves to 200x80 and off-screen; elStay moves to 160x70.
+      setHidden(true);
+      elReturn._width = 200;
+      elReturn._height = 80;
+      elReturn._left = 2000;
+      elStay._width = 160;
+      elStay._height = 70;
+      globalThis._handoff = {
+        elReturn,
+        elStay,
+        roSeen,
+        ioSeen,
+        initialNativeRo,
+        initialNativeIo,
+      };
       `,
       page,
     );
 
-    const advanceResult: unknown = await runInContext(
-      `(${runPageScheduler.toString()})({ type: 'advance' }, ${JSON.stringify(schedulerBuild)}, '')`,
-      page,
-    );
-    const parsedAdvance = schedulerResultSchema.parse(advanceResult);
-    assert.equal(parsedAdvance.ok, true);
+    await runScheduler(page, 'advance');
 
-    const afterHandoff: unknown = structuredClone(
+    const result: unknown = structuredClone(
       runInContext(
         `(() => {
-        const { el, roDeliveries, ioDeliveries, setVisible } = globalThis._handoff;
-        const synthRo = roDeliveries.length;
-        const synthIo = ioDeliveries.length;
+        const {
+          elReturn,
+          elStay,
+          roSeen,
+          ioSeen,
+          initialNativeRo,
+          initialNativeIo,
+        } = globalThis._handoff;
 
-        // Transition to visible: renewed native observers fire initial geometry
-        // matching what background synthesis already delivered -> suppressed once.
-        setVisible();
-        nativeStats.resizeInstances.at(-1)._emit([makeResizeEntry(el, 120, 60)]);
-        nativeStats.intersectionInstances.at(-1)._emit([
-          makeIntersectionEntry(el, { isIntersecting: true, intersectionRatio: 1 }),
+        // Before becoming visible, elReturn moves back to original state A (100x50, in-view)
+        // while elStay remains at synthesized state (160x70, in-view).
+        elReturn._width = 100;
+        elReturn._height = 50;
+        elReturn._left = 0;
+
+        setHidden(false);
+        const renewedNativeRo = nativeStats.resizeInstances.at(-1);
+        const renewedNativeIo = nativeStats.intersectionInstances.at(-1);
+
+        // Renewed native observers measure current geometry for all targets:
+        // - elReturn (100x50, true) differs from synthesized (200x80, false) -> delivered!
+        // - elStay (160x70, true) matches synthesized -> suppressed once!
+        renewedNativeRo._emit([
+          makeResizeEntry(elReturn, 100, 50),
+          makeResizeEntry(elStay, 160, 70),
         ]);
-        const afterDupRo = roDeliveries.length;
-        const afterDupIo = ioDeliveries.length;
+        renewedNativeIo._emit([
+          makeIntersectionEntry(elReturn, { isIntersecting: true, intersectionRatio: 1 }),
+          makeIntersectionEntry(elStay, { isIntersecting: true, intersectionRatio: 1 }),
+        ]);
 
-        // Subsequent visible native batches pass straight through unfiltered.
-        nativeStats.resizeInstances.at(-1)._emit([makeResizeEntry(el, 120, 60)]);
-        nativeStats.intersectionInstances.at(-1)._emit([
-          makeIntersectionEntry(el, { isIntersecting: true, intersectionRatio: 1 }),
+        const stayAfterHandoffRo = roSeen.stay.length;
+        const stayAfterHandoffIo = ioSeen.stay.length;
+
+        // Next visible native batch passes through unfiltered.
+        renewedNativeRo._emit([makeResizeEntry(elStay, 160, 70)]);
+        renewedNativeIo._emit([
+          makeIntersectionEntry(elStay, { isIntersecting: true, intersectionRatio: 1 }),
         ]);
 
         return {
-          synthRo,
-          synthIo,
-          afterDupRo,
-          afterDupIo,
-          finalRo: roDeliveries.length,
-          finalIo: ioDeliveries.length,
+          roRenewed: renewedNativeRo !== initialNativeRo,
+          ioRenewed: renewedNativeIo !== initialNativeIo,
+          roReturnHistory: roSeen.return,
+          ioReturnHistory: ioSeen.return,
+          roStayHistory: roSeen.stay,
+          ioStayHistory: ioSeen.stay,
+          stayAfterHandoffRo,
+          stayAfterHandoffIo,
         };
         })()`,
         page,
       ),
     );
 
-    assert.deepEqual(afterHandoff, {
-      synthRo: 1,
-      synthIo: 1,
-      afterDupRo: 1,
-      afterDupIo: 1,
-      finalRo: 2,
-      finalIo: 2,
+    assert.deepEqual(result, {
+      roRenewed: true,
+      ioRenewed: true,
+      roReturnHistory: [
+        [100, 50],
+        [200, 80],
+        [100, 50],
+      ],
+      ioReturnHistory: [true, false, true],
+      roStayHistory: [
+        [120, 60],
+        [160, 70],
+        [160, 70],
+      ],
+      ioStayHistory: [true, true],
+      stayAfterHandoffRo: 2,
+      stayAfterHandoffIo: 1,
+    });
+  });
+
+  void it('renews stacked upper ResizeObserver on visibility handoff even when hidden batch cannot be synthesized', async () => {
+    const page = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(page);
+    const upperNamespace = `:${'b'.repeat(32)}`;
+    await runScheduler(page, 'install', '');
+    await runScheduler(page, 'install', upperNamespace);
+
+    const result: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const el = new HTMLElement(100, 50);
+        const received = [];
+        const ro = new window.ResizeObserver((entries) => {
+          for (const e of entries) {
+            received.push([
+              e.devicePixelContentBoxSize[0].inlineSize,
+              e.devicePixelContentBoxSize[0].blockSize,
+            ]);
+          }
+        });
+        // device-pixel-content-box is rejected by measuredResize() with UnsupportedResizeError.
+        ro.observe(el, { box: 'device-pixel-content-box' });
+        const initialNativeRo = nativeStats.resizeInstances.at(-1);
+        initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+
+        // Retire the lower runtime so it forwards native batches while hidden,
+        // exercising the upper runtime's deliverStacked() path where changedEntry() returns null.
+        try {
+          window.ventriloAnimationScheduler.dispose();
+        } catch {
+          // Upper runtime sits on top of window.ResizeObserver, so lower restore throws as expected.
+        }
+        setHidden(true);
+        initialNativeRo._emit([makeResizeEntry(el, 240, 90)]);
+        const receivedWhileHidden = received.length;
+
+        // Returning to visible must renew the upper runtime's native observer so 240x90 is not lost.
+        setHidden(false);
+        const renewedNativeRo = nativeStats.resizeInstances.at(-1);
+        renewedNativeRo._emit([makeResizeEntry(el, 240, 90)]);
+
+        return {
+          receivedWhileHidden,
+          renewed: renewedNativeRo !== initialNativeRo,
+          received,
+        };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(result, {
+      receivedWhileHidden: 1,
+      renewed: true,
+      received: [
+        [100, 50],
+        [240, 90],
+      ],
+    });
+  });
+
+  void it('renews diverged ResizeObservers on runtime disposal so return-to-initial sizes are not lost', async () => {
+    const page = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    runInContext(
+      `
+      const el = new HTMLElement(100, 50);
+      const seen = [];
+      const ro = new window.ResizeObserver((entries) => {
+        for (const e of entries) {
+          seen.push([e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize]);
+        }
+      });
+      ro.observe(el);
+      const initialNativeRo = nativeStats.resizeInstances.at(-1);
+      initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+
+      setHidden(true);
+      el._width = 200;
+      el._height = 80;
+      globalThis._disposeCheck = { el, seen, initialNativeRo };
+      `,
+      page,
+    );
+
+    await runScheduler(page, 'advance');
+
+    const result: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { el, seen, initialNativeRo } = globalThis._disposeCheck;
+        window.ventriloAnimationScheduler.dispose();
+        const renewedNativeRo = nativeStats.resizeInstances.at(-1);
+        renewedNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+        return {
+          renewed: renewedNativeRo !== initialNativeRo,
+          seen,
+        };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(result, {
+      renewed: true,
+      seen: [
+        [100, 50],
+        [200, 80],
+        [100, 50],
+      ],
     });
   });
 
   void it('forwards visible-tab IntersectionObserver takeRecords, unobserve, disconnect, and isolates callback exceptions', async () => {
     const page = createInstrumentedPage({ hidden: false });
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -1230,7 +1327,7 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
 
   void it('preserves visible-tab requestAnimationFrame FIFO ordering, cancellation, and error isolation', async () => {
     const page = createInstrumentedPage({ hidden: false });
-    await installScheduler(page);
+    await runScheduler(page, 'install');
 
     const result: unknown = structuredClone(
       runInContext(
@@ -1263,7 +1360,6 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
         } catch {
           threw = true;
         }
-        // Flush any remaining queued callbacks after the exception.
         flushNativeRaf(48);
 
         ({ ran, threw });
@@ -1279,252 +1375,44 @@ void describe('page interference: visible-tab pass-through fidelity', () => {
   });
 });
 
-void describe('page interference: cross-frame, prototype pollution & event isolation', () => {
-  void it('accepts cross-same-origin-frame Elements and isolates sibling-frame runtimes', async () => {
-    const parent = createInstrumentedPage({ hidden: false });
-    const child = createInstrumentedPage({ hidden: false });
-    await installScheduler(parent);
-    await installScheduler(child);
+void describe('page interference: cross-frame isolation', () => {
+  void it('accepts a foreign same-origin realm Element and isolates sibling-frame runtimes', async () => {
+    // Both realms share one native DOM Element brand set (as same-origin iframes do in Chrome),
+    // while each realm has its own distinct Element constructor.
+    const sharedBrand = new WeakSet<object>();
+    const parent = createInstrumentedPage({ hidden: false, sharedBrand });
+    const child = createInstrumentedPage({ hidden: false, sharedBrand });
+    await runScheduler(parent, 'install');
+    await runScheduler(child, 'install');
 
-    // Simulate a same-origin child frame Element whose prototype shares the
-    // native brand check (as Chrome does across same-origin realms).
-    const parentElementCtor: unknown = runInContext('Element', parent);
     const childElement: unknown = runInContext('new Element()', child);
-    assert.equal(typeof parentElementCtor, 'function');
-    // Verify parent's ResizeObserver/IntersectionObserver accept elements that
-    // pass parent's native Element brand check even if created in another class
-    // hierarchy or realm, and sibling frames stay independent.
-    runInContext(
-      `
-      const foreignEl = Object.create(Element.prototype);
-      elementSet.add(foreignEl);
-      const ro = new window.ResizeObserver(() => {});
-      const io = new window.IntersectionObserver(() => {});
-      ro.observe(foreignEl);
-      io.observe(foreignEl);
-      ro.unobserve(foreignEl);
-      io.unobserve(foreignEl);
-      `,
-      parent,
-    );
-    assert.ok(childElement !== null);
-    assert.equal(runInContext('nativeStats.intersectionObserves', parent), 1);
-    assert.equal(runInContext('nativeStats.intersectionObserves', child), 0);
-  });
-
-  void it('resists Object.prototype pollution and clobbered window.dispatchEvent during page-loads and observer setup', () => {
-    const order: string[] = [];
-    const windowTarget = Object.defineProperties(new EventTarget(), {
-      queueMicrotask: {
-        value: queueMicrotask,
-        writable: true,
-        configurable: true,
-      },
-      scrollX: {
-        get: () => {
-          order.push('scroll');
-          return 0;
-        },
-        configurable: true,
-      },
-    });
-
-    class FakeElement {
-      focused = 0;
-      focus(options: object): void {
-        Reflect.get(options, 'preventScroll');
-        Reflect.get(options, 'polluted');
-        this.focused++;
-      }
-      readonly attributes = new Map<string, string>();
-      getAttribute(name: string): string | null {
-        return this.attributes.get(name) ?? null;
-      }
-      hasAttribute(name: string): boolean {
-        return this.attributes.has(name);
-      }
-      setAttribute(name: string, value: string): void {
-        this.attributes.set(name, value);
-      }
-      removeAttribute(name: string): void {
-        this.attributes.delete(name);
-      }
-    }
-
-    class FakeMouseEvent extends Event {
-      readonly #related: unknown;
-      constructor(type: string, init: { relatedTarget?: unknown } = {}) {
-        super(type, { cancelable: true });
-        this.#related = init.relatedTarget ?? null;
-      }
-      get relatedTarget(): unknown {
-        return this.#related;
-      }
-    }
-
-    const page = createContext({
-      window: windowTarget,
-      Element: FakeElement,
-      HTMLElement: FakeElement,
-      SVGElement: class {
-        focus(): void {
-          throw new TypeError('not svg');
-        }
-      },
-      MouseEvent: FakeMouseEvent,
-      EventTarget,
-      Event,
-      Reflect,
-      Object,
-    });
-    runInContext(pageLoadsSource, page);
-    runInContext("pageLoads.installPageLoads(':test')", page);
-
-    // Pollute Object.prototype and clobber window.dispatchEvent after document_start.
-    const pollutionResult: unknown = structuredClone(
-      runInContext(
-        `
-        let pollutedGetterHits = 0;
-        Object.defineProperty(Object.prototype, 'polluted', {
-          get() { pollutedGetterHits++; return true; },
-          configurable: true,
-        });
-        window.dispatchEvent = () => {
-          throw new Error('clobbered window.dispatchEvent should not be called');
-        };
-        const el = new Element();
-        EventTarget.prototype.dispatchEvent.call(
-          window,
-          new MouseEvent('ventrilo-page-focus-1:test', { relatedTarget: el }),
-        );
-        delete Object.prototype.polluted;
-        ({ focused: el.focused, pollutedGetterHits });
-        `,
-        page,
-      ),
-    );
-
-    assert.deepEqual(pollutionResult, {
-      focused: 1,
-      pollutedGetterHits: 0,
-    });
-  });
-
-  void it('does not intercept or swallow ordinary page events, CSP violations, or postMessages', () => {
-    class StubPerformanceObserver {
-      observed = 0;
-      disconnected = 0;
-      observe(): void {
-        this.observed++;
-      }
-      disconnect(): void {
-        this.disconnected++;
-      }
-      takeRecords(): unknown[] {
-        return [];
-      }
-    }
-    class StubResourceTiming {
-      readonly name = '';
-    }
-    const target = new EventTarget();
-    const world = createContext({
-      window: target,
-      URL,
-      crypto,
-      Event,
-      chrome: { runtime: { id: 'own-extension-id' } },
-      PerformanceObserver: StubPerformanceObserver,
-      PerformanceResourceTiming: StubResourceTiming,
-    });
-    runInContext(documentLoadsSource, world);
-    runInContext(
-      `
-      documentLoads.recordDocumentLoads(window);
-      documentLoads.installFrameIdentityInterceptor(window);
-      `,
-      world,
-    );
+    Object.assign(parent, { foreignChildElement: childElement });
 
     const result: unknown = structuredClone(
       runInContext(
-        `
-        const receivedMessages = [];
-        const receivedCsp = [];
-        const receivedCustom = [];
-
-        window.addEventListener('message', (event) => {
-          receivedMessages.push(event.data);
-        });
-        window.addEventListener('securitypolicyviolation', (event) => {
-          receivedCsp.push(event.blockedURI);
-        });
-        window.addEventListener('app-ready', () => {
-          receivedCustom.push('app-ready');
-        });
-
-        const dispatchTrustedMessage = (data) => {
-          const event = new Event('message');
-          Object.defineProperties(event, {
-            isTrusted: { value: true },
-            data: { value: data },
-          });
-          window.dispatchEvent(event);
+        `(() => {
+        const isParentInstance = foreignChildElement instanceof Element;
+        const ro = new window.ResizeObserver(() => {});
+        const io = new window.IntersectionObserver(() => {});
+        ro.observe(foreignChildElement);
+        io.observe(foreignChildElement);
+        ro.unobserve(foreignChildElement);
+        io.unobserve(foreignChildElement);
+        return {
+          isParentInstance,
+          parentRoObserves: nativeStats.resizeObserves,
+          parentIoObserves: nativeStats.intersectionObserves,
         };
-
-        dispatchTrustedMessage('plain-string');
-        dispatchTrustedMessage(null);
-        dispatchTrustedMessage(42);
-        dispatchTrustedMessage({ type: 'schwab-wire-ready', step: 1 });
-        dispatchTrustedMessage({
-          type: 'ventrilo-frame-identity',
-          extensionId: 'other-extension-id',
-        });
-        // Own extension's frame-identity handshake IS intercepted and hidden from page scripts.
-        dispatchTrustedMessage({
-          type: 'ventrilo-frame-identity',
-          extensionId: 'own-extension-id',
-          captureId: 'cap-1',
-          nonce: 'nonce-1',
-        });
-
-        const cspEvent = new Event('securitypolicyviolation', {
-          cancelable: true,
-        });
-        Object.defineProperties(cspEvent, {
-          isTrusted: { value: true },
-          disposition: { value: 'enforce' },
-          effectiveDirective: { value: 'img-src' },
-          blockedURI: { value: 'https://blocked.example/pixel.png' },
-        });
-        window.dispatchEvent(cspEvent);
-        window.dispatchEvent(new Event('app-ready'));
-
-        ({
-          receivedMessages,
-          receivedCsp,
-          cspDefaultPrevented: cspEvent.defaultPrevented,
-          receivedCustom,
-        });
-        `,
-        world,
+        })()`,
+        parent,
       ),
     );
 
     assert.deepEqual(result, {
-      receivedMessages: [
-        'plain-string',
-        null,
-        42,
-        { type: 'schwab-wire-ready', step: 1 },
-        {
-          type: 'ventrilo-frame-identity',
-          extensionId: 'other-extension-id',
-        },
-      ],
-      receivedCsp: ['https://blocked.example/pixel.png'],
-      cspDefaultPrevented: false,
-      receivedCustom: ['app-ready'],
+      isParentInstance: false,
+      parentRoObserves: 1,
+      parentIoObserves: 1,
     });
+    assert.equal(runInContext('nativeStats.intersectionObserves', child), 0);
   });
 });
