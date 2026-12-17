@@ -209,7 +209,11 @@ export const activityControlMutationSchema = z.strictObject({
 export type ActivityControlMutation = z.infer<
   typeof activityControlMutationSchema
 >;
+// The top document's navigation response. Zero is an unavailable status.
+export const responseStatusSchema = z.int().min(100).max(599);
+export const pageStatusQuery = 'page_status';
 const monitorImageObservationSchema = z.strictObject({
+  response_status: responseStatusSchema.optional(),
   state: z.literal('image'),
   title: z.string().max(4096),
   url: z.string().max(8192),
@@ -386,6 +390,22 @@ export const captureUploadSchema = z.strictObject({
   policy_revision: z.int().nonnegative(),
   observation: monitorObservationSchema,
 });
+// A delayed upload can reach a rolled-back bridge with a strict body parser.
+export function captureUpload(
+  origin: string,
+  input: z.infer<typeof captureUploadSchema>,
+): { url: URL; body: string } {
+  const url = new URL('/monitor/capture', origin);
+  const { observation } = input;
+  if (
+    observation.state !== 'image' ||
+    observation.response_status === undefined
+  )
+    return { url, body: JSON.stringify(input) };
+  const { response_status, ...image } = observation;
+  url.searchParams.set('response_status', String(response_status));
+  return { url, body: JSON.stringify({ ...input, observation: image }) };
+}
 /** Where a request acted: pictured coordinates in the view it consumed. */
 export const monitorActionSchema = z.strictObject({
   view: z.uuid(),
@@ -434,6 +454,7 @@ export const historyEntrySchema = z.strictObject({
   // The action view this image supplied; null for a monitor-only capture.
   view: z.uuid().nullable(),
   observedAt: timestamp,
+  response_status: responseStatusSchema.optional(),
   title: z.string().max(4096),
   url: z.string().max(8192),
   file_name: localFileReceiptSchema.shape.file_name.nullable(),
@@ -830,6 +851,7 @@ export const trackingRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('resolve'),
     activity: chatKeySchema.nullable(),
+    delegated_activity: chatKeySchema.optional(),
     ...trackingIdentity,
   }),
   z.strictObject({
@@ -858,6 +880,19 @@ export const trackingResultSchema = z.discriminatedUnion('state', [
     parent_thread: chatKeySchema.optional(),
     root_thread: chatKeySchema.optional(),
     root_available: z.boolean().optional(),
+    delegated_progress: z
+      .strictObject({
+        status: activityStatusSchema,
+        retained_requests: timestamp,
+        latest_request: z
+          .strictObject({
+            operation: historyEntrySchema.shape.operation,
+            status: historyEntrySchema.shape.status,
+            at: timestamp,
+          })
+          .nullable(),
+      })
+      .optional(),
     task: savedTaskSchema.optional(),
     report: activityReportSchema.nullable().optional(),
     control: activityControlSchema.optional(),

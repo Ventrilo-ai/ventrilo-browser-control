@@ -99,6 +99,7 @@ const helpTopics = {
       '# Reading pages and targeting coordinates',
       '- Use `see_page(mode="text")` for prose, lists, and links (covers filtered, loaded top-document content; `limited_by` reports whether an extraction budget was hit). Pass optional `max_chars` and `offset` in text mode for a bounded slice with `window` metadata and an initial heading `outline` (each call re-extracts the live page and replaces earlier `link_ref` references, so offsets apply to that read); omit both for the full extracted text up to 120,000 characters. For inventories, compare distinct observed items with a page-provided total when their scopes match. For protected links whose URL is withheld, pass `link_ref` to `open_link` with the same opener `tab`; when passing `url`, `tab` is optional.',
       '- `navigate_tab` waits up to 4.5s and returns `navigation` (`observed`, `redirected`, or `requested` with `loading_state` and `reason` when available); inspect the tab with `see_page` after redirects or unconfirmed landings.',
+      '- A completed call can show an error page. Check `response_status` when present (404 missing, 429 rate limited) and inspect the content. If you see a bot check, name it in the next caption or request help. Never infer one from HTTP status alone.',
       '- Tab IDs and views belong to the selected browser installation. Independent reads on different tabs may overlap when your host and task permit it; keep work on one tab sequential.',
       '- Use `see_page` (default `image` mode) for visual layout and before any coordinate input. Coordinates are pixels in the returned `image_width` x `image_height` frame; scale coordinates if your copy was resized.',
       '- For structured pages, `click`, `write`, `write_fields`, and `run_steps` also accept semantic `label` targets (with `tab` directly or `view`) and `observe="text"` to verify DOM text in the same call while Monitor still captures screenshots asynchronously.',
@@ -121,7 +122,8 @@ const helpTopics = {
       '3. Each worker calls `connect` with `parent_activity_id`, its own `agent` label, and its scoped `task`. It uses its own returned `activity_id` for all browser and file calls (never the parent’s handle).',
       '4. Nested workers pass their immediate worker parent’s `activity_id`, not the root’s.',
       '5. If a worker’s `connect` outcome is uncertain, check the candidate handle with `get_activity({ activity_id })` before registering again.',
-      '6. Each worker works in its own tabs, closes only temporary tabs it created, and reports completion with `update_activity({ activity_id, status: "done", note? })`.',
+      '6. To check progress from your original conversation, ask the worker for its ID and use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. Read `delegated_progress` for its status, retained request count and latest operation. In a shared session, use Monitor for workers in other sessions.',
+      '7. Each worker works in its own tabs, closes only temporary tabs it created, and reports completion with `update_activity({ activity_id, status: "done", note? })`.',
     ].join('\n\n'),
   },
   chat_linking: {

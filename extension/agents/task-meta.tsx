@@ -7,12 +7,12 @@ import { statusLabels, type AgentDisplay, type TaskStatus } from './team.ts';
 /** Every status gets the same flat pill; only Live has a dot. */
 export function StatusBadge({
   status,
-  note = null,
+  helpRequest = null,
   pulsing = false,
 }: {
   readonly status: TaskStatus;
-  /** The agent's note, read with the status. */
-  readonly note?: string | null;
+  /** Action the user needs to take, read with the status. */
+  readonly helpRequest?: string | null;
   /** Live's dot pulses while the player follows its newest step. */
   readonly pulsing?: boolean;
 }): ReactElement {
@@ -26,7 +26,9 @@ export function StatusBadge({
         <span className="status-badge-dot" aria-hidden="true" />
       ) : null}
       {statusLabels[status]}
-      {note === null ? null : <span className="visually-hidden">: {note}</span>}
+      {helpRequest === null ? null : (
+        <span className="visually-hidden">: {helpRequest}</span>
+      )}
     </span>
   );
 }

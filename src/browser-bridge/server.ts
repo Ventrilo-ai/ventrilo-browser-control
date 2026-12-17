@@ -57,6 +57,7 @@ import {
   captureReasonQuery,
   captureReasonSchema,
   captureUploadSchema,
+  responseStatusSchema,
   connectorReadySchema,
   retentionMs,
   browserDataDeletePath,
@@ -169,6 +170,7 @@ import {
   navigateTabDetailsCapability,
   tabStatesCapability,
   semanticActionsCapability,
+  pageStatusCapability,
   videoToolsCapability,
   browserListPath,
   browserUninstallQuery,
@@ -323,6 +325,7 @@ const browserProtocolOfferSchema = browserProtocolMismatchSchema.pick({
 const responseCharactersLimit = 32 * 1024 * 1024;
 const activityRevisionHeader = 'X-Ventrilo-Control-Revision';
 const inlineInvitationHeader = 'X-Ventrilo-Inline-Invitation';
+const pageStatusHeader = 'X-Ventrilo-Page-Status';
 const invitationOfferedHeader = 'X-Ventrilo-Invitation-Offered';
 const activityControlHeader = 'X-Ventrilo-Activity-Control';
 
@@ -415,6 +418,7 @@ function parseCapabilityTags(raw: string | null): string[] {
       capability === navigateTabDetailsCapability ||
       capability === tabStatesCapability ||
       capability === semanticActionsCapability ||
+      capability === pageStatusCapability ||
       capability === videoToolsCapability
     )
       tags.add('cap:' + capability);
@@ -1621,6 +1625,7 @@ async function requestBrowser(
         method: 'POST',
         headers: {
           'X-Ventrilo-Owner': userId,
+          [pageStatusHeader]: '1',
           ...(onInvitation === undefined
             ? {}
             : { [inlineInvitationHeader]: '1' }),
@@ -2867,27 +2872,25 @@ export class AccountBridge {
       return new Response('Not found.', { status: 404 });
     try {
       const revision = request.headers.get(activityRevisionHeader);
-      const inlineInvitation =
-        request.headers.get(inlineInvitationHeader) === '1';
       const command = browserRequestSchema.parse(await request.json());
       if (this.#monitor !== store)
         throw new PublicMonitorError(
           'The account changed before the command was admitted.',
         );
-      return await this.#request(
-        command,
-        ownerId,
-        revision === null
-          ? undefined
-          : z
-              .int()
-              .nonnegative()
-              .parse(Number(z.string().regex(/^\d+$/u).parse(revision))),
-        this.#usage.enabled()
+      return await this.#request(command, ownerId, {
+        controlRevision:
+          revision === null
+            ? undefined
+            : z
+                .int()
+                .nonnegative()
+                .parse(Number(z.string().regex(/^\d+$/u).parse(revision))),
+        app: this.#usage.enabled()
           ? readAppUsage(request.headers.get(appUsageHeader))
           : undefined,
-        inlineInvitation,
-      );
+        inlineInvitation: request.headers.get(inlineInvitationHeader) === '1',
+        pageStatus: request.headers.get(pageStatusHeader) === '1',
+      });
     } catch (cause) {
       return this.#error(
         sanitizePublicErrorMessage(cause, 'Command admission failed.'),
@@ -3199,7 +3202,8 @@ export class AccountBridge {
           403,
         );
       const connection = connectionSchema.parse(actor.deserializeAttachment());
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
       const value = await readMonitorBody(
         request,
         monitorRequestBodyLimit(path),
@@ -3270,12 +3274,23 @@ export class AccountBridge {
             url: '',
             reason: 'Page exclusions changed during this capture.',
           };
-      if (observation.state === 'image')
+      if (observation.state === 'image') {
+        const status = url.searchParams.get('response_status');
+        if (status !== null)
+          observation.response_status = responseStatusSchema.parse(
+            Number(
+              z
+                .string()
+                .regex(/^\d{3}$/u)
+                .parse(status),
+            ),
+          );
         this.#checkFileReceipt(observation.file);
+      }
       // Only known producer codes belong in retained call history. Keep raw
       // browser diagnostics out of the log, including those from older clients.
       const reason = captureReasonSchema.safeParse(
-        new URL(request.url).searchParams.get(captureReasonQuery),
+        url.searchParams.get(captureReasonQuery),
       );
       store.capture(
         connection.browser,
@@ -3358,9 +3373,17 @@ export class AccountBridge {
   async #request(
     request: BrowserRequest,
     ownerId: string,
-    controlRevision?: number,
-    app?: AppUsageIdentity,
-    inlineInvitation = false,
+    {
+      controlRevision,
+      app,
+      inlineInvitation = false,
+      pageStatus = false,
+    }: {
+      readonly controlRevision?: number | undefined;
+      readonly app?: AppUsageIdentity | undefined;
+      readonly inlineInvitation?: boolean;
+      readonly pageStatus?: boolean;
+    } = {},
   ): Promise<Response> {
     const tracked = request.type !== 'read_file' && request.type !== 'tabs';
     if (tracked) {
@@ -3499,6 +3522,11 @@ export class AccountBridge {
         : tabsBase;
     } else if (tracked) {
       const { captions, context } = splitCaptions(request.context);
+      // A new bridge can serve older callers with strict response parsers.
+      // Only the private command header and browser capability can opt in.
+      if (pageStatus && capabilities.has(pageStatusCapability))
+        context.page_status = true;
+      else delete context.page_status;
       const view = requestView(request);
       const tab =
         requestTab(request) ??

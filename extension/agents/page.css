@@ -2304,7 +2304,7 @@ button.link.setup-secondary-action:hover:not(:disabled) {
     font-size: var(--text-base);
   }
 }
-.activity-note {
+.inline-help-request {
   font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2580,7 +2580,7 @@ body:has(.inline-monitor) {
   overflow: hidden;
 }
 
-/* Header: title and actions, then notes and the run details. */
+/* Task header and actions. */
 .watch-title-row {
   display: flex;
   flex-wrap: wrap;
@@ -2696,8 +2696,7 @@ button.stop-task:hover:not(:disabled, [aria-disabled='true']) {
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;
 }
-.watch-tab-note:empty,
-.task-note-status:empty {
+.watch-tab-note:empty {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2718,8 +2717,7 @@ button.watch-go-to-tab {
   justify-content: center;
   gap: var(--space-6);
 }
-button.watch-go-to-tab .ui-icon,
-button.task-note-go-to-tab .ui-icon {
+button.watch-go-to-tab .ui-icon {
   width: 16px;
   height: 16px;
 }
@@ -2813,60 +2811,44 @@ button.watch-pin[data-pinned] .ui-icon {
   border-radius: var(--radius-full);
 }
 
-/* Needs your help (amber) or any other note from the agent (grey). */
-.task-note {
+/* One help card for the selected agent. Only its status chip uses the warning color. */
+.task-help {
   display: grid;
-  gap: var(--space-6);
+  align-items: start;
+  gap: var(--space-8) var(--space-12);
   padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
-  background: var(--color-sunken);
+  background: var(--color-surface);
   color: var(--color-secondary);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;
-  /* Keeps the box's edge when forced colors drop its background. */
-  outline: 1px solid transparent;
 }
-.task-note h2 {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+.task-help h2 {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.task-help .status-badge {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
 }
-.task-note[data-tone='warning'] {
-  background: var(--color-warning-bg);
+.task-help-body {
+  min-inline-size: 0;
 }
-.task-note[data-tone='warning'] h2 {
-  color: var(--color-warning);
-}
-.task-note p {
-  text-wrap: pretty;
-}
-.task-note-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8) var(--space-12);
+.task-help-return {
   margin-block-start: var(--space-4);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
 }
-button.task-note-go-to-tab {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-6);
-  border-color: var(--color-action);
-  background: var(--color-action);
-  color: var(--color-on-action);
-}
-button.task-note-go-to-tab:hover:not(:disabled, [aria-disabled='true']) {
-  border-color: var(--color-action-hover);
-  background: var(--color-action-hover);
-}
-.task-note-status {
-  color: var(--color-secondary);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+@container watch (width >= 560px) {
+  .task-help {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
 }
 
 .watch-refresh {
@@ -2904,6 +2886,7 @@ button.task-note-go-to-tab:hover:not(:disabled, [aria-disabled='true']) {
 .run-details dd {
   display: flex;
   align-items: center;
+  min-width: 0;
   min-height: 20px;
   margin: 0;
   color: var(--color-text);
@@ -4008,6 +3991,7 @@ button.player-jump:hover:not(:disabled) {
   font-weight: 600;
   white-space: nowrap;
 }
+.activity-step-status[data-status='page'],
 .activity-step-status[data-status='unknown'] {
   background: var(--color-warning-bg);
   color: var(--color-warning);
@@ -4041,6 +4025,24 @@ button.player-jump:hover:not(:disabled) {
    being watched is tinted like the Activity list's current step. */
 .agents .panel-head {
   border-block-end: 1px solid var(--color-border);
+}
+.agents .panel-toggle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Keep the count under the heading when the two cannot fit side by side. */
+@container watch (width < 22rem) {
+  .agents .panel-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .agents :is(.panel-icon, .panel-chevron) {
+    grid-row: 1 / span 2;
+  }
+  .agents .panel-chevron {
+    grid-column: 3;
+  }
 }
 .agents[data-collapsed] .panel-head {
   border-block-end-color: transparent;
@@ -4095,6 +4097,11 @@ button.player-jump:hover:not(:disabled) {
   min-inline-size: 0;
   padding-inline-end: var(--space-6);
 }
+.agent-row-text:not(:has(.agent-row-title)) .agent-row-name {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--color-text);
+}
 .agent-row-title {
   display: -webkit-box;
   overflow: hidden;
@@ -4128,6 +4135,10 @@ button.player-jump:hover:not(:disabled) {
 [aria-current] .status-badge[data-status='live'] {
   background: transparent;
 }
+.agent-row-name {
+  overflow-wrap: anywhere;
+}
+.agent-row-name,
 .agent-row-idle {
   color: var(--color-subtle);
   font-size: var(--text-xs);

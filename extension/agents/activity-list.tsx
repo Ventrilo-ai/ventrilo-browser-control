@@ -20,6 +20,7 @@ import { ListIcon } from './icons.tsx';
 import {
   clockTime,
   incompleteStatusLabel,
+  pageIssueLabel,
   playedFraction,
   stepCount,
   stepTitle,
@@ -85,6 +86,7 @@ const Step = memo(function Step({
 }): ReactElement {
   const row = useRef<HTMLLIElement>(null);
   const [near, setNear] = useState(false);
+  const pageIssue = pageIssueLabel(entry);
   const statusLabel = incompleteStatusLabel(entry.status, entry.action);
   useEffect(() => {
     const element = row.current;
@@ -112,6 +114,11 @@ const Step = memo(function Step({
             >
               {clockTime(entry.observedAt, day)}
             </time>
+            {pageIssue === null ? null : (
+              <span className="activity-step-status" data-status="page">
+                {pageIssue}
+              </span>
+            )}
             {statusLabel === null ? null : (
               <span className="activity-step-status" data-status={entry.status}>
                 {statusLabel}

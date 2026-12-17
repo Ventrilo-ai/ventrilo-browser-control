@@ -14,6 +14,7 @@ import {
   movePlayback,
   nextActionHint,
   openingAgent,
+  pageIssueLabel,
   placed,
   playedFraction,
   pointAt,
@@ -68,6 +69,31 @@ void it('names a step by the agent’s words, or its operation in plain words', 
     stepTitle(entry(1, { caption_title: 'Sorted results' })),
     'Sorted results',
   );
+});
+
+void it('separates document failures from completed calls and agent captions', () => {
+  const caption = 'Check the published fee.';
+  const frame = entry(1, { caption, response_status: 429 });
+  assert.equal(pageIssueLabel(frame), '429 Rate limited');
+  assert.equal(
+    stepCaption(frame),
+    '429 Rate limited · Check the published fee.',
+  );
+  assert.equal(frame.status, 'completed');
+  assert.equal(
+    pageIssueLabel(entry(2, { response_status: 404 })),
+    '404 Not found',
+  );
+  assert.equal(pageIssueLabel(entry(3, { response_status: 503 })), 'HTTP 503');
+  assert.equal(
+    pageIssueLabel(entry(4, { status: 'failed', response_status: 403 })),
+    '403 Forbidden',
+  );
+  assert.equal(
+    pageIssueLabel(entry(5, { title: '404 Not found', response_status: 200 })),
+    null,
+  );
+  assert.equal(pageIssueLabel(entry(6, { title: 'Just a moment...' })), null);
 });
 
 void it('captions a step by the agent’s sentence, or what it did and where', () => {
@@ -365,6 +391,8 @@ void it('plays a sub agent’s own steps and gives the main agent the rest', () 
 void it('opens on the main agent unless only its sub agents took steps', () => {
   const subAgents = ['first', 'second'];
   const subs = [entry(1, { thread: 'first' }), entry(2, { thread: 'second' })];
+  assert.equal(openingAgent(null, 'main', subAgents), null);
+  assert.equal(openingAgent(null, 'main', subAgents, true), 'main');
   assert.equal(openingAgent([], 'main', subAgents), 'main');
   // The main agent took a step, however long ago.
   assert.equal(
@@ -373,6 +401,7 @@ void it('opens on the main agent unless only its sub agents took steps', () => {
   );
   // It only directs: open on the sub agent that acted last.
   assert.equal(openingAgent(subs, 'main', subAgents), 'second');
+  assert.equal(openingAgent(subs, 'main', subAgents, true), 'main');
   // An unlisted sub agent's steps play with the main agent's.
   assert.equal(
     openingAgent(

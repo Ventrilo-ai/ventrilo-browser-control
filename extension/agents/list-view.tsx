@@ -83,7 +83,7 @@ function TaskRow({
         </div>
       </div>
       <div className="task-row-status" id={`${id}-status`}>
-        <StatusBadge status={member.status} note={member.statusNote} />
+        <StatusBadge status={member.status} helpRequest={member.helpRequest} />
       </div>
       <div className="task-row-agent">
         <AgentLabel agent={agent} />

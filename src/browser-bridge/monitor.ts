@@ -10,6 +10,7 @@ import {
   activityControlLevel,
   activityControlPath,
   activityControlQuery,
+  pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
   visibilitySchema,
@@ -329,13 +330,16 @@ function projectChat(
   level: number,
   includeFocusTarget: boolean,
 ): object {
-  if (level >= 10 && includeFocusTarget) return chat;
+  // Preserve historical notes in storage, but only project requests for help.
+  const report =
+    (chat.report?.state === 'done' || chat.report?.state === 'stopped') &&
+    'note' in chat.report
+      ? { state: chat.report.state }
+      : chat.report;
+  if (level >= 10 && includeFocusTarget)
+    return report === chat.report ? chat : { ...chat, report };
   const chat_url =
     level < 7 && chat.chat_url?.startsWith('claude:') ? null : chat.chat_url;
-  const report =
-    level < 10 && chat.report?.state === 'done' && 'note' in chat.report
-      ? { state: 'done' as const }
-      : chat.report;
   const latestImage =
     chat.latestImage === null ? null : projectEntry(chat.latestImage, level);
   const activityAction =
@@ -463,7 +467,12 @@ export async function monitorResponse(
         );
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
-        const page = store.history(chat, before, browser);
+        const page = store.history(
+          chat,
+          before,
+          browser,
+          url.searchParams.get(pageStatusQuery) === '1',
+        );
         return Response.json(
           {
             ...page,

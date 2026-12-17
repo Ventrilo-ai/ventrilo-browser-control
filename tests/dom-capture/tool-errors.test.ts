@@ -67,6 +67,7 @@ interface CaptureTools {
     tab: number,
     signal?: AbortSignal,
   ) => Promise<{
+    readonly response_status?: number;
     readonly png: string;
     readonly title: string;
     readonly url: string;
@@ -190,6 +191,14 @@ function captureFixture(t: TestContext, includeChild = false) {
       readonly restoreError?: string;
       readonly viewInvalidated?: boolean;
     };
+    contexts?: () => Promise<unknown[]>;
+    beforeFrame?: () => Promise<void> | void;
+    loading?: ReadonlySet<number>;
+    onPageCommand?: (command: unknown) => void | Promise<void>;
+    observations: number;
+    installMonitorHelper?: Promise<undefined>;
+    cleanupMs?: number;
+    endMonitor?: (documentId: string) => void;
     onSeek?: () => void;
     onInspect?: () => void;
     onSample?: () => unknown;
@@ -198,6 +207,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     hangSeekHelperInstall?: boolean;
     validateCoverChecks: number;
     navigateOnClick?: string;
+    topStatus?: number;
     topDocumentId: string;
     childDocumentId: string;
     topUrl: string;
@@ -207,6 +217,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     pendingUrl?: string;
   } = {
     scheduler: () => settled,
+    observations: 0,
     render: () => Promise.resolve({ ok: true, png: 'AA==', drew: true }),
     clicks: 0,
     executeScripts: 0,
@@ -224,9 +235,9 @@ function captureFixture(t: TestContext, includeChild = false) {
     childUrl: child.url,
     childLifecycle: child.documentLifecycle,
   };
-  const currentTop = () => ({
+  const currentTop = (tabId = tab) => ({
     ...top,
-    documentId: state.topDocumentId,
+    documentId: tabId === tab ? state.topDocumentId : 'top-' + String(tabId),
     url: state.topUrl,
     documentLifecycle: state.topLifecycle,
   });
@@ -248,11 +259,15 @@ function captureFixture(t: TestContext, includeChild = false) {
       documentId === 'destination' ? 'Destination' : 'Parent page';
     switch (command.type) {
       case 'begin-monitor-capture':
+        if (state.installMonitorHelper) return { type: 'page-helper-missing' };
         monitorLeases.push(documentId);
         return { type: 'monitor-capture-begun' };
       case 'end-monitor-capture':
+        state.endMonitor?.(documentId);
         return { type: 'monitor-capture-ended' };
       case 'begin-observation':
+        state.observations++;
+        return { type: 'observed', changed: false };
       case 'sample-observation':
         return { type: 'observed', changed: false };
       case 'capture':
@@ -260,6 +275,7 @@ function captureFixture(t: TestContext, includeChild = false) {
         return {
           type: 'captured',
           page: {
+            response_status: isChild ? 403 : state.topStatus,
             captureId: command.captureId,
             url,
             title: isChild ? 'Child page' : parentTitle,
@@ -280,6 +296,24 @@ function captureFixture(t: TestContext, includeChild = false) {
             includeChild && !isChild
               ? [{ status: 'available', elementId: 2, nonce: childNonce }]
               : [],
+        };
+      case 'extract-text':
+        return {
+          type: 'text-extracted',
+          page: {
+            mode: 'text',
+            url,
+            title: 'read',
+            text: 'ok',
+            scope: 'loaded_top_document',
+            limited_by: 'none',
+            omitted_subtrees: {
+              hidden: 0,
+              chrome: 0,
+              embedded_documents: 0,
+              graphics: 0,
+            },
+          },
         };
       case 'capture-status':
         return { type: 'capture-status', settling: 'settled' };
@@ -403,7 +437,7 @@ function captureFixture(t: TestContext, includeChild = false) {
   const chrome = {
     storage: { session: { get: () => Promise.resolve({}) } },
     tabs: {
-      get: () =>
+      get: (id: number) =>
         Promise.resolve({
           url,
           ...(state.pendingUrl === undefined
@@ -411,7 +445,7 @@ function captureFixture(t: TestContext, includeChild = false) {
             : { pendingUrl: state.pendingUrl }),
           incognito: false,
           discarded: false,
-          status: 'complete',
+          status: state.loading?.has(id) ? 'loading' : 'complete',
         }),
       onUpdated: {
         addListener: () => undefined,
@@ -423,16 +457,23 @@ function captureFixture(t: TestContext, includeChild = false) {
       },
     },
     webNavigation: {
-      getFrame: ({ documentId }: { documentId: string }) => {
+      getFrame: async ({
+        tabId,
+        documentId,
+      }: {
+        tabId: number;
+        documentId: string;
+      }) => {
+        await state.beforeFrame?.();
         const activeChild = currentChild();
-        return Promise.resolve(
-          documentId === activeChild.documentId ? activeChild : currentTop(),
-        );
+        return documentId === activeChild.documentId
+          ? activeChild
+          : currentTop(tabId);
       },
-      getAllFrames: () =>
-        Promise.resolve(
-          includeChild ? [currentTop(), currentChild()] : [currentTop()],
-        ),
+      getAllFrames: async () => {
+        await state.beforeFrame?.();
+        return includeChild ? [currentTop(), currentChild()] : [currentTop()];
+      },
     },
     scripting: {
       executeScript({
@@ -451,11 +492,16 @@ function captureFixture(t: TestContext, includeChild = false) {
         const isChild =
           target.documentIds?.[0] === activeChild.documentId ||
           target.frameIds?.[0] === activeChild.frameId;
-        const source = isChild ? activeChild : currentTop();
+        const source = isChild ? activeChild : currentTop(target.tabId);
         if (func === undefined) {
           if (files?.includes('dom-capture/pdf.js') === true)
             return Promise.resolve([]);
           if (files?.includes('dom-capture/page-entry.js') === true) {
+            if (state.installMonitorHelper) {
+              const installed = state.installMonitorHelper;
+              delete state.installMonitorHelper;
+              return installed.then(() => []);
+            }
             if (state.hangSeekHelperInstall) return unanswered();
             return Promise.resolve([
               {
@@ -532,9 +578,22 @@ function captureFixture(t: TestContext, includeChild = false) {
           default:
             return assert.fail(`Unexpected injection ${func.name}`);
         }
-        return Promise.resolve([
+        const reply = [
           { documentId: source.documentId, frameId: source.frameId, result },
-        ]);
+        ];
+        const command =
+          typeof args[0] === 'object' && args[0] && 'type' in args[0]
+            ? args[0].type
+            : undefined;
+        const delay = state.onPageCommand?.(command);
+        if (delay) return delay.then(() => reply);
+        if (state.cleanupMs && command === 'end-monitor-capture')
+          return new Promise((resolve) =>
+            setTimeout(() => {
+              resolve(reply);
+            }, state.cleanupMs),
+          );
+        return Promise.resolve(reply);
       },
     },
     offscreen: {
@@ -553,6 +612,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     runtime: {
       // An offscreen document is open after a creation not yet closed.
       getContexts: () =>
+        state.contexts?.() ??
         Promise.resolve(documents.at(-1) === 'create' ? [{}] : []),
       sendMessage: (request: RenderRequest) => {
         renders.push({ ...request, holdMs: request.deadline - Date.now() });
@@ -564,6 +624,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     chrome,
     console: { warn: (...args: unknown[]) => warnings.push(args) },
     AbortController,
+    AbortSignal,
     Error,
     Date,
     URL,
@@ -598,7 +659,9 @@ async function advanceUntilSettled<T>(
     progress.settled = true;
   };
   work.then(settle, settle);
+  const deadline = Date.now() + 60_000;
   while (!progress.settled) {
+    assert.ok(Date.now() < deadline, 'fixture exceeded one simulated minute');
     t.mock.timers.tick(50);
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -628,6 +691,18 @@ void it('reports a fixed capture error for failed and malformed scheduler replie
   assert.deepEqual(warnings[0], ['The page scheduler failed.', diagnostic]);
   assert.ok(warnings[1]?.[1] instanceof Error);
   assert.ok(warnings[2]?.[1] instanceof Error);
+});
+
+void it('uses only the top response for action and Monitor screenshots', async (t) => {
+  const { state, seePage, captureMonitorObservation } = captureFixture(t, true);
+  assert.equal((await seePage({ tab })).response_status, undefined);
+  assert.equal(
+    (await captureMonitorObservation(tab)).response_status,
+    undefined,
+  );
+  state.topStatus = 429;
+  assert.equal((await seePage({ tab })).response_status, 429);
+  assert.equal((await captureMonitorObservation(tab)).response_status, 429);
 });
 
 void it('labels only the failed frame in the returned parent image', async (t) => {
@@ -1606,4 +1681,286 @@ void it('yields a macrotask before sampling web fonts and exits on the first sta
   const tight = await runWaitForFonts([1, 2, 3], 10);
   assert.deepEqual(tight.events, ['wait:0', 'draw:0', 'wait:10', 'draw:1']);
   assert.equal(tight.elapsedMs, 10);
+});
+
+function monitorFixture(t: TestContext, includeChild = false) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const fixture = captureFixture(t, includeChild);
+  const ended: string[] = [];
+  fixture.state.endMonitor = (id) => {
+    ended.push(id);
+  };
+  return { ...fixture, ended };
+}
+
+function advanceBy(t: TestContext, ms: number): Promise<void> {
+  return advanceUntilSettled(
+    t,
+    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  );
+}
+
+function slowRender(): Promise<unknown> {
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      resolve({ ok: true, png: 'AA==', drew: true });
+    }, 3300),
+  );
+}
+
+void it('yields a queued draw and restores its tab before the agent wait expires', async (t) => {
+  const f = monitorFixture(t);
+  f.state.render = slowRender;
+  const connection = new AbortController();
+  const captures = Promise.allSettled(
+    [3, 4, 5, 6, 7].map((id) =>
+      f.captureMonitorObservation(id, connection.signal),
+    ),
+  );
+  await advanceBy(t, 1000);
+  assert.equal(f.monitorLeases.length, 4);
+  assert.equal(f.renders.length, 1);
+  const started = Date.now();
+  const read = await advanceUntilSettled(
+    t,
+    f.seePage({ tab: 5, mode: 'text' }),
+  );
+  assert.ok('text' in read && read.text === 'ok');
+  assert.ok(Date.now() - started >= 4600 && Date.now() - started < 5000);
+  assert.ok(f.ended.includes('top-5'));
+  const results = await advanceUntilSettled(t, captures);
+  assert.ok(results[2]?.status === 'rejected');
+  assert.match(String(results[2].reason), /yielded to a waiting agent/);
+  assert.equal(
+    results.filter((result) => result.status === 'fulfilled').length,
+    4,
+  );
+  assert.equal(f.renders.length, 4);
+  assert.equal(f.monitorLeases.length, 5);
+});
+
+void it('keeps the queue timeout visible through two expired leases', async (t) => {
+  const f = monitorFixture(t, true);
+  f.state.render = unanswered;
+  f.state.endMonitor = (id) => {
+    if (id === 'top' || id === 'child') {
+      f.ended.push(id);
+      throw new Error('expired lease');
+    }
+  };
+  const results = await advanceUntilSettled(
+    t,
+    Promise.allSettled(
+      [4, 5, 6, 3].map((id) => f.captureMonitorObservation(id)),
+    ),
+  );
+  const last = results.at(-1);
+  assert.ok(last?.status === 'rejected');
+  assert.deepEqual(f.ended.slice(-2), ['child', 'top']);
+  assert.match(
+    String(last.reason),
+    /queue wait exceeded the 15-second capture budget\. Monitor capture cleanup failed\.$/,
+  );
+});
+
+void it('withdraws a queued monitor on disconnect without stopping the active draw', async (t) => {
+  const f = monitorFixture(t);
+  const connection = new AbortController();
+  const gate = Promise.withResolvers<unknown>();
+  f.state.render = () => gate.promise;
+  const first = f.captureMonitorObservation(3);
+  const second = f.captureMonitorObservation(4, connection.signal);
+  await advanceBy(t, 500);
+  assert.equal(f.monitorLeases.length, 2);
+  connection.abort(new Error('disconnected'));
+  await advanceUntilSettled(t, assert.rejects(second, /disconnected/));
+  assert.deepEqual(f.ended, ['top-4']);
+  gate.resolve({ ok: true, png: 'AA==', drew: true });
+  await advanceUntilSettled(t, first);
+  assert.equal(f.renders.length, 1);
+});
+
+void it('yields behind queued agent images without dispatching a stale monitor draw', async (t) => {
+  const f = monitorFixture(t, true);
+  f.state.cleanupMs = 150;
+  f.state.render = slowRender;
+  const images = Promise.all([8, 9].map((id) => f.seePage({ tab: id })));
+  await advanceBy(t, 500);
+  const monitor = assert.rejects(
+    f.captureMonitorObservation(tab, new AbortController().signal),
+    /yielded/,
+  );
+  await advanceBy(t, 500);
+  assert.deepEqual(f.monitorLeases, ['top', 'child']);
+  const started = Date.now();
+  await advanceUntilSettled(t, f.seePage({ tab, mode: 'text' }));
+  assert.ok(Date.now() - started >= 4900);
+  await advanceUntilSettled(t, Promise.all([images, monitor]));
+  assert.equal(f.renders.length, 2);
+});
+
+void it('skips cleanup if a missing helper never received the lease', async (t) => {
+  const f = monitorFixture(t);
+  const installed = Promise.withResolvers<undefined>();
+  f.state.installMonitorHelper = installed.promise;
+  const monitor = assert.rejects(f.captureMonitorObservation(tab), /yielded/);
+  await advanceBy(t, 500);
+  assert.equal(f.state.installMonitorHelper, undefined);
+  const read = f.seePage({ tab, mode: 'text' });
+  setTimeout(() => {
+    installed.resolve(undefined);
+  }, 4700);
+  await advanceUntilSettled(t, Promise.all([monitor, read]));
+  assert.deepEqual(f.monitorLeases, []);
+  assert.deepEqual(f.ended, []);
+});
+
+for (const [stage, lookup] of [
+  ['access lookup', 1],
+  ['lease', 2],
+  ['observation', 3],
+  ['renderer', 0],
+] as const) {
+  void it(
+    'yields during the last check before dispatching the ' + stage,
+    async (t) => {
+      const f = monitorFixture(t);
+      await new Promise((resolve) => setImmediate(resolve));
+      const checking = Promise.withResolvers<undefined>();
+      const resume = Promise.withResolvers<undefined>();
+      let calls = 0;
+      if (stage !== 'renderer') {
+        f.state.beforeFrame = () => {
+          if (++calls === lookup) {
+            checking.resolve(undefined);
+            return resume.promise;
+          }
+          if (calls === lookup + 1)
+            return new Promise<void>((resolve) => setTimeout(resolve, 400));
+          return undefined;
+        };
+        f.state.cleanupMs = stage === 'observation' ? 150 : 350;
+      } else {
+        f.state.contexts = async () => {
+          checking.resolve(undefined);
+          await resume.promise;
+          return [];
+        };
+      }
+      const monitor = assert.rejects(
+        f.captureMonitorObservation(tab, new AbortController().signal),
+        /yielded/,
+      );
+      await advanceUntilSettled(t, checking.promise);
+      const text = f.seePage({ tab, mode: 'text' });
+      if (stage !== 'renderer')
+        setTimeout(() => {
+          resume.resolve(undefined);
+        }, 4700);
+      await advanceUntilSettled(t, Promise.all([monitor, text]));
+      resume.resolve(undefined);
+      assert.equal(
+        f.monitorLeases.length,
+        lookup === 1 || lookup === 2 ? 0 : 1,
+      );
+      assert.equal(f.state.observations, stage === 'renderer' ? 1 : 0);
+      assert.equal(f.renders.length, 0);
+      assert.deepEqual(f.documents, []);
+    },
+  );
+}
+
+void it('prepares a ready tab while four other tabs are loading', async (t) => {
+  const f = monitorFixture(t);
+  const loading = new Set([4, 5, 6, 7]);
+  f.state.loading = loading;
+  const connection = new AbortController();
+  const waiting = Array.from(loading, (id) =>
+    assert.rejects(
+      f.captureMonitorObservation(id, connection.signal),
+      /disconnected/,
+    ),
+  );
+  const image = await advanceUntilSettled(t, f.captureMonitorObservation(tab));
+  assert.equal(image.png, 'AA==');
+  assert.deepEqual(f.monitorLeases, ['top']);
+  connection.abort(new Error('disconnected'));
+  await Promise.all(waiting);
+});
+
+void it('finishes an active top draw and restores its lease across yield', async (t) => {
+  const f = monitorFixture(t);
+  const drawing = Promise.withResolvers<undefined>();
+  const finish = Promise.withResolvers<unknown>();
+  f.state.render = () => {
+    drawing.resolve(undefined);
+    return finish.promise;
+  };
+  const image = f.captureMonitorObservation(tab);
+  await advanceUntilSettled(t, drawing.promise);
+  const read = f.seePage({ tab, mode: 'text' });
+  await advanceBy(t, 4700);
+  assert.deepEqual(f.ended, []);
+  finish.resolve({ ok: true, png: 'AA==', drew: true });
+  const [result, text] = await advanceUntilSettled(
+    t,
+    Promise.all([image, read]),
+  );
+  assert.equal(result.png, 'AA==');
+  assert.deepEqual(f.ended, ['top']);
+  assert.ok('text' in text && text.text === 'ok');
+});
+
+for (const phase of ['capture', 'bind-frames']) {
+  void it(
+    'releases the lease directly on disconnect during ' + phase,
+    async (t) => {
+      const f = monitorFixture(t, true);
+      const connection = new AbortController();
+      const after: unknown[] = [];
+      f.state.beforeFrame = () => {
+        if (connection.signal.aborted) after.push('lookup');
+      };
+      f.state.onPageCommand = (command) => {
+        if (connection.signal.aborted) after.push(command);
+        if (command === phase) connection.abort(new Error('disconnected'));
+      };
+      await advanceUntilSettled(
+        t,
+        assert.rejects(
+          f.captureMonitorObservation(tab, connection.signal),
+          /disconnected/,
+        ),
+      );
+      assert.deepEqual(after, ['end-monitor-capture']);
+      assert.deepEqual(f.ended, ['top']);
+    },
+  );
+}
+
+void it('restores the lease without waiting for frame identities after agent yield', async (t) => {
+  const f = monitorFixture(t, true);
+  const binding = Promise.withResolvers<undefined>();
+  const reply = Promise.withResolvers<undefined>();
+  const commands: unknown[] = [];
+  f.state.onPageCommand = (command) => {
+    commands.push(command);
+    if (command === 'bind-frames') {
+      binding.resolve(undefined);
+      return reply.promise;
+    }
+    return undefined;
+  };
+  const monitor = assert.rejects(
+    f.captureMonitorObservation(tab, new AbortController().signal),
+    /yielded/,
+  );
+  await advanceUntilSettled(t, binding.promise);
+  const read = f.seePage({ tab, mode: 'text' });
+  await advanceBy(t, 4700);
+  reply.resolve(undefined);
+  const [text] = await advanceUntilSettled(t, Promise.all([read, monitor]));
+  assert.ok('text' in text && text.text === 'ok');
+  assert.deepEqual(f.ended, ['top']);
+  assert.ok(!commands.includes('end-observation'));
 });
