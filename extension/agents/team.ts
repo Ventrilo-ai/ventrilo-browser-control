@@ -66,7 +66,7 @@ export function displayAgent(
     ) {
       // Keep the verified host distinct if the name starts with another
       // provider's longer label (for example, Claude and Claude Code).
-      const label = `${agent.toLowerCase()} `;
+      const label = `${agent.toLowerCase().replace(/\s+/gu, ' ')} `;
       const repeatsHost =
         label.startsWith(`${host.toLowerCase()} `) &&
         !agentHostSchema.options.some(
@@ -458,11 +458,17 @@ export function isMainAgent(member: Member): boolean {
 /** Registration numbers survive paging, changes in sort order and deletions. */
 export function agentLabel(member: Member): string {
   if (isMainAgent(member)) return member.agent.name;
-  const { createdRevision, id } = member.chat;
+  return workerLabel(member.chat, member.agent.name);
+}
+
+function workerLabel(
+  { createdRevision, id }: MonitorChat,
+  text: string,
+): string {
   // Older rows can predate the creation revision.
   const registration =
     createdRevision === 0 ? id.slice(0, 6) : String(createdRevision);
-  return `#${registration} · ${member.agent.name}`;
+  return `#${registration} · ${text}`;
 }
 
 /** A registration can exist without any retained browser request or image. */
@@ -516,7 +522,13 @@ export function sourceOf(
   const worker = chats.get(thread);
   if (worker !== undefined && rootOf(worker) === root.id) {
     const agent = displayAgent(worker.agent, worker.host ?? null);
-    return { name: distinctText(worker.task, root.task) ?? agent.name, agent };
+    return {
+      name: workerLabel(
+        worker,
+        distinctText(worker.task, root.task) ?? agent.name,
+      ),
+      agent,
+    };
   }
   return { name: 'A worker not loaded here', agent: displayAgent(null, null) };
 }

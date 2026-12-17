@@ -5,7 +5,6 @@ import type { MonitorState, MonitorStore } from './state.ts';
 import {
   agentLabel,
   taskLabelIds,
-  noStepsRecorded,
   parentNote,
   statusLabels,
   type AgentDisplay,
@@ -139,9 +138,7 @@ export function WorkerRoster({
                     {labels.has(chat.id) ? ` · ${chat.task}` : null}
                   </span>
                   <span className="roster-now">
-                    {member.status === 'idle' && noStepsRecorded(member)
-                      ? 'No steps recorded'
-                      : statusLabels[member.status]}
+                    {statusLabels[member.status]}
                   </span>
                 </span>
               </li>

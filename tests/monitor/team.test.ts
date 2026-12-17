@@ -595,10 +595,14 @@ void it('shows an assignment once and keeps each worker selectable', () => {
 
 void it('uses the worker name when its assignment repeats the root task', () => {
   const chat = task({ task: 'Choose Cedar.' });
-  const child = worker(chat, chat, { task: 'Choose Cedar', agent: 'Claude' });
+  const child = worker(chat, chat, {
+    task: 'Choose Cedar',
+    agent: 'Claude',
+    createdRevision: 12,
+  });
   assert.equal(
     sourceOf(chat, child.id, new Map([[child.id, child]])).name,
-    'Claude',
+    '#12 · Claude',
   );
 });
 
@@ -606,6 +610,7 @@ void it('combined activity is attributed to the stream that produced it', () => 
   const root = task({ agent: 'Codex', workerCount: 1 });
   const child = worker(root, root, {
     agent: 'Claude',
+    createdRevision: 13,
     task: 'Compare fares',
   });
   const recreated = task({
@@ -624,7 +629,7 @@ void it('combined activity is attributed to the stream that produced it', () => 
     agent: { name: 'Codex', filter: 'Codex', family: 'openai' },
   });
   assert.deepEqual(sourceOf(root, child.id, chats), {
-    name: 'Compare fares',
+    name: '#13 · Compare fares',
     agent: { name: 'Claude', filter: 'Claude', family: 'claude' },
   });
   // A worker of an earlier root generation never belongs to this one.
@@ -656,7 +661,7 @@ void it('combined activity is attributed to the stream that produced it', () => 
     bytes: 1,
   };
   const busy = { ...root, latestImage: image };
-  assert.equal(imageSource(busy, chats)?.name, 'Compare fares');
+  assert.equal(imageSource(busy, chats)?.name, '#13 · Compare fares');
   // Ordinary tasks need no attribution: the task's own agent took the step.
   assert.equal(imageSource({ ...busy, workerCount: 0 }, chats), null);
   const busyMember = member(busy);
@@ -679,16 +684,16 @@ void it('combined activity is attributed to the stream that produced it', () => 
   });
   assert.equal(
     familyNow(sourced, chats),
-    'Last seen just now · Looking at the page · Compare fares',
+    'Last seen just now · Looking at the page · #13 · Compare fares',
   );
   // Home describes the entry with its step, page and screenshot source.
   assert.equal(
     leadActivity(sourced, chats),
-    'Last seen just now · Looking at the page · Compare fares · Fares',
+    'Last seen just now · Looking at the page · #13 · Compare fares · Fares',
   );
   assert.equal(
     leadActivity(member({ ...sourced.chat, activityThread: root.id }), chats),
-    'Last seen just now · Looking at the page · Main agent · Fares · Latest screenshot from Compare fares',
+    'Last seen just now · Looking at the page · Main agent · Fares · Latest screenshot from #13 · Compare fares',
   );
   assert.equal(leadActivity(member(task()), chats), 'No steps observed');
 });
@@ -936,6 +941,10 @@ void it('separates server host identity from display names for icons, labels, an
     'Antigravity Gemini',
   );
   assert.equal(displayAgent('Codex Research', 'Codex').name, 'Codex Research');
+  assert.equal(
+    displayAgent('Claude  Code Research', 'Claude').name,
+    'Claude · Claude  Code Research',
+  );
   assert.equal(displayAgent('CodexLab', 'Codex').name, 'Codex · CodexLab');
   assert.equal(displayAgent('codex Research', 'Codex').name, 'Codex Research');
   assert.equal(

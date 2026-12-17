@@ -373,6 +373,7 @@ void it('opens on the main agent unless only its sub agents took steps', () => {
   );
   // It only directs: open on the sub agent that acted last.
   assert.equal(openingAgent(subs, 'main', subAgents), 'second');
+  assert.equal(openingAgent(subs, 'main', subAgents, true), 'main');
   // An unlisted sub agent's steps play with the main agent's.
   assert.equal(
     openingAgent(

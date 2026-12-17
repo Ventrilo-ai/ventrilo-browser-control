@@ -115,11 +115,9 @@ function tabFocusMessage(status: TabFocusStatus | undefined): string | null {
 }
 
 function GoToTabButton({
-  className,
   status,
   onClick,
 }: {
-  readonly className: string;
   readonly status: TabFocusStatus | undefined;
   readonly onClick: () => void;
 }): ReactElement {
@@ -127,7 +125,7 @@ function GoToTabButton({
   return (
     <button
       type="button"
-      className={className}
+      className="watch-go-to-tab"
       aria-busy={pending || undefined}
       aria-disabled={pending || undefined}
       onClick={() => {
@@ -143,11 +141,9 @@ function GoToTabButton({
 function HelpCard({
   request,
   chatLinked,
-  tabAction,
 }: {
   readonly request: string;
   readonly chatLinked: boolean;
-  readonly tabAction: ReactElement | null;
 }): ReactElement {
   const id = useId();
   return (
@@ -163,7 +159,6 @@ function HelpCard({
           </p>
         )}
       </div>
-      {tabAction}
     </section>
   );
 }
@@ -320,7 +315,12 @@ export function WatchView({
   // Once the steps have loaded, a page nobody has picked on opens where
   // `openingAgent` says, and stays there until the person picks.
   if (picked === null && !steps.loading) {
-    const opening = openingAgent(steps.frames, chat.id, subAgents);
+    const opening = openingAgent(
+      steps.frames,
+      chat.id,
+      subAgents,
+      member.helpRequest !== null,
+    );
     if (opening !== chat.id) setPicked(opening);
   }
   const [studioOpen, setStudioOpen] = useState(false);
@@ -424,26 +424,6 @@ export function WatchView({
     focusableViewed !== null && tabFocus?.key === targetKey(focusableViewed)
       ? tabFocus.status
       : undefined;
-  const tabAction =
-    focusableViewed === null ? null : (
-      <>
-        <GoToTabButton
-          className={help === null ? 'watch-go-to-tab' : 'task-help-go-to-tab'}
-          status={focusStatus}
-          onClick={() => {
-            focusTarget(focusableViewed);
-          }}
-        />
-        <p
-          className={help === null ? 'watch-tab-note' : 'task-help-status'}
-          role="status"
-          aria-atomic="true"
-        >
-          {tabFocusMessage(focusStatus) ?? ''}
-        </p>
-      </>
-    );
-
   const refreshing =
     state.linked?.id === chat.id && state.linked.state !== 'ready';
   let refreshMessage = 'Reconnect to refresh this task.';
@@ -533,7 +513,14 @@ export function WatchView({
                     title.current?.focus({ preventScroll: true });
                   }}
                 />
-                {help === null ? tabAction : null}
+                {focusableViewed === null ? null : (
+                  <GoToTabButton
+                    status={focusStatus}
+                    onClick={() => {
+                      focusTarget(focusableViewed);
+                    }}
+                  />
+                )}
                 {canShareTimelapse ? (
                   <button
                     type="button"
@@ -554,6 +541,15 @@ export function WatchView({
                   />
                 )}
                 <AdmittedWorkNotice chat={chat} />
+                {focusableViewed === null ? null : (
+                  <p
+                    className="watch-tab-note"
+                    role="status"
+                    aria-atomic="true"
+                  >
+                    {tabFocusMessage(focusStatus) ?? ''}
+                  </p>
+                )}
               </div>
               <PinButton chat={chat} online={online} store={store} />
               <TaskActions
@@ -565,11 +561,7 @@ export function WatchView({
             </div>
           </div>
           {help === null ? null : (
-            <HelpCard
-              request={help}
-              chatLinked={chat.chat_url !== null}
-              tabAction={tabAction}
-            />
+            <HelpCard request={help} chatLinked={chat.chat_url !== null} />
           )}
           {refreshing ? (
             <div className="watch-refresh">

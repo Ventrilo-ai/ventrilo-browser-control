@@ -2696,8 +2696,7 @@ button.stop-task:hover:not(:disabled, [aria-disabled='true']) {
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;
 }
-.watch-tab-note:empty,
-.task-help-status:empty {
+.watch-tab-note:empty {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2718,8 +2717,7 @@ button.watch-go-to-tab {
   justify-content: center;
   gap: var(--space-6);
 }
-button.watch-go-to-tab .ui-icon,
-button.task-help-go-to-tab .ui-icon {
+button.watch-go-to-tab .ui-icon {
   width: 16px;
   height: 16px;
 }
@@ -2842,27 +2840,13 @@ button.watch-pin[data-pinned] .ui-icon {
 }
 .task-help-return {
   margin-block-start: var(--space-4);
-}
-.task-help-status {
-  grid-column: 1 / -1;
-}
-.task-help-return,
-.task-help-status {
   color: var(--color-muted);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
 }
-button.task-help-go-to-tab {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-}
 @container watch (width >= 560px) {
   .task-help {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
   }
 }

@@ -370,15 +370,15 @@ sub agents. The person picks one, and the player, header and Activity list show
 only that agent's steps, filtered from the root's one history by image thread;
 steps of workers that are not loaded play with the main agent's, so they stay
 watchable. The main agent is shown first, or the sub agent that acted last when
-the main agent has no steps. The roster shows each assignment once, counting the
-selected heading. Comparisons ignore repeated or surrounding whitespace and a
-final period. Every agent remains selectable with its task in its accessible
-name. A direct `#chat=<worker>` link shows that worker as an ordinary task.
-Older links carrying `worker=` open the root. Inline widgets add the task, a
-read-only roster and combined activity labeled per image thread; unloaded
-threads read as unloaded workers rather than the root agent. The monitor
-distinguishes an agent report from an observed browser or file request. Silence
-says when work was last observed.
+the main agent has no steps and no active help request. The roster shows each
+assignment once, counting the selected heading. Comparisons ignore repeated or
+surrounding whitespace and a final period. Every agent remains selectable with
+its task in its accessible name. A direct `#chat=<worker>` link shows that
+worker as an ordinary task. Older links carrying `worker=` open the root. Inline
+widgets add the task, a read-only roster and combined activity labeled per image
+thread; unloaded threads read as unloaded workers rather than the root agent.
+The monitor distinguishes an agent report from an observed browser or file
+request. Silence says when work was last observed.
 
 Registration numbers come from each worker’s creation revision, so identical
 names stay distinct as pages load. A worker without a retained request or image
