@@ -12,7 +12,6 @@ import {
   activityControlQuery,
   focusTargetQuery,
   focusTargetVersion,
-  agentContextQuery,
   visibilitySchema,
   chatLinkSchema,
   pinSchema,
@@ -325,23 +324,21 @@ function projectEntry(entry: HistoryEntry, level: number): object {
   );
 }
 
-interface ChatFields {
-  readonly focusTarget: boolean;
-  readonly agentContext: boolean;
-}
-
 function projectChat(
   chat: MonitorChat,
   level: number,
-  fields: ChatFields,
+  includeFocusTarget: boolean,
 ): object {
-  if (level >= 10 && fields.focusTarget && fields.agentContext) return chat;
+  // Preserve historical notes in storage, but only project requests for help.
+  const report =
+    (chat.report?.state === 'done' || chat.report?.state === 'stopped') &&
+    'note' in chat.report
+      ? { state: chat.report.state }
+      : chat.report;
+  if (level >= 10 && includeFocusTarget)
+    return report === chat.report ? chat : { ...chat, report };
   const chat_url =
     level < 7 && chat.chat_url?.startsWith('claude:') ? null : chat.chat_url;
-  const report =
-    level < 10 && chat.report?.state === 'done' && 'note' in chat.report
-      ? { state: 'done' as const }
-      : chat.report;
   const latestImage =
     chat.latestImage === null ? null : projectEntry(chat.latestImage, level);
   const activityAction =
@@ -357,8 +354,7 @@ function projectChat(
     latestImage,
     activity,
   };
-  if (!fields.focusTarget) delete legacy['focusTarget'];
-  if (!fields.agentContext) delete legacy['delegatedDuring'];
+  if (!includeFocusTarget) delete legacy['focusTarget'];
   if (level < 8) delete legacy['host'];
   if (level >= 4) return legacy;
   if (level >= 2)
@@ -374,7 +370,7 @@ function snapshotResponse(
   snapshot: MonitorSnapshot,
   includeBrowserMetadata: boolean,
   activityLevel: number,
-  fields: ChatFields,
+  includeFocusTarget: boolean,
   generation: string | undefined,
 ): Response {
   return Response.json(
@@ -385,7 +381,7 @@ function snapshotResponse(
         ? snapshot.browsers
         : snapshot.browsers.map(legacyBrowser),
       chats: snapshot.chats.map((chat) =>
-        projectChat(chat, activityLevel, fields),
+        projectChat(chat, activityLevel, includeFocusTarget),
       ),
     },
     { headers: monitorHeaders },
@@ -412,10 +408,8 @@ export async function monitorResponse(
   const activityLevel = activityControlLevel(
     url.searchParams.get(activityControlQuery),
   );
-  const fields = {
-    focusTarget: url.searchParams.get(focusTargetQuery) === focusTargetVersion,
-    agentContext: url.searchParams.get(agentContextQuery) === '1',
-  };
+  const includeFocusTarget =
+    url.searchParams.get(focusTargetQuery) === focusTargetVersion;
   const generation = activityLevel >= 3 ? store.generation() : undefined;
   try {
     if (request.method === 'GET') {
@@ -450,11 +444,17 @@ export async function monitorResponse(
           },
           includeBrowserMetadata,
           activityLevel,
-          fields,
+          includeFocusTarget,
           generation,
         );
       if (url.pathname === '/monitor/chat')
-        return chatResponse(store, url, browser, activityLevel, fields);
+        return chatResponse(
+          store,
+          url,
+          browser,
+          activityLevel,
+          includeFocusTarget,
+        );
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
         const page = store.history(chat, before, browser);
@@ -491,7 +491,7 @@ export async function monitorResponse(
           store.snapshot(online, undefined, undefined, requiredProtocol),
           includeBrowserMetadata,
           activityLevel,
-          fields,
+          includeFocusTarget,
           generation,
         );
       }
@@ -522,7 +522,7 @@ export async function monitorResponse(
           store.snapshot(online, undefined, undefined, requiredProtocol),
           includeBrowserMetadata,
           activityLevel,
-          fields,
+          includeFocusTarget,
           generation,
         );
       } else if (url.pathname === '/monitor/pin') {
@@ -561,7 +561,7 @@ function chatResponse(
   url: URL,
   browser: string | undefined,
   activityLevel: number,
-  fields: ChatFields,
+  includeFocusTarget: boolean,
 ): Response {
   const chat = store.getChat(
     chatKeySchema.parse(url.searchParams.get('chat')),
@@ -574,7 +574,7 @@ function chatResponse(
     });
   return Response.json(
     {
-      chat: projectChat(chat, activityLevel, fields),
+      chat: projectChat(chat, activityLevel, includeFocusTarget),
       tasksEpoch: store.tasksEpoch(),
     },
     { headers: monitorHeaders },

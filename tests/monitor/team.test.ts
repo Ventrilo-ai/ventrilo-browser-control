@@ -8,6 +8,7 @@ import {
   agentOptions,
   buildTeam,
   displayAgent,
+  distinctText,
   familyNow,
   familyOf,
   filterLeads,
@@ -22,6 +23,7 @@ import {
   noStepsRecorded,
   sourceOf,
   taskAgents,
+  taskLabelIds,
   type HomeFilters,
   type Lead,
   type Member,
@@ -198,10 +200,10 @@ void it('distinguishes identical worker registrations and keeps actions without 
   );
 });
 
-void it('keeps the note the agent left in its report', () => {
+void it('shows only help requests, even for older reports with completion or stop notes', () => {
   assert.equal(
     member(task({ report: { state: 'needs_help', note: 'Sign in.' } }))
-      .statusNote,
+      .helpRequest,
     'Sign in.',
   );
   assert.equal(
@@ -210,8 +212,8 @@ void it('keeps the note the agent left in its report', () => {
         ...stopped,
         report: { state: 'stopped', note: 'Compared one route.' },
       }),
-    ).statusNote,
-    'Compared one route.',
+    ).helpRequest,
+    null,
   );
   assert.equal(
     member(
@@ -219,12 +221,12 @@ void it('keeps the note the agent left in its report', () => {
         ...done,
         report: { state: 'done', note: 'Booked the nonstop flight.' },
       }),
-    ).statusNote,
-    'Booked the nonstop flight.',
+    ).helpRequest,
+    null,
   );
-  assert.equal(member(task(stopped)).statusNote, null);
-  assert.equal(member(task(done)).statusNote, null);
-  assert.equal(member(task(working)).statusNote, null);
+  assert.equal(member(task(stopped)).helpRequest, null);
+  assert.equal(member(task(done)).helpRequest, null);
+  assert.equal(member(task(working)).helpRequest, null);
 });
 
 void it('turns idle after five minutes without activity', () => {
@@ -575,6 +577,31 @@ void it('a task without sub agents, and a sub agent, have no agents list', () =>
   }
 });
 
+void it('shows an assignment once and keeps each worker selectable', () => {
+  const root = task({ task: 'Compare rates.' });
+  const first = worker(root, root, { task: 'Check Cedar at $150.' });
+  const second = worker(root, root, { task: '  Check   Cedar at $150 ' });
+  const other = worker(root, root, { task: 'Check Cedar at $151.' });
+  const agents = [root, first, second, other].map((chat) => member(chat));
+  assert.deepEqual([...taskLabelIds(agents, root.task)], [first.id, other.id]);
+  assert.deepEqual([...taskLabelIds(agents, second.task)], [root.id, other.id]);
+  assert.equal(agents.length, 4);
+  assert.equal(
+    distinctText('Check on Dec 17.', 'Check on Dec 16'),
+    'Check on Dec 17.',
+  );
+  assert.equal(distinctText('Check A.', 'Check a.'), 'Check A.');
+});
+
+void it('uses the worker name when its assignment repeats the root task', () => {
+  const chat = task({ task: 'Choose Cedar.' });
+  const child = worker(chat, chat, { task: 'Choose Cedar', agent: 'Claude' });
+  assert.equal(
+    sourceOf(chat, child.id, new Map([[child.id, child]])).name,
+    'Claude',
+  );
+});
+
 void it('combined activity is attributed to the stream that produced it', () => {
   const root = task({ agent: 'Codex', workerCount: 1 });
   const child = worker(root, root, {
@@ -657,7 +684,11 @@ void it('combined activity is attributed to the stream that produced it', () => 
   // Home describes the entry with its step, page and screenshot source.
   assert.equal(
     leadActivity(sourced, chats),
-    'Last seen just now · Looking at the page · Compare fares · Fares · Latest screenshot from Compare fares',
+    'Last seen just now · Looking at the page · Compare fares · Fares',
+  );
+  assert.equal(
+    leadActivity(member({ ...sourced.chat, activityThread: root.id }), chats),
+    'Last seen just now · Looking at the page · Main agent · Fares · Latest screenshot from Compare fares',
   );
   assert.equal(leadActivity(member(task()), chats), 'No steps observed');
 });
@@ -900,6 +931,29 @@ void it('separates server host identity from display names for icons, labels, an
     filter: 'Antigravity',
     family: 'antigravity',
   });
+  assert.equal(
+    displayAgent('Antigravity Gemini', 'Antigravity').name,
+    'Antigravity Gemini',
+  );
+  assert.equal(displayAgent('Codex Research', 'Codex').name, 'Codex Research');
+  assert.equal(displayAgent('CodexLab', 'Codex').name, 'Codex · CodexLab');
+  assert.equal(displayAgent('codex Research', 'Codex').name, 'Codex Research');
+  assert.equal(
+    displayAgent('Claude code', 'Claude').name,
+    'Claude · Claude code',
+  );
+  assert.equal(
+    displayAgent('Claude Code', 'Claude').name,
+    'Claude · Claude Code',
+  );
+  assert.equal(
+    displayAgent('Claude Code Research', 'Claude').name,
+    'Claude · Claude Code Research',
+  );
+  assert.equal(
+    displayAgent('Claude Code Research', 'Claude Code').name,
+    'Claude Code Research',
+  );
   assert.deepEqual(displayAgent('Scout', 'Antigravity'), {
     name: 'Antigravity · Scout',
     filter: 'Antigravity',

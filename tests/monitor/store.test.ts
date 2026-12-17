@@ -1268,29 +1268,6 @@ void it('returns the full current monitor contract on state and detail reads wit
   );
   assert.equal(detail.tasksEpoch, snapshot.tasksEpoch);
   assert.equal(detail.chat.worker?.parent, thread);
-  assert.equal(detail.chat.delegatedDuring, undefined);
-  assert.equal(
-    snapshot.chats.find((chat) => chat.id === worker.thread)?.delegatedDuring,
-    undefined,
-  );
-  const modern = `activity_control=${activityControlVersion}&focus_target=1`;
-  const olderViewer = monitorChatDetailSchema.parse(
-    await (await request(`chat?chat=${worker.thread}&${modern}`)).json(),
-  );
-  assert.equal(olderViewer.chat.delegatedDuring, undefined);
-  const optedIn = monitorChatDetailSchema.parse(
-    await (
-      await request(`chat?chat=${worker.thread}&${modern}&agent_context=1`)
-    ).json(),
-  );
-  assert.equal(optedIn.chat.delegatedDuring, task);
-  const state = monitorSnapshotSchema.parse(
-    await (await request('state?agent_context=1')).json(),
-  );
-  assert.equal(
-    state.chats.find((chat) => chat.id === worker.thread)?.delegatedDuring,
-    task,
-  );
   assert.equal(detail.chat.task, otherTask);
   assert.deepEqual(detail.chat.report, workingReport);
   assert.equal(detail.chat.agent, 'Codex');
@@ -2301,75 +2278,6 @@ void it('deleting a tracked session invalidates its activities and manually remo
   const fresh = store.track({ ...registration, activity: otherTask });
   assert.equal(fresh.state, 'linked');
   assert.notEqual(fresh.thread, result.thread);
-});
-
-void it('keeps the immediate parent task at each registration and removes the copy when that parent is deleted', (context) => {
-  const { database, store, reopen } = fixture();
-  context.after(() => {
-    database.close();
-  });
-  const native = 'codex:' + task;
-  const root = registeredWorker(store, task, {
-    native,
-    task: 'Compare trains.',
-  });
-  const first = registeredWorker(store, otherTask, {
-    parent_activity: task,
-    task: 'Find prices.',
-  });
-  const nested = registeredWorker(store, workerActivity(), {
-    parent_activity: otherTask,
-    task: 'Check fees.',
-  });
-  const next = workerActivity();
-  const renamed = registeredWorker(store, next, {
-    native,
-    task: 'Compare hotels.',
-  });
-  assert.equal(renamed.thread, root.thread);
-  const second = registeredWorker(store, workerActivity(), {
-    parent_activity: next,
-    task: 'Find prices.',
-  });
-  const restored = reopen();
-  assert.equal(
-    restored.getChat(first.thread)?.delegatedDuring,
-    'Compare trains.',
-  );
-  assert.equal(
-    restored.getChat(second.thread)?.delegatedDuring,
-    'Compare hotels.',
-  );
-  assert.equal(
-    restored.getChat(nested.thread)?.delegatedDuring,
-    'Find prices.',
-  );
-  assert.notEqual(
-    creationRevision(restored, first.thread),
-    creationRevision(restored, second.thread),
-  );
-  database
-    .prepare('UPDATE cloud_monitor_v1_chats SET controller = ? WHERE id = ?')
-    .run(browserA, nested.thread);
-  const filtered = restored.getChat(nested.thread, browserA);
-  assert.ok(filtered);
-  assert.equal(filtered.delegatedDuring, undefined);
-  restored.deleteChat(root.thread, creationRevision(restored, root.thread));
-  assert.ok(restored.getChat(first.thread));
-  assert.equal(restored.getChat(first.thread)?.delegatedDuring, undefined);
-  assert.equal(restored.getChat(second.thread)?.delegatedDuring, undefined);
-  assert.equal(
-    restored.getChat(nested.thread)?.delegatedDuring,
-    'Find prices.',
-  );
-  assert.equal(
-    database
-      .prepare(
-        'SELECT delegated_during FROM cloud_monitor_v1_chats WHERE id = ?',
-      )
-      .get(first.thread)?.['delegated_during'],
-    null,
-  );
 });
 
 void it('registers a worker and its metadata atomically without admitting a fake step', (context) => {
@@ -5706,7 +5614,7 @@ void it('ignores a stale or future app snapshot left by a different Worker', (co
   }
 });
 
-void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor viewers', async (context) => {
+void it('keeps stored notes intact but sends only help requests to every Monitor version', async (context) => {
   const { database, store, reopen } = fixture();
   context.after(() => {
     database.close();
@@ -5796,26 +5704,29 @@ void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor vi
     return response.json();
   };
 
-  for (const currentVersion of ['10', activityControlVersion]) {
+  for (const query of ['', `${focusTargetQuery}=${focusTargetVersion}`]) {
     const state = monitorSnapshotSchema.parse(
-      await read('state', currentVersion),
+      await read(`state?${query}`, activityControlVersion),
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === doneTask.thread)?.report,
-      { state: 'done', note: doneNote },
+      { state: 'done' },
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === stoppedTask.thread)?.report,
-      { state: 'stopped', note: stoppedNote },
+      { state: 'stopped' },
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === helpTask.thread)?.report,
       { state: 'needs_help', note: helpNote },
     );
     const detail = monitorChatDetailSchema.parse(
-      await read(`chat?chat=${doneTask.thread}`, currentVersion),
+      await read(
+        `chat?chat=${doneTask.thread}&${query}`,
+        activityControlVersion,
+      ),
     );
-    assert.deepEqual(detail.chat.report, { state: 'done', note: doneNote });
+    assert.deepEqual(detail.chat.report, { state: 'done' });
   }
 
   const legacyStateSchema = z.object({
@@ -5836,7 +5747,7 @@ void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor vi
       state.chats.find((chat) => chat.id === stoppedTask.thread)?.report,
       legacyVersion === '1' || legacyVersion === undefined
         ? null
-        : { state: 'stopped', note: stoppedNote },
+        : { state: 'stopped' },
       String(legacyVersion),
     );
     assert.deepEqual(

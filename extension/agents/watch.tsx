@@ -38,7 +38,6 @@ import { TaskActions, pinFailure } from './task-actions.tsx';
 import { TaskAgentList } from './task-agents.tsx';
 import { AgentLabel, StatusBadge } from './task-meta.tsx';
 import {
-  agentLabel,
   isMainAgent,
   noStepsRecorded,
   lastActive,
@@ -104,7 +103,6 @@ type TabFocusStatus = 'pending' | 'missing' | 'unavailable' | 'failed';
 
 interface TabFocusState {
   readonly key: string;
-  readonly source: 'header' | 'main-note' | 'viewed-note';
   readonly status: TabFocusStatus;
 }
 
@@ -119,12 +117,10 @@ function tabFocusMessage(status: TabFocusStatus | undefined): string | null {
 function GoToTabButton({
   className,
   status,
-  disambiguate,
   onClick,
 }: {
   readonly className: string;
   readonly status: TabFocusStatus | undefined;
-  readonly disambiguate?: string | undefined;
   readonly onClick: () => void;
 }): ReactElement {
   const pending = status === 'pending';
@@ -139,76 +135,37 @@ function GoToTabButton({
       }}
     >
       {pending ? 'Switching…' : 'Go to tab'}
-      {disambiguate === undefined ? null : (
-        <span className="visually-hidden"> {disambiguate}</span>
-      )}
       <OpenIcon />
     </button>
   );
 }
 
-/** What the agent needs from the person, or any other note it left. */
-function TaskNote({
-  member,
+function HelpCard({
+  request,
   chatLinked,
-  fromMain = false,
-  goToTab,
+  tabAction,
 }: {
-  readonly member: Member;
-  /** The task's header offers Open in Chat. */
+  readonly request: string;
   readonly chatLinked: boolean;
-  /** The main agent's note, shown while a sub agent is watched. */
-  readonly fromMain?: boolean;
-  readonly goToTab?:
-    | {
-        readonly status: TabFocusStatus | undefined;
-        readonly disambiguate?: string | undefined;
-        readonly onClick: () => void;
-      }
-    | undefined;
-}): ReactElement | null {
+  readonly tabAction: ReactElement | null;
+}): ReactElement {
   const id = useId();
-  const { status, statusNote } = member;
-  if (status === 'needs_help') {
-    const focusMessage = tabFocusMessage(goToTab?.status);
-    return (
-      <section className="task-note" data-tone="warning" aria-labelledby={id}>
-        <h2 id={id}>
-          {fromMain ? 'The main agent needs your help' : 'Needs your help'}
-        </h2>
-        {statusNote === null ? null : <p>{statusNote}</p>}
-        {/* With a chat link, the header's Open in Chat is the way back. */}
+  return (
+    <section className="task-help" aria-labelledby={id}>
+      <h2 id={id}>
+        <StatusBadge status="needs_help" />
+      </h2>
+      <div className="task-help-body">
+        <p>{request}</p>
         {chatLinked ? null : (
-          <p>
-            Go back to the chat where this task started to help it continue.
+          <p className="task-help-return">
+            Reply in the original chat to continue.
           </p>
         )}
-        {goToTab === undefined ? null : (
-          <div className="task-note-actions">
-            <GoToTabButton
-              className="task-note-go-to-tab"
-              status={goToTab.status}
-              disambiguate={goToTab.disambiguate}
-              onClick={goToTab.onClick}
-            />
-            <p className="task-note-status" role="status" aria-atomic="true">
-              {focusMessage ?? ''}
-            </p>
-          </div>
-        )}
-      </section>
-    );
-  }
-  if (statusNote !== null)
-    return (
-      <section className="task-note" aria-labelledby={id}>
-        <h2 id={id}>
-          {fromMain ? 'Note from the main agent' : 'Note from the agent'}
-        </h2>
-        <p>{statusNote}</p>
-      </section>
-    );
-  return null;
+      </div>
+      {tabAction}
+    </section>
+  );
 }
 
 function PinButton({
@@ -445,50 +402,47 @@ export function WatchView({
     snapshot: state.snapshot,
   };
   const focusableViewed = focusableTabTarget(viewed.chat, focusContext);
-  const focusableMain =
-    viewed === member
-      ? focusableViewed
-      : focusableTabTarget(member.chat, focusContext);
   function targetKey(target: FocusTabTarget): string {
     return `${target.browser}:${target.generation}:${target.thread}:${String(target.tab)}`;
   }
-  function statusFor(
-    target: FocusTabTarget | null,
-    source: TabFocusState['source'],
-  ): TabFocusStatus | undefined {
-    if (target === null || tabFocus?.source !== source) return undefined;
-    return tabFocus.key === targetKey(target) ? tabFocus.status : undefined;
-  }
-  function focusTarget(
-    target: FocusTabTarget,
-    source: TabFocusState['source'],
-  ): void {
+  function focusTarget(target: FocusTabTarget): void {
     const focus = surface.focusTab;
     if (focus === undefined) return;
     const key = targetKey(target);
-    if (
-      tabFocus?.status === 'pending' &&
-      tabFocus.key === key &&
-      tabFocus.source === source
-    )
-      return;
+    if (tabFocus?.status === 'pending' && tabFocus.key === key) return;
     const attempt = ++focusAttempt.current;
-    setTabFocus({ key, source, status: 'pending' });
+    setTabFocus({ key, status: 'pending' });
     void focus(target)
       .catch(() => 'failed' as const)
       .then((result) => {
         if (focusAttempt.current !== attempt) return;
-        setTabFocus(
-          result === 'focused' ? null : { key, source, status: result },
-        );
+        setTabFocus(result === 'focused' ? null : { key, status: result });
       });
   }
-  const headerFocusStatus = statusFor(focusableViewed, 'header');
-  const headerFocusMessage = tabFocusMessage(headerFocusStatus);
-  const mainDiffersFromViewed =
-    viewed !== member &&
-    focusableMain !== null &&
-    focusableViewed?.tab !== focusableMain.tab;
+  const help = viewed.helpRequest;
+  const focusStatus =
+    focusableViewed !== null && tabFocus?.key === targetKey(focusableViewed)
+      ? tabFocus.status
+      : undefined;
+  const tabAction =
+    focusableViewed === null ? null : (
+      <>
+        <GoToTabButton
+          className={help === null ? 'watch-go-to-tab' : 'task-help-go-to-tab'}
+          status={focusStatus}
+          onClick={() => {
+            focusTarget(focusableViewed);
+          }}
+        />
+        <p
+          className={help === null ? 'watch-tab-note' : 'task-help-status'}
+          role="status"
+          aria-atomic="true"
+        >
+          {tabFocusMessage(focusStatus) ?? ''}
+        </p>
+      </>
+    );
 
   const refreshing =
     state.linked?.id === chat.id && state.linked.state !== 'ready';
@@ -528,7 +482,7 @@ export function WatchView({
       aria-labelledby={titleId}
     >
       {/* Outside the layout, which a maximized player hides. */}
-      <ActivityStatusAnnouncement member={member} />
+      <ActivityStatusAnnouncement key={viewed.chat.id} member={viewed} />
       <div className="watch-layout">
         <button type="button" className="ghost watch-back" onClick={onBack}>
           <BackIcon />
@@ -579,15 +533,7 @@ export function WatchView({
                     title.current?.focus({ preventScroll: true });
                   }}
                 />
-                {focusableViewed === null ? null : (
-                  <GoToTabButton
-                    className="watch-go-to-tab"
-                    status={headerFocusStatus}
-                    onClick={() => {
-                      focusTarget(focusableViewed, 'header');
-                    }}
-                  />
-                )}
+                {help === null ? tabAction : null}
                 {canShareTimelapse ? (
                   <button
                     type="button"
@@ -608,15 +554,6 @@ export function WatchView({
                   />
                 )}
                 <AdmittedWorkNotice chat={chat} />
-                {focusableViewed === null ? null : (
-                  <p
-                    className="watch-tab-note"
-                    role="status"
-                    aria-atomic="true"
-                  >
-                    {headerFocusMessage ?? ''}
-                  </p>
-                )}
               </div>
               <PinButton chat={chat} online={online} store={store} />
               <TaskActions
@@ -627,51 +564,11 @@ export function WatchView({
               />
             </div>
           </div>
-          {isMainAgent(viewed) ? null : (
-            <p className="watch-delegation">
-              {agentLabel(viewed)} · Registered{' '}
-              {new Date(viewed.chat.firstAt).toLocaleString()}
-              {viewed.chat.delegatedDuring === undefined ? null : (
-                <> · Delegated during “{viewed.chat.delegatedDuring}”</>
-              )}
-            </p>
-          )}
-          {/* The task's own note stays while a sub agent is watched. */}
-          <TaskNote
-            member={member}
-            chatLinked={chat.chat_url !== null}
-            fromMain={viewed !== member}
-            goToTab={
-              focusableMain === null
-                ? undefined
-                : {
-                    status: statusFor(focusableMain, 'main-note'),
-                    disambiguate: mainDiffersFromViewed
-                      ? 'for the main agent'
-                      : undefined,
-                    onClick: () => {
-                      focusTarget(focusableMain, 'main-note');
-                    },
-                  }
-            }
-          />
-          {/* Its way back is already named above when both need help. */}
-          {viewed === member ? null : (
-            <TaskNote
-              member={viewed}
-              chatLinked={
-                chat.chat_url !== null || member.status === 'needs_help'
-              }
-              goToTab={
-                focusableViewed === null
-                  ? undefined
-                  : {
-                      status: statusFor(focusableViewed, 'viewed-note'),
-                      onClick: () => {
-                        focusTarget(focusableViewed, 'viewed-note');
-                      },
-                    }
-              }
+          {help === null ? null : (
+            <HelpCard
+              request={help}
+              chatLinked={chat.chat_url !== null}
+              tabAction={tabAction}
             />
           )}
           {refreshing ? (

@@ -5,7 +5,6 @@ import {
 } from '../analytics/index.ts';
 import {
   activityControlMutationSchema,
-  agentContextQuery,
   activityControlQuery,
   activityControlVersions,
   browserRenameSchema,
@@ -51,7 +50,6 @@ export interface UsageAnalyticsEdit {
 export const monitorReadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('state'),
-    [agentContextQuery]: z.literal('1').optional(),
     before: z.string().max(256).optional(),
     [browserMetadataQuery]: browserMetadataOptIn,
     [activityControlQuery]: activityControlOptIn,
@@ -59,7 +57,6 @@ export const monitorReadSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('chat'),
-    [agentContextQuery]: z.literal('1').optional(),
     chat: chatKeySchema,
     [activityControlQuery]: activityControlOptIn,
     [monitorRequestGenerationQuery]: optionalViewerGeneration,
@@ -86,7 +83,6 @@ export const monitorUpdateSchema = z.discriminatedUnion('kind', [
   z.object({
     ...activityControlMutationSchema.shape,
     kind: z.literal('activity-control'),
-    [agentContextQuery]: z.literal('1').optional(),
     [monitorRequestGenerationQuery]: z.uuid(),
     [browserMetadataQuery]: browserMetadataOptIn,
     [activityControlQuery]: z.enum(activityControlVersions(3)),
@@ -130,7 +126,6 @@ export const monitorUpdateSchema = z.discriminatedUnion('kind', [
   z.object({
     ...deleteChatSchema.shape,
     kind: z.literal('delete'),
-    [agentContextQuery]: z.literal('1').optional(),
     [monitorRequestGenerationQuery]: z.uuid(),
     [browserMetadataQuery]: browserMetadataOptIn,
     [activityControlQuery]: activityControlOptIn,

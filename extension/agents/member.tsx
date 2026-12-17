@@ -4,6 +4,7 @@ import { AgentIcon } from './agent.tsx';
 import type { MonitorState, MonitorStore } from './state.ts';
 import {
   agentLabel,
+  taskLabelIds,
   noStepsRecorded,
   parentNote,
   statusLabels,
@@ -36,13 +37,13 @@ export function Avatar({
   );
 }
 
-export function ActivityNote({
+export function InlineHelpRequest({
   member,
 }: {
   readonly member: Member;
 }): ReactElement | null {
-  if (member.statusNote === null) return null;
-  return <p className="activity-note">{member.statusNote}</p>;
+  if (member.helpRequest === null) return null;
+  return <p className="inline-help-request">{member.helpRequest}</p>;
 }
 
 /** Announces changes to the focused task once, even if the monitor polls again. */
@@ -53,7 +54,7 @@ export function ActivityStatusAnnouncement({
 }): ReactElement {
   const region = useRef<HTMLParagraphElement>(null);
   const previous = useRef<string | undefined>(undefined);
-  const message = [statusLabels[member.status], member.statusNote]
+  const message = [statusLabels[member.status], member.helpRequest]
     .filter((part) => part !== null)
     .join('. ');
   useEffect(() => {
@@ -93,12 +94,18 @@ const rosterRows = 3;
  */
 export function WorkerRoster({
   workers,
+  rootTask,
   total,
 }: {
   readonly workers: readonly Placed[];
+  readonly rootTask: string;
   readonly total: number;
 }): ReactElement {
   const rows = workers.slice(0, rosterRows);
+  const labels = taskLabelIds(
+    rows.map(({ member }) => member),
+    rootTask,
+  );
   const more = Math.max(0, total - rows.length);
   return (
     <div className="roster">
@@ -109,16 +116,8 @@ export function WorkerRoster({
         <ul className="roster-list">
           {rows.map((placed) => {
             const { member } = placed;
-            const note = parentNote(placed);
-            const title = [
-              agentLabel(member),
-              member.chat.task,
-              member.chat.delegatedDuring === undefined
-                ? null
-                : `Delegated during “${member.chat.delegatedDuring}”`,
-              member.statusNote,
-              note,
-            ]
+            const { chat } = member;
+            const title = [agentLabel(member), chat.task, parentNote(placed)]
               .filter((part) => part !== null)
               .join(' · ');
             return (
@@ -136,7 +135,8 @@ export function WorkerRoster({
                     <AgentIcon family={member.agent.family} />
                   </span>
                   <span className="roster-title">
-                    {agentLabel(member)} · {member.chat.task}
+                    {agentLabel(member)}
+                    {labels.has(chat.id) ? ` · ${chat.task}` : null}
                   </span>
                   <span className="roster-now">
                     {member.status === 'idle' && noStepsRecorded(member)
