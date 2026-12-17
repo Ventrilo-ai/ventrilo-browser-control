@@ -1697,13 +1697,20 @@ export class MonitorStore {
     if (control.stop_id !== undefined) return this.#stoppedWork(control);
 
     const priorRow = this.#one(
-      'SELECT agent_name, activity_report, done_note, usage_client, run_started_at, usage_app, chat_url, chat_link_edited FROM cloud_monitor_v1_chats WHERE id = ?',
+      `SELECT ${savedTaskExpression} AS saved_task, agent_name, activity_report, done_note,
+         usage_client, run_started_at, usage_app, chat_url, chat_link_edited
+       FROM cloud_monitor_v1_chats WHERE id = ?`,
       thread,
     );
     const parsedPrior =
       priorRow === undefined
         ? undefined
-        : taskUsageRowSchema.extend(chatLinkRowSchema.shape).parse(priorRow);
+        : taskUsageRowSchema
+            .extend({
+              ...chatLinkRowSchema.shape,
+              saved_task: chatRowSchema.shape.saved_task,
+            })
+            .parse(priorRow);
     const prior =
       parsedPrior === undefined
         ? undefined
@@ -1720,8 +1727,17 @@ export class MonitorStore {
         input.report.state === 'done'
           ? '{"state":"done"}'
           : JSON.stringify(input.report);
+    // MCP drops completion text from cached clients. A repeated completion
+    // must not erase a note saved before the upgrade.
+    const previousNote =
+      prior?.activity_report?.state === 'done' &&
+      (task === null || task === prior.saved_task)
+        ? prior.activity_report.note
+        : undefined;
     const doneNote =
-      input.report?.state === 'done' ? (input.report.note ?? null) : null;
+      input.report?.state === 'done'
+        ? (input.report.note ?? previousNote ?? null)
+        : null;
     const rawHost = prior?.usage_client ?? null;
     const savedHost = agentHost(rawHost);
     const nextHost = nextStoredHost(rawHost, input.usage_client ?? null);
