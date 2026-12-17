@@ -102,7 +102,9 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
       }
       _emit(entries) {
         if (this._disconnected) return;
-        this._callback(entries, this);
+        const active = entries.filter((entry) => this._targets.has(entry.target));
+        if (active.length === 0) return;
+        this._callback(active, this);
       }
     }
 
@@ -154,7 +156,9 @@ function createInstrumentedPage(options: PageOptions = {}): Context {
         return drained;
       }
       _emit(entries) {
-        this._callback(entries, this);
+        const active = entries.filter((entry) => this._targets.has(entry.target));
+        if (active.length === 0) return;
+        this._callback(active, this);
       }
     }
 
@@ -260,11 +264,14 @@ function wireHiddenLayoutSupport(page: Context): void {
       const list = listeners.get(type) ?? [];
       listeners.set(type, list.filter((item) => item !== fn));
     };
-    function setHidden(nextHidden) {
-      document.hidden = nextHidden;
+    function dispatchVisibilityChange() {
       for (const fn of listeners.get('visibilitychange') ?? []) {
         fn({ isTrusted: true });
       }
+    }
+    function setHidden(nextHidden) {
+      document.hidden = nextHidden;
+      dispatchVisibilityChange();
     }
 
     Object.defineProperties(Element.prototype, {
@@ -563,6 +570,44 @@ void describe('page interference: WebIDL interface & global surface parity', () 
       cafLength: 1,
       strictReceiver: 'undefined',
       receivedTimestamp: 42.25,
+    });
+
+    // Also verify strict-mode receiver, error isolation, and no native replay during hidden advance().
+    const hiddenPage = createInstrumentedPage({ hidden: true });
+    wireHiddenLayoutSupport(hiddenPage);
+    await runScheduler(hiddenPage, 'install');
+    runInContext(
+      `
+      globalThis._advRaf = { receivers: [], ran: [] };
+      window.requestAnimationFrame(function () {
+        'use strict';
+        globalThis._advRaf.receivers.push(this === undefined ? 'undefined' : typeof this);
+        globalThis._advRaf.ran.push('boom');
+        throw new Error('hidden raf failure');
+      });
+      window.requestAnimationFrame(function () {
+        'use strict';
+        globalThis._advRaf.receivers.push(this === undefined ? 'undefined' : typeof this);
+        globalThis._advRaf.ran.push('ok');
+      });
+      `,
+      hiddenPage,
+    );
+    const advState = await runScheduler(hiddenPage, 'advance');
+    const advResult: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        // Subsequent native flush must not replay callbacks already executed by advance().
+        flushNativeRaf(99);
+        return globalThis._advRaf;
+        })()`,
+        hiddenPage,
+      ),
+    );
+    assert.equal(advState.callbackErrors, 1);
+    assert.deepEqual(advResult, {
+      receivers: ['undefined', 'undefined'],
+      ran: ['boom', 'ok'],
     });
   });
 
@@ -922,6 +967,33 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
       [0, 0],
       [0, 0],
     ]);
+
+    // Hidden advancement must also deliver one initial 0x0 entry (and not repeat while unchanged).
+    const hiddenPage = createInstrumentedPage({ hidden: true });
+    wireHiddenLayoutSupport(hiddenPage);
+    await runScheduler(hiddenPage, 'install');
+    runInContext(
+      `
+      const zeroEl = new HTMLElement(0, 0);
+      globalThis._zeroHidden = [];
+      const ro = new window.ResizeObserver((entries) => {
+        for (const e of entries) {
+          globalThis._zeroHidden.push([
+            e.contentBoxSize[0].inlineSize,
+            e.contentBoxSize[0].blockSize,
+          ]);
+        }
+      });
+      ro.observe(zeroEl);
+      `,
+      hiddenPage,
+    );
+    await runScheduler(hiddenPage, 'advance');
+    await runScheduler(hiddenPage, 'advance');
+    assert.deepEqual(
+      structuredClone(runInContext('globalThis._zeroHidden', hiddenPage)),
+      [[0, 0]],
+    );
   });
 
   void it('does not recreate or disconnect native ResizeObserver on visible observe and unobserve', async () => {
@@ -1029,7 +1101,7 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
         }
       });
       ro.observe(elReturn);
-      ro.observe(elStay);
+      ro.observe(elStay, { box: 'border-box' });
       const initialNativeRo = nativeStats.resizeInstances.at(-1);
       initialNativeRo._emit([
         makeResizeEntry(elReturn, 100, 50),
@@ -1117,6 +1189,7 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
         return {
           roRenewed: renewedNativeRo !== initialNativeRo,
           ioRenewed: renewedNativeIo !== initialNativeIo,
+          roPreservedBox: renewedNativeRo._targets.get(elStay),
           roReturnHistory: roSeen.return,
           ioReturnHistory: ioSeen.return,
           roStayHistory: roSeen.stay,
@@ -1132,6 +1205,7 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     assert.deepEqual(result, {
       roRenewed: true,
       ioRenewed: true,
+      roPreservedBox: 'border-box',
       roReturnHistory: [
         [100, 50],
         [200, 80],
@@ -1149,7 +1223,7 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     });
   });
 
-  void it('renews stacked upper ResizeObserver on visibility handoff even when hidden batch cannot be synthesized', async () => {
+  void it('renews stacked upper ResizeObserver on visibility handoff for unsupported targets while reporting fresh live sizes for measurable targets', async () => {
     const page = createInstrumentedPage({ hidden: false });
     wireHiddenLayoutSupport(page);
     const upperNamespace = `:${'b'.repeat(32)}`;
@@ -1159,41 +1233,64 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     const result: unknown = structuredClone(
       runInContext(
         `(() => {
-        const el = new HTMLElement(100, 50);
-        const received = [];
+        const unsupportedEl = new HTMLElement(100, 50);
+        const measurableEl = new HTMLElement(100, 50);
+        const receivedUnsupported = [];
+        const receivedMeasurable = [];
         const ro = new window.ResizeObserver((entries) => {
           for (const e of entries) {
-            received.push([
-              e.devicePixelContentBoxSize[0].inlineSize,
-              e.devicePixelContentBoxSize[0].blockSize,
-            ]);
+            if (e.target === unsupportedEl) {
+              receivedUnsupported.push([
+                e.devicePixelContentBoxSize[0].inlineSize,
+                e.devicePixelContentBoxSize[0].blockSize,
+              ]);
+            } else {
+              receivedMeasurable.push([
+                e.contentBoxSize[0].inlineSize,
+                e.contentBoxSize[0].blockSize,
+              ]);
+            }
           }
         });
-        // device-pixel-content-box is rejected by measuredResize() with UnsupportedResizeError.
-        ro.observe(el, { box: 'device-pixel-content-box' });
+        ro.observe(unsupportedEl, { box: 'device-pixel-content-box' });
+        ro.observe(measurableEl);
         const initialNativeRo = nativeStats.resizeInstances.at(-1);
-        initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+        initialNativeRo._emit([
+          makeResizeEntry(unsupportedEl, 100, 50),
+          makeResizeEntry(measurableEl, 100, 50),
+        ]);
 
-        // Retire the lower runtime so it forwards native batches while hidden,
-        // exercising the upper runtime's deliverStacked() path where changedEntry() returns null.
+        // Retire the lower runtime so it forwards a hidden batch with stale sizes.
         try {
           window.ventriloAnimationScheduler.dispose();
         } catch {
           // Upper runtime sits on top of window.ResizeObserver, so lower restore throws as expected.
         }
         setHidden(true);
-        initialNativeRo._emit([makeResizeEntry(el, 240, 90)]);
-        const receivedWhileHidden = received.length;
+        // Live measurableEl is now 300x110 (different from the stale 180x70 in the lower batch).
+        measurableEl._width = 300;
+        measurableEl._height = 110;
+        initialNativeRo._emit([
+          makeResizeEntry(unsupportedEl, 240, 90),
+          makeResizeEntry(measurableEl, 180, 70),
+        ]);
+        const unsupportedWhileHidden = receivedUnsupported.length;
+        const measurableWhileHidden = [...receivedMeasurable];
 
-        // Returning to visible must renew the upper runtime's native observer so 240x90 is not lost.
+        // Returning to visible must renew the upper runtime's native observer so unsupportedEl's 240x90 is not lost.
         setHidden(false);
         const renewedNativeRo = nativeStats.resizeInstances.at(-1);
-        renewedNativeRo._emit([makeResizeEntry(el, 240, 90)]);
+        renewedNativeRo._emit([
+          makeResizeEntry(unsupportedEl, 240, 90),
+          makeResizeEntry(measurableEl, 300, 110),
+        ]);
 
         return {
-          receivedWhileHidden,
+          unsupportedWhileHidden,
+          measurableWhileHidden,
           renewed: renewedNativeRo !== initialNativeRo,
-          received,
+          receivedUnsupported,
+          receivedMeasurable,
         };
         })()`,
         page,
@@ -1201,37 +1298,332 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     );
 
     assert.deepEqual(result, {
-      receivedWhileHidden: 1,
+      unsupportedWhileHidden: 1,
+      measurableWhileHidden: [
+        [100, 50],
+        [300, 110],
+      ],
       renewed: true,
-      received: [
+      receivedUnsupported: [
         [100, 50],
         [240, 90],
+      ],
+      receivedMeasurable: [
+        [100, 50],
+        [300, 110],
       ],
     });
   });
 
-  void it('renews diverged ResizeObservers on runtime disposal so return-to-initial sizes are not lost', async () => {
+  void it('preserves the triggering target on 4096-target exhaustion and isolates failed renewals across observers', async () => {
     const page = createInstrumentedPage({ hidden: false });
     wireHiddenLayoutSupport(page);
     await runScheduler(page, 'install');
 
     runInContext(
       `
-      const el = new HTMLElement(100, 50);
+      const el1 = new HTMLElement(100, 50);
+      const elTrigger = new HTMLElement(150, 75);
       const seen = [];
       const ro = new window.ResizeObserver((entries) => {
         for (const e of entries) {
-          seen.push([e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize]);
+          seen.push([
+            e.target === elTrigger ? 'trigger' : 'existing',
+            e.contentBoxSize[0].inlineSize,
+          ]);
         }
       });
-      ro.observe(el);
-      const initialNativeRo = nativeStats.resizeInstances.at(-1);
-      initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+      ro.observe(el1);
+      const filler = new window.ResizeObserver(() => {});
+      for (let i = 0; i < 4095; i++) filler.observe(new HTMLElement(10, 10));
 
       setHidden(true);
-      el._width = 200;
-      el._height = 80;
-      globalThis._disposeCheck = { el, seen, initialNativeRo };
+      el1._width = 200;
+      globalThis._exhaust4096 = { el1, elTrigger, ro, seen };
+      `,
+      page,
+    );
+
+    await runScheduler(page, 'advance');
+
+    const exhaustResult: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { el1, elTrigger, ro, seen } = globalThis._exhaust4096;
+        // 4,097th target triggers exhaustion while ro has needsRefresh = true.
+        ro.observe(elTrigger);
+        const renewedRo = nativeStats.resizeInstances.find(
+          (inst) => inst._targets.has(elTrigger),
+        );
+        const hasExisting = renewedRo ? renewedRo._targets.has(el1) : false;
+        const hasTrigger = renewedRo ? renewedRo._targets.has(elTrigger) : false;
+        if (renewedRo) {
+          renewedRo._emit([
+            makeResizeEntry(el1, 100, 50),
+            makeResizeEntry(elTrigger, 150, 75),
+          ]);
+        }
+        return { hasExisting, hasTrigger, seen };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(exhaustResult, {
+      hasExisting: true,
+      hasTrigger: true,
+      seen: [
+        ['existing', 200],
+        ['existing', 100],
+        ['trigger', 150],
+      ],
+    });
+
+    // Separate page: if one observer throws during exhaustion renewal, healthy
+    // ResizeObservers and IntersectionObservers still reconcile cleanly.
+    const isoPage = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(isoPage);
+    await runScheduler(isoPage, 'install');
+
+    runInContext(
+      `
+      const brokenEl = new HTMLElement(100, 50);
+      const healthyEl = new HTMLElement(100, 50);
+      const ioEl = new HTMLElement(100, 50);
+      const roBroken = new window.ResizeObserver(() => {});
+      const roHealthy = new window.ResizeObserver(() => {});
+      const ioHealthy = new window.IntersectionObserver(() => {});
+      roBroken.observe(brokenEl);
+      roHealthy.observe(healthyEl);
+      ioHealthy.observe(ioEl);
+
+      const initHealthyRo = nativeStats.resizeInstances[1];
+      const initHealthyIo = nativeStats.intersectionInstances[0];
+      setHidden(true);
+      brokenEl._width = 180;
+      healthyEl._width = 180;
+      globalThis._iso = {
+        brokenEl,
+        healthyEl,
+        ioEl,
+        roBroken,
+        roHealthy,
+        initHealthyRo,
+        initHealthyIo,
+      };
+      `,
+      isoPage,
+    );
+    await runScheduler(isoPage, 'advance');
+
+    const isoResult: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { initHealthyRo, initHealthyIo, healthyEl, ioEl } = globalThis._iso;
+        // Inject a failure on the first observer's disconnect() during exhaustion renewal.
+        nativeStats.resizeInstances[0].disconnect = () => {
+          throw new Error('broken observer renewal');
+        };
+        // Trigger exhaustion via 4096 pending rAF callbacks.
+        for (let i = 0; i < 4097; i++) window.requestAnimationFrame(() => {});
+
+        const renewedHealthyRo = nativeStats.resizeInstances.find(
+          (inst) => inst !== initHealthyRo && inst._targets.has(healthyEl),
+        );
+        const renewedHealthyIo = nativeStats.intersectionInstances.find(
+          (inst) => inst !== initHealthyIo && inst._targets.has(ioEl),
+        );
+        return {
+          healthyRoRenewed: renewedHealthyRo !== undefined,
+          healthyIoRenewed: renewedHealthyIo !== undefined,
+        };
+        })()`,
+        isoPage,
+      ),
+    );
+
+    assert.deepEqual(isoResult, {
+      healthyRoRenewed: true,
+      healthyIoRenewed: true,
+    });
+  });
+
+  void it('handles visibility handoff discovered before visibilitychange fires', async () => {
+    const page = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    runInContext(
+      `
+      const elClean = new HTMLElement(100, 50);
+      const elDiverged = new HTMLElement(100, 50);
+      const elAdded = new HTMLElement(80, 40);
+      const cleanSeen = [];
+      const divergedSeen = [];
+
+      const roClean = new window.ResizeObserver((entries) => {
+        for (const e of entries) cleanSeen.push(e.contentBoxSize[0].inlineSize);
+      });
+      const cleanNative = nativeStats.resizeInstances.at(-1);
+      const roDiverged = new window.ResizeObserver((entries) => {
+        for (const e of entries) divergedSeen.push([e.target === elAdded ? 'added' : 'orig', e.contentBoxSize[0].inlineSize]);
+      });
+      const oldDivergedNative = nativeStats.resizeInstances.at(-1);
+      roClean.observe(elClean);
+      roDiverged.observe(elDiverged);
+
+      cleanNative._emit([makeResizeEntry(elClean, 100, 50)]);
+      oldDivergedNative._emit([makeResizeEntry(elDiverged, 100, 50)]);
+
+      setHidden(true);
+      elDiverged._width = 220;
+      globalThis._preEvent = {
+        elClean,
+        elDiverged,
+        elAdded,
+        roClean,
+        roDiverged,
+        cleanNative,
+        oldDivergedNative,
+        cleanSeen,
+        divergedSeen,
+      };
+      `,
+      page,
+    );
+    await runScheduler(page, 'advance');
+
+    const result: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const {
+          elClean,
+          elDiverged,
+          elAdded,
+          roDiverged,
+          cleanNative,
+          oldDivergedNative,
+          cleanSeen,
+          divergedSeen,
+        } = globalThis._preEvent;
+
+        // Tab becomes visible BEFORE visibilitychange dispatches!
+        document.hidden = false;
+
+        // 1. Clean (non-diverged) observer delivers its first visible batch immediately.
+        cleanNative._emit([makeResizeEntry(elClean, 130, 50)]);
+
+        // 2. Old generation batch on diverged observer is rejected (renewal ran via synchronizeVisibility).
+        oldDivergedNative._emit([makeResizeEntry(elDiverged, 100, 50)]);
+
+        // 3. Subsequent observe()/unobserve() apply to the renewed native observer.
+        const renewedDivergedNative = nativeStats.resizeInstances.at(-1);
+        roDiverged.observe(elAdded);
+        roDiverged.unobserve(elDiverged);
+        renewedDivergedNative._emit([
+          makeResizeEntry(elDiverged, 100, 50),
+          makeResizeEntry(elAdded, 80, 40),
+        ]);
+
+        return {
+          cleanSeen,
+          divergedRenewed: renewedDivergedNative !== oldDivergedNative,
+          divergedSeen,
+        };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(result, {
+      cleanSeen: [100, 130],
+      divergedRenewed: true,
+      divergedSeen: [
+        ['orig', 100],
+        ['orig', 220],
+        ['added', 80],
+      ],
+    });
+
+    // Separate page: observe()/unobserve() itself discovers visibility before visibilitychange.
+    const regPage = createInstrumentedPage({ hidden: true });
+    wireHiddenLayoutSupport(regPage);
+    await runScheduler(regPage, 'install');
+    runInContext(
+      `
+      const el1 = new HTMLElement(100, 50);
+      const el2 = new HTMLElement(90, 40);
+      const ro = new window.ResizeObserver(() => {});
+      const oldNative = nativeStats.resizeInstances.at(-1);
+      ro.observe(el1);
+      globalThis._preReg = { el1, el2, ro, oldNative };
+      `,
+      regPage,
+    );
+    await runScheduler(regPage, 'advance');
+    const regResult: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { el1, el2, ro, oldNative } = globalThis._preReg;
+        document.hidden = false;
+        // Calling observe() before visibilitychange must renew first so el2 lands on the renewed native observer.
+        ro.observe(el2);
+        const renewedNative = nativeStats.resizeInstances.at(-1);
+        ro.unobserve(el1);
+        return {
+          renewed: renewedNative !== oldNative,
+          hasEl1: renewedNative._targets.has(el1),
+          hasEl2: renewedNative._targets.has(el2),
+        };
+        })()`,
+        regPage,
+      ),
+    );
+    assert.deepEqual(regResult, {
+      renewed: true,
+      hasEl1: false,
+      hasEl2: true,
+    });
+  });
+
+  void it('deduplicates hidden IntersectionObserver native deliveries and takeRecords before visible renewal', async () => {
+    const page = createInstrumentedPage({ hidden: true });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    runInContext(
+      `
+      const elA = new HTMLElement(100, 50, 0, 0);
+      const elB = new HTMLElement(100, 50, 0, 0);
+      const seenA = [];
+      let drainedB = null;
+      let ioB = null;
+      let nativeIoB = null;
+
+      const ioA = new window.IntersectionObserver((entries) => {
+        for (const e of entries) seenA.push(e.isIntersecting);
+        // gatherIntersections() queues ioB before invoking ioA's callback.
+        // Push a matching native pending record onto nativeIoB, then drain via takeRecords():
+        // both queued synthetic and matching native records must deduplicate to 1 entry.
+        if (drainedB === null && ioB !== null && nativeIoB !== null) {
+          nativeIoB._pendingRecords.push(
+            makeIntersectionEntry(elB, { isIntersecting: true, intersectionRatio: 1 }),
+          );
+          drainedB = ioB.takeRecords().map((e) => e.isIntersecting);
+        }
+      });
+      ioA.observe(elA);
+      const nativeIoA = nativeStats.intersectionInstances.at(-1);
+
+      ioB = new window.IntersectionObserver(() => {});
+      ioB.observe(elB);
+      nativeIoB = nativeStats.intersectionInstances.at(-1);
+      globalThis._hiddenIo = {
+        elA,
+        nativeIoA,
+        seenA,
+        getDrainedB: () => drainedB,
+      };
       `,
       page,
     );
@@ -1241,12 +1633,59 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     const result: unknown = structuredClone(
       runInContext(
         `(() => {
-        const { el, seen, initialNativeRo } = globalThis._disposeCheck;
-        window.ventriloAnimationScheduler.dispose();
-        const renewedNativeRo = nativeStats.resizeInstances.at(-1);
-        renewedNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+        const { elA, nativeIoA, seenA, getDrainedB } = globalThis._hiddenIo;
+        // Still hidden: matching native delivery after synthesis must be deduplicated once.
+        nativeIoA._emit([makeIntersectionEntry(elA, { isIntersecting: true, intersectionRatio: 1 })]);
+        return { seenA, drainedB: getDrainedB() };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(result, {
+      seenA: [true],
+      drainedB: [true],
+    });
+  });
+
+  void it('clears pending ResizeObserver handoff state on disconnect before hidden reuse', async () => {
+    const page = createInstrumentedPage({ hidden: true });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    runInContext(
+      `
+      const elOld = new HTMLElement(100, 50);
+      const elNew = new HTMLElement(140, 70);
+      const seen = [];
+      const ro = new window.ResizeObserver((entries) => {
+        for (const e of entries) {
+          seen.push([e.target === elNew ? 'new' : 'old', e.contentBoxSize[0].inlineSize]);
+        }
+      });
+      ro.observe(elOld);
+      const originalNative = nativeStats.resizeInstances.at(-1);
+      globalThis._disc = { elOld, elNew, ro, originalNative, seen };
+      `,
+      page,
+    );
+
+    await runScheduler(page, 'advance');
+
+    const result: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { elOld, elNew, ro, originalNative, seen } = globalThis._disc;
+        ro.disconnect();
+        ro.observe(elNew);
+        setHidden(false);
+        const currentNative = nativeStats.resizeInstances.at(-1);
+        currentNative._emit([
+          makeResizeEntry(elOld, 100, 50),
+          makeResizeEntry(elNew, 140, 70),
+        ]);
         return {
-          renewed: renewedNativeRo !== initialNativeRo,
+          keptSameNative: currentNative === originalNative,
           seen,
         };
         })()`,
@@ -1255,6 +1694,80 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     );
 
     assert.deepEqual(result, {
+      keptSameNative: true,
+      seen: [
+        ['old', 100],
+        ['new', 140],
+      ],
+    });
+  });
+
+  void it('renews diverged ResizeObservers on runtime disposal and continues cleanup if one observer fails', async () => {
+    const page = createInstrumentedPage({ hidden: false });
+    wireHiddenLayoutSupport(page);
+    await runScheduler(page, 'install');
+
+    runInContext(
+      `
+      const el = new HTMLElement(100, 50);
+      const elFail = new HTMLElement(100, 50);
+      const seen = [];
+      const roFail = new window.ResizeObserver(() => {});
+      const ro = new window.ResizeObserver((entries) => {
+        for (const e of entries) {
+          seen.push([e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize]);
+        }
+      });
+      roFail.observe(elFail);
+      ro.observe(el);
+      const initialFailNative = nativeStats.resizeInstances[0];
+      const initialNativeRo = nativeStats.resizeInstances[1];
+      initialNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+
+      setHidden(true);
+      elFail._width = 160;
+      el._width = 200;
+      el._height = 80;
+      globalThis._disposeCheck = { el, seen, initialFailNative, initialNativeRo };
+      `,
+      page,
+    );
+
+    await runScheduler(page, 'advance');
+
+    const result: unknown = structuredClone(
+      runInContext(
+        `(() => {
+        const { el, seen, initialFailNative, initialNativeRo } = globalThis._disposeCheck;
+        initialFailNative.disconnect = () => {
+          throw new Error('dispose renewal failure');
+        };
+        let aggregateCauses = [];
+        try {
+          window.ventriloAnimationScheduler.dispose();
+        } catch (err) {
+          if (err instanceof AggregateError) {
+            aggregateCauses = err.errors.map((item) => item.cause?.message ?? item.message);
+          }
+        }
+        const renewedNativeRo = nativeStats.resizeInstances.find(
+          (inst) => inst !== initialNativeRo && inst._targets.has(el),
+        );
+        if (renewedNativeRo) {
+          renewedNativeRo._emit([makeResizeEntry(el, 100, 50)]);
+        }
+        return {
+          aggregateCauses,
+          renewed: renewedNativeRo !== undefined,
+          seen,
+        };
+        })()`,
+        page,
+      ),
+    );
+
+    assert.deepEqual(result, {
+      aggregateCauses: ['dispose renewal failure'],
       renewed: true,
       seen: [
         [100, 50],

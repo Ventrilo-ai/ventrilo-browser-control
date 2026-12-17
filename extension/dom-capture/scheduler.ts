@@ -534,7 +534,11 @@ export async function runPageScheduler(
     function releaseResizes(): void {
       for (const observer of liveObservers()) {
         const record = recordFor(observer);
-        if (record.needsRefresh) refreshNative(observer);
+        try {
+          if (record.needsRefresh) refreshNative(observer);
+        } catch {
+          // Keep reconciling independent observers and intersection tracking.
+        }
         clearResizeTracking(observer);
       }
       registry.length = 0;
@@ -685,8 +689,12 @@ export async function runPageScheduler(
           throw new TypeError('A resize target must be an Element.');
         const box = observedBox(options);
         if (hidden && !isDocumentHidden()) synchronizeVisibility();
-        record.native.observe(target, { box });
-        if (record.observations.get(target)?.box === box) return;
+        if (record.observations.get(target)?.box === box) {
+          record.native.observe(target, { box });
+          return;
+        }
+        // Check budgets before the native call: exhaustion can renew a diverged
+        // native observer, which would drop a target observed before renewal.
         // Collected targets leave through finalization; at the limit they are
         // pruned first, so only live targets count against it.
         const count = (prune: boolean) =>
@@ -704,6 +712,7 @@ export async function runPageScheduler(
           count(true) >= 4096
         ) {
           exhaust('Page runtime exceeded 4096 observed resize targets.');
+          record.native.observe(target, { box });
           return;
         }
         if (!record.registered && liveObservers().length >= 256) {
@@ -713,9 +722,11 @@ export async function runPageScheduler(
             resizeTargets(recordFor(observer));
           if (liveObservers().length >= 256) {
             exhaust('Page runtime exceeded 256 active resize observers.');
+            record.native.observe(target, { box });
             return;
           }
         }
+        record.native.observe(target, { box });
         cancelQueued(this);
         trackResizeTarget(record, target, box);
         if (!record.registered) {
@@ -1075,8 +1086,12 @@ export async function runPageScheduler(
     // so a stale native state cannot hide the next real change.
     function releaseIntersections(): void {
       for (const observer of liveIntersectionObservers()) {
-        if (intersectionRecordFor(observer).synthesized)
-          renewIntersections(observer);
+        try {
+          if (intersectionRecordFor(observer).synthesized)
+            renewIntersections(observer);
+        } catch {
+          // Keep reconciling independent observers.
+        }
         clearIntersectionTracking(observer);
       }
       intersectionRegistry = [];
