@@ -1173,8 +1173,10 @@ input to (`click`, `scroll`, `write`, `upload_file`, `click_points`,
 file bytes or named targets), and the action view a successful image result
 supplies. The store keeps both in `cloud_monitor_v1_actions`, keyed by request
 ID, and returns them on each history entry with the request's final status. The
-request row also keeps the optional `caption_title` and `caption` an agent
-passes to a tool that acts on a tab, and for `upload_file` the file's name, size
+MCP catalog requires `caption_title` and `caption` on every tab tool. A
+stateless call does not identify the catalog cached by its host. The MCP input
+validator still accepts omissions and checks all supplied values. The request
+row keeps the labels it receives, and for `upload_file` the file's name, size
 and SHA-256 as `attached_file`, taken from the dispatched command whatever its
 outcome; each image of that request reports them (null for older rows,
 uncaptioned calls and other operations). Monitor hides completion and Stop notes

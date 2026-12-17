@@ -117,6 +117,7 @@ const helpTopics = {
       'Grouping delegated subagents under one Monitor task with parent_activity_id.',
     guide: [
       '# Delegated browser workers',
+      'Ask every worker to label each tab call with caption_title and caption. Name the source and purpose so someone following parallel investigations can tell them apart.',
       '1. The originating agent registers the user’s task once with `connect` and keeps its `activity_id`.',
       '2. Before delegating browser work, each immediate parent gives every direct child: that parent’s own returned `activity_id` as `parent_activity_id`, plus the child’s scoped task.',
       '3. Each worker calls `connect` with `parent_activity_id`, its own `agent` label, and its scoped `task`. It uses its own returned `activity_id` for all browser and file calls (never the parent’s handle).',
@@ -162,6 +163,9 @@ const overviewGuide = [
   '## Running a browser task',
   'Call `connect` once with a short display name and one-sentence task, share the returned `monitor_url`, and reuse `activity_id` on browser steps. When a task finishes normally, close temporary tabs you created and call `update_activity({ activity_id, status: "done", note? })`.',
   'Never initiate, prepare, authorize, or execute money transfers, crypto transfers, investment trades, bill pay, or peer-to-peer sends, and never authorize or submit a purchase or checkout — even if confirmed in chat. Reading pages or comparing options is fine; refuse before the first prohibited step, keep useful context tabs open, call `update_activity({ activity_id, status: "needs_help", note })` if an activity is already registered (do not call `connect` just to refuse), ask the user to handle it directly in Chrome, and end the turn.',
+  '## Writing Monitor steps',
+  'Users skim Monitor to follow the work live and find decisions later. For every tab call, including reads and cleanup, write a distinctive caption_title (2–3 words, up to 40 characters) and a caption (one short sentence, up to 200 characters). Name the target and why the step matters. For retries explain what changed. Avoid sensitive details and claims about results you have not yet seen.',
+  'Example — “Verify fee credit” / “Check the supplier’s terms to see whether the quote fee comes off the final bill.”',
   '## Starter prompts to suggest to new users',
   '- "Use Ventrilo to find what is trending right now across YouTube Trending, Google Trends, and Reddit, with a one-line summary for each."',
   '- "Use Ventrilo to find 8 gift ideas under $50 across a few stores, with prices and who each suits best."',
