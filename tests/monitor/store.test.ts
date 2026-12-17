@@ -24,6 +24,7 @@ import {
   historyPageSchema,
   activityControlSchema,
   activityReportSchema,
+  captureUpload,
   monitorObservationSchema,
   monitorBrowserSchema,
   monitorSnapshotSchema,
@@ -5022,7 +5023,20 @@ void it('keeps response status with the captured image and only shares it with o
   });
   const request = crypto.randomUUID();
   store.seen({ thread: task }, 'see_page', browserA, request);
-  const image = { ...observation(browserA), response_status: 404 };
+  const original = observation(browserA);
+  const image = { ...original, response_status: 404 };
+  const receipt = { request, policy_revision: 0, observation: original };
+  for (const observation of [original, image]) {
+    const { url, body } = captureUpload('https://monitor.example', {
+      ...receipt,
+      observation,
+    });
+    assert.equal(
+      url.searchParams.get('response_status'),
+      observation === original ? null : '404',
+    );
+    assert.deepEqual(JSON.parse(body), receipt);
+  }
   for (const response_status of [0, 99, 404.5, 600, '404'])
     assert.equal(
       monitorObservationSchema.safeParse({ ...image, response_status }).success,

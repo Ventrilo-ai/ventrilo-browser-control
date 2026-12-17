@@ -1308,6 +1308,18 @@ export const browserResponseSchema = z.union([
 ]);
 export type BrowserResponse = z.infer<typeof browserResponseSchema>;
 
+export function serializeBrowserResponse(
+  wire: BrowserResponse,
+  pageStatus: boolean,
+): string {
+  // Older Workers strictly parse every nested page, including run_steps reads.
+  return pageStatus
+    ? JSON.stringify(wire)
+    : JSON.stringify(wire, (key, value: unknown) =>
+        key === 'response_status' ? undefined : value,
+      );
+}
+
 /**
  * Wire shape         Image used by timing and monitor callers
  * page               The image, or null for text

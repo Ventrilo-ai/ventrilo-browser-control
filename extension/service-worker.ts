@@ -5,6 +5,7 @@ import {
   type DeviceStorageFailureCode,
   browserProtocol,
   browserProtocolRejectionSchema,
+  serializeBrowserResponse,
   browserResponseSchema,
   responseImage,
   responseHasObservation,
@@ -49,6 +50,7 @@ import {
   browserPlatformSchema,
   browserRemovedCloseCode,
   focusTabResultSchema,
+  captureUpload,
   monitorAcknowledgementSchema,
   monitorAccountStampQuery,
   monitorCapabilitiesResultSchema,
@@ -722,16 +724,11 @@ async function recordMonitor(
   // and a request reaching it now would begin a new record.
   if (job.token !== producerToken) return;
   try {
-    // A delayed upload can reach a rolled-back bridge with a strict body parser.
-    const url = new URL('/monitor/capture', serverOrigin);
-    if (
-      observation.state === 'image' &&
-      observation.response_status !== undefined
-    )
-      url.searchParams.set(
-        'response_status',
-        String(observation.response_status),
-      );
+    const { url, body } = captureUpload(serverOrigin, {
+      request: job.id,
+      policy_revision: revision,
+      observation,
+    });
     const response = await fetch(url, {
       method: 'POST',
       credentials: 'include',
@@ -740,14 +737,7 @@ async function recordMonitor(
         'Content-Type': 'application/json',
         'X-Ventrilo-Connection': job.token,
       },
-      body: JSON.stringify({
-        request: job.id,
-        policy_revision: revision,
-        observation:
-          observation.state === 'image'
-            ? { ...observation, response_status: undefined }
-            : observation,
-      }),
+      body,
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok)
@@ -1528,12 +1518,7 @@ function sendBrowserResponse(
   const image = responseImage(wire);
   if (image?.timings !== undefined && extensionMs !== undefined)
     image.timings.extensionMs = extensionMs;
-  // Older Workers strictly parse every nested page, including run_steps reads.
-  const serialized = pageStatus
-    ? JSON.stringify(wire)
-    : JSON.stringify(wire, (key, value: unknown) =>
-        key === 'response_status' ? undefined : value,
-      );
+  const serialized = serializeBrowserResponse(wire, pageStatus);
   const count = Math.ceil(serialized.length / browserResponseChunkCharacters);
   for (let index = 0; index < count; index += 1) {
     socket.send(

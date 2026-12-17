@@ -150,6 +150,7 @@ export {
   parseBrowserRequest,
   type BrowserRequest,
   type ParsedBrowserRequest,
+  serializeBrowserResponse,
   browserResponseSchema,
   type BrowserResponse,
   responseImage,

@@ -102,6 +102,7 @@ export {
   type MonitorImageProblem,
   type MonitorImageOwnerProblem,
   monitorAcknowledgementSchema,
+  captureUpload,
   captureUploadSchema,
   monitorActionSchema,
   monitorAttachedFileSchema,

@@ -377,6 +377,22 @@ export const captureUploadSchema = z.strictObject({
   policy_revision: z.int().nonnegative(),
   observation: monitorObservationSchema,
 });
+// A delayed upload can reach a rolled-back bridge with a strict body parser.
+export function captureUpload(
+  origin: string,
+  input: z.infer<typeof captureUploadSchema>,
+): { url: URL; body: string } {
+  const url = new URL('/monitor/capture', origin);
+  const { observation } = input;
+  if (
+    observation.state !== 'image' ||
+    observation.response_status === undefined
+  )
+    return { url, body: JSON.stringify(input) };
+  const { response_status, ...image } = observation;
+  url.searchParams.set('response_status', String(response_status));
+  return { url, body: JSON.stringify({ ...input, observation: image }) };
+}
 /** Where a request acted: pictured coordinates in the view it consumed. */
 export const monitorActionSchema = z.strictObject({
   view: z.uuid(),
