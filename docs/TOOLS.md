@@ -1,9 +1,15 @@
 # Ventrilo Browser Control — MCP Tool Reference
 
-Every tab-acting tool accepts optional `caption_title` (2–3 words) and `caption`
-(1 sentence) shown beside its screenshot in Monitor. `see_page` defaults to
-`mode="image"` (returning a fresh screenshot and action `view` ID); pass
-`mode="text"` for filtered top-document prose, lists, and links.
+For every tab tool, including reads and cleanup, supply a distinctive
+`caption_title` (2–3 words, 40 characters maximum) and `caption` (one sentence,
+200 characters maximum). Name the target and explain why the action helps. State
+what changed on retries. These labels let users skim Monitor across tabs and
+agents. For example, **Check deposit terms** — “Read the hotel’s cancellation
+policy to see whether the deposit is refundable.”
+
+`see_page` defaults to `mode="image"` (returning a fresh screenshot and action
+`view` ID); pass `mode="text"` for filtered top-document prose, lists, and
+links.
 
 For local coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) that prefer
 minimal context overhead (~100 tokens startup), use the zero-auth CLI and
@@ -30,6 +36,16 @@ full MCP tool catalog.
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |
 
+To check a worker across conversations, use
+`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
+top level still describes your task. Read the worker's status,
+`retained_requests` and `latest_request` under `delegated_progress`. The latest
+request uses admission order and `at` is Unix time in milliseconds. A zero count
+means Monitor has no retained requests for that worker. The call requires your
+original host conversation and a live delegation chain. In a shared session,
+both IDs must belong to that session. Use Monitor for other workers or if
+conversation identity or this option is unavailable.
+
 ## Observation & Search
 
 | Tool        | Description                                                                                                                                                                |
@@ -45,6 +61,15 @@ full MCP tool catalog.
 | `navigate_tab` | Load an HTTP(S) URL in an existing tab (`observed` / `redirected` / `requested` receipt) |
 | `reload_tab`   | Reload an existing HTTP(S) tab and return a fresh image and action view                  |
 | `close_tabs`   | Close 1–100 unique HTTP(S) tab IDs in bulk with per-tab receipts                         |
+
+A completed browser action can land on an error page. When available,
+`response_status` on an image or text observation is the HTTP status of the top
+document. Monitor marks HTTP errors separately from the action result. A 404
+means the resource was missing, and a 429 means the site rate limited the
+request. A 403 alone cannot establish a bot check. Describe an observed
+challenge in the next caption or ask for help. Check the page even on a 200. A
+missing status leaves the response unknown. A navigation load error is reported
+separately in `navigation.loading_state`.
 
 ## Page Interaction & Batched Steps
 

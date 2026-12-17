@@ -47,7 +47,10 @@ function TaskCard({
           descriptionId={`${id}-screen`}
         />
         <span className="task-card-status" id={`${id}-status`}>
-          <StatusBadge status={member.status} note={member.statusNote} />
+          <StatusBadge
+            status={member.status}
+            helpRequest={member.helpRequest}
+          />
         </span>
         <span className="task-card-expand" aria-hidden="true">
           <ExpandIcon />

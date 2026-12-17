@@ -10,7 +10,27 @@ import { videoSupport } from './video.ts';
 const events = pageEventNames(contentRuntimeNamespace);
 let disposed = false;
 
+// Read in the same isolated document as the observation. A history API route
+// may have changed under the original navigation, whose status no longer applies.
 async function runPageCommand(command: PageCommand): Promise<PageResult> {
+  const result = await observe(command);
+  if (
+    window === window.top &&
+    (result.type === 'captured' || result.type === 'text-extracted')
+  ) {
+    const entry = performance.getEntriesByType('navigation')[0];
+    if (
+      entry instanceof PerformanceNavigationTiming &&
+      entry.name === result.page.url &&
+      entry.responseStatus >= 100 &&
+      entry.responseStatus <= 599
+    )
+      result.page.response_status = entry.responseStatus;
+  }
+  return result;
+}
+
+async function observe(command: PageCommand): Promise<PageResult> {
   if (disposed)
     return {
       type: 'error',

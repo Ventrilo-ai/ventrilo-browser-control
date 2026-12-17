@@ -32,7 +32,10 @@ export function needsRefresh(
     return true;
   if (latest === null) return false;
   const held = frames.find((frame) => frame.id === latest.id);
-  return held === undefined || !same(held, latest);
+  // Chat summaries omit the optional HTTP status returned by history.
+  return (
+    held === undefined || !same({ ...held, response_status: undefined }, latest)
+  );
 }
 
 /**

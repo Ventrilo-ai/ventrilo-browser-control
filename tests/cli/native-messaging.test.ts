@@ -141,7 +141,11 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
     const pdf = splitNativeResponse('pdf', {
       ok: true,
       result: {
-        page: { view: '00000000-0000-0000-0000-000000000000', png: 'data' },
+        page: {
+          response_status: 404,
+          view: '00000000-0000-0000-0000-000000000000',
+          png: 'data',
+        },
       },
     });
     assert.deepEqual(JSON.parse(pdf[0]?.data ?? ''), {

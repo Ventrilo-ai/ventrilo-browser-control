@@ -79,3 +79,13 @@ void it('keeps refreshing while an earlier step is still unfinished', () => {
   assert.equal(needsRefresh([unfinished, frame(2)], frame(2)), true);
   assert.equal(needsRefresh([frame(1), frame(2)], frame(2)), false);
 });
+
+void it('compares the chat summary without losing history-only HTTP evidence', () => {
+  const summary = frame(1);
+  const observed = frame(1, { response_status: 429 });
+  assert.equal(needsRefresh([observed], summary), false);
+  assert.equal(needsRefresh([observed], frame(1, { view })), true);
+  assert.deepEqual(mergeNewest(reel(summary), page(observed))?.frames, [
+    observed,
+  ]);
+});

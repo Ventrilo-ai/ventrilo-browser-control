@@ -351,11 +351,26 @@ void it('an active hosted viewer receives typed image removals without expiring'
   const history = client.history('task');
   const request = requests.at(-1);
   assert.equal(request?.path, '/monitor/history');
+  assert.equal(request.url.searchParams.get('page_status'), '1');
   request.respond(Response.json({ entries: [], before: null }));
   assert.deepEqual(await history, { entries: [], before: null });
+  const log = client.calls('task', 'cursor');
+  const read = requests.at(-1);
+  assert.equal(read?.path, '/monitor/history');
+  assert.equal(read.url.searchParams.get('calls'), '1');
+  assert.equal(read.url.searchParams.get('before'), 'cursor');
+  assert.equal(
+    read.url.searchParams.get('viewer_generation'),
+    accountGeneration,
+  );
+  read.respond(Response.json({ calls: [], before: null }));
+  assert.deepEqual(await log, { calls: [], before: null });
+  const legacy = client.calls('task');
+  requests.at(-1)?.respond(Response.json({ entries: [], before: null }));
+  await assert.rejects(legacy);
 });
 
-void it('opts in every hosted snapshot request while keeping the pagination cursor', async (context) => {
+void it('keeps the hosted snapshot cursor and focus target without requesting delegation text', async (context) => {
   const { client, requests, socket } = page(context);
   socket.open();
   const pageRead = client.older('next-page');
@@ -368,12 +383,13 @@ void it('opts in every hosted snapshot request while keeping the pagination curs
       url.searchParams.get('browser_metadata'),
       url.searchParams.get('activity_control'),
       url.searchParams.get('focus_target'),
+      url.searchParams.get('agent_context'),
     ]),
     [
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['POST', '/monitor/delete', '2', activityControlVersion, '1'],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['POST', '/monitor/delete', '2', activityControlVersion, '1', null],
     ],
   );
   assert.equal(requests[1]?.url.searchParams.get('before'), 'next-page');

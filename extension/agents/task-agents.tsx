@@ -11,11 +11,20 @@ import {
   type Watch,
 } from './side-panel.tsx';
 import { StatusBadge } from './task-meta.tsx';
-import { ago, isMainAgent, type Member, type TaskAgents } from './team.ts';
+import {
+  agentLabel,
+  ago,
+  isMainAgent,
+  noStepsRecorded,
+  taskLabelIds,
+  type Member,
+  type TaskAgents,
+} from './team.ts';
 
 function AgentRow({
   agent,
   viewing,
+  showTask,
   latest,
   now,
   watch,
@@ -23,12 +32,14 @@ function AgentRow({
 }: {
   readonly agent: Member;
   readonly viewing: boolean;
+  readonly showTask: boolean;
   readonly latest: HistoryEntry | null;
   readonly now: number;
   readonly watch: Watch;
   readonly onView: (chat: string) => void;
 }): ReactElement {
-  const { chat, status, statusNote } = agent;
+  const { chat, status } = agent;
+  const empty = latest === null && noStepsRecorded(agent);
   // Holds its screenshot only while the row is near view in an open panel.
   const row = useRef<HTMLLIElement>(null);
   const [near, setNear] = useState(false);
@@ -41,6 +52,7 @@ function AgentRow({
       <button
         type="button"
         className="agent-row"
+        title={showTask || viewing ? undefined : chat.task}
         aria-current={viewing ? 'true' : undefined}
         onClick={() => {
           onView(chat.id);
@@ -50,15 +62,19 @@ function AgentRow({
           {near && latest !== null ? <StepThumbnail entry={latest} /> : null}
         </span>
         <span className="agent-row-text">
-          <span className="agent-row-title">{chat.task}</span>
+          <span className="agent-row-name">{agentLabel(agent)}</span>
+          <span className={showTask ? 'agent-row-title' : 'visually-hidden'}>
+            {chat.task}
+          </span>
           <span className="agent-row-meta">
-            {status === 'idle' ? (
+            {status !== 'idle' ? <StatusBadge status={status} /> : null}
+            {empty || status === 'idle' ? (
               <span className="agent-row-idle">
-                Idle · {ago(chat.lastAt, now)}
+                {empty
+                  ? 'No steps recorded'
+                  : `Idle · ${ago(chat.lastAt, now)}`}
               </span>
-            ) : (
-              <StatusBadge status={status} note={statusNote} />
-            )}
+            ) : null}
             {viewing ? (
               <span className="agent-row-viewing">Viewing now</span>
             ) : null}
@@ -96,6 +112,8 @@ export function TaskAgentList({
 }): ReactElement {
   const heading = useId();
   const unlisted = family.total - family.agents.length;
+  const selected = family.agents.find((agent) => agent.chat.id === viewing);
+  const labels = taskLabelIds(family.agents, selected?.chat.task ?? '');
   const area = useRef<HTMLDivElement>(null);
   const watch = useNearby(() => area.current);
   return (
@@ -119,6 +137,7 @@ export function TaskAgentList({
               key={agent.chat.id}
               agent={agent}
               viewing={agent.chat.id === viewing}
+              showTask={labels.has(agent.chat.id)}
               latest={latestOf(agent)}
               now={now}
               watch={watch}

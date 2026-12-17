@@ -20,6 +20,8 @@ import {
   navigateTabDetailsCapability,
   navigateTabResultSchema,
   openLinkWithoutTabCapability,
+  pageStatusCapability,
+  pageViewSchema,
   semanticActionsCapability,
   tabStatesCapability,
   tabsSchema,
@@ -31,6 +33,7 @@ import {
   claimMonitorInvitation,
   enrollBrowser,
   routeBrowserConnection,
+  seeBrowserPage,
   setupUsage,
 } from '../../src/browser-bridge/server.ts';
 import { verifyBridgeRoutingToken } from '../../src/browser-bridge/routing-token.ts';
@@ -549,6 +552,21 @@ function createFixture(
     );
   }
 
+  function uploadCapture(token: string, query: string, body: unknown) {
+    return bridge.fetch(
+      new Request('https://browser/monitor/capture' + query, {
+        method: 'POST',
+        headers: {
+          ...sessionHeaders(session),
+          'X-Ventrilo-Producer': 'browser',
+          'X-Ventrilo-Connection': token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
   function respondChunked(
     socket: FakeWorkersWebSocket,
     payload: unknown,
@@ -575,6 +593,7 @@ function createFixture(
     connectBrowser,
     injectLegacyHibernatedSocket,
     sendCommand,
+    uploadCapture,
     respondChunked,
   };
 }
@@ -617,6 +636,74 @@ void it('parses capability query params into DO tags without changing rollback-c
     Object.keys(parsedCapableAccepted).sort(),
     Object.keys(parsedLegacyAccepted).sort(),
   );
+});
+
+void it('only requests document status when both the Worker and browser support it', async (t) => {
+  const fx = createFixture(t);
+  await setupUsage(fx.namespace, account, false);
+  const thread = await fx.startActivity();
+  const legacyPage = pageViewSchema.omit({ response_status: true });
+  for (const capability of [pageStatusCapability, undefined]) {
+    const browser = crypto.randomUUID();
+    const { socket } = await fx.connectBrowser(browser, capability);
+    const input = { browser, context: { thread }, tab: 5 };
+    // Alternate caller versions on the same socket. The header applies only to
+    // its own command. A context field cannot opt an older Worker in.
+    for (const caller of ['current', 'legacy', 'unknown-version']) {
+      const count = socket.sent.length;
+      const pending =
+        caller === 'current'
+          ? seeBrowserPage(fx.namespace, account, input)
+          : fx
+              .sendCommand(
+                {
+                  ...input,
+                  type: 'see_page',
+                  id: crypto.randomUUID(),
+                  context:
+                    caller === 'legacy'
+                      ? { thread }
+                      : { thread, page_status: true },
+                },
+                caller === 'legacy' ? {} : { 'X-Ventrilo-Page-Status': '2' },
+              )
+              .then(async (response) =>
+                legacyPage.parse(await response.json()),
+              );
+      await socket.waitForSent(count + 1);
+      const { id, context } = z
+        .object({
+          id: z.uuid(),
+          context: z.strictObject({
+            thread: z.literal(thread),
+            checkpoint: z.int(),
+            page_status: z.literal(true).optional(),
+          }),
+        })
+        .parse(JSON.parse(socket.sent[count] ?? ''));
+      fx.respondChunked(socket, {
+        id,
+        ok: true,
+        type: 'see_page',
+        page: {
+          mode: 'image',
+          view: crypto.randomUUID(),
+          url: 'https://example.test/',
+          title: 'Example',
+          settling: 'settled',
+          png: 'iVBORw0KGgo=',
+          ...(context.page_status ? { response_status: 429 } : {}),
+        },
+      });
+      const result = await pending;
+      const enabled = capability !== undefined && caller === 'current';
+      assert.equal(context.page_status, enabled ? true : undefined);
+      assert.equal(
+        'response_status' in result ? result.response_status : undefined,
+        enabled ? 429 : undefined,
+      );
+    }
+  }
 });
 
 void it('guards tab-less open_link behind open-link-without-tab before MonitorStore.seen without closing legacy sockets', async (t) => {
@@ -952,6 +1039,96 @@ void it('gates tabs details: true on tab-states and accepts optional frozen or d
   ]);
 });
 
+void it('retains only recognized screenshot issue codes when a capture is unavailable', async (t) => {
+  const fx = createFixture(t);
+  await setupUsage(fx.namespace, account, false);
+  const thread = await fx.startActivity();
+  const browser = crypto.randomUUID();
+  const connected = await fx.connectBrowser(browser);
+  const unavailable = {
+    state: 'unavailable',
+    title: '',
+    url: '',
+    reason: 'Private browser diagnostic',
+  };
+  const image = {
+    state: 'image',
+    title: 'Withheld',
+    url: 'https://example.test',
+    file: {
+      file_id: crypto.randomUUID(),
+      browser,
+      file_name: 'page.png',
+      mime_type: 'image/png',
+      size_bytes: 128,
+      sha256: 'a'.repeat(64),
+    },
+  };
+  for (const [index, { query, revision, observation }] of [
+    { query: '', revision: 0, observation: unavailable },
+    { query: '?capture_reason=other', revision: 0, observation: unavailable },
+    { query: '?capture_reason=queue', revision: 1, observation: unavailable },
+    { query: '?capture_reason=queue', revision: 1, observation: image },
+  ].entries()) {
+    const id = crypto.randomUUID();
+    const pending = fx.sendCommand({
+      type: 'see_page',
+      id,
+      browser,
+      context: { thread },
+      tab: 5,
+    });
+    await connected.socket.waitForSent(index + 1);
+    fx.respondChunked(connected.socket, {
+      id,
+      ok: true,
+      type: 'see_page',
+      page: {
+        view: crypto.randomUUID(),
+        url: 'https://example.test',
+        title: 'Test',
+        settling: 'settled',
+        png: 'iVBORw0KGgo=',
+      },
+    });
+    assert.equal((await pending).status, 200);
+    const upload = await fx.uploadCapture(connected.token, query, {
+      request: id,
+      policy_revision: revision,
+      observation,
+    });
+    assert.equal(upload.status, 200);
+  }
+  const response = await fx.bridge.fetch(
+    new Request(`https://browser/monitor/history?chat=${thread}&calls=1`, {
+      headers: sessionHeaders(fx.session),
+    }),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.doesNotMatch(body, /Private browser diagnostic/u);
+  const { calls } = z
+    .object({
+      calls: z.array(
+        z.object({
+          capture: z.literal('unavailable'),
+          reason: z.string().nullable(),
+        }),
+      ),
+    })
+    .parse(JSON.parse(body));
+  assert.deepEqual(
+    calls.map((call) => call.reason),
+    ['privacy', 'queue', null, null],
+  );
+  const history = await fx.bridge.fetch(
+    new Request(`https://browser/monitor/history?chat=${thread}`, {
+      headers: sessionHeaders(fx.session),
+    }),
+  );
+  assert.deepEqual(await history.json(), { entries: [], before: null });
+});
+
 void it('settles unsupported-browser-command replies with 502 not-attempted while isolating concurrent requests and preserving Monitor state', async (t) => {
   const fx = createFixture(t);
   await setupUsage(fx.namespace, account, false);
@@ -986,35 +1163,39 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
   const seedResponse = await seedPending;
   assert.equal(seedResponse.status, 200);
 
-  const uploadRes = await fx.bridge.fetch(
-    new Request('https://browser/monitor/capture', {
-      method: 'POST',
-      headers: {
-        ...sessionHeaders(fx.session),
-        'Content-Type': 'application/json',
-        'X-Ventrilo-Producer': 'browser',
-        'X-Ventrilo-Connection': connected.token,
-      },
-      body: JSON.stringify({
-        request: seedId,
-        policy_revision: 0,
-        observation: {
-          state: 'image',
-          title: 'Seeded',
-          url: 'https://example.test/seeded',
-          file: {
-            file_id: crypto.randomUUID(),
-            browser,
-            file_name: 'seeded.png',
-            mime_type: 'image/png',
-            size_bytes: 128,
-            sha256: 'a'.repeat(64),
-          },
+  const uploadRes = await fx.uploadCapture(
+    connected.token,
+    '?response_status=404',
+    {
+      request: seedId,
+      policy_revision: 0,
+      observation: {
+        state: 'image',
+        title: 'Seeded',
+        url: 'https://example.test/seeded',
+        file: {
+          file_id: crypto.randomUUID(),
+          browser,
+          file_name: 'seeded.png',
+          mime_type: 'image/png',
+          size_bytes: 128,
+          sha256: 'a'.repeat(64),
         },
-      }),
-    }),
+      },
+    },
   );
   assert.equal(uploadRes.status, 200);
+  const history = await fx.bridge.fetch(
+    new Request(
+      `https://browser/monitor/history?chat=${activeThread}&page_status=1`,
+      {
+        headers: sessionHeaders(fx.session),
+      },
+    ),
+  );
+  z.object({
+    entries: z.tuple([z.object({ response_status: z.literal(404) })]),
+  }).parse(await history.json());
 
   const readChat = async () => {
     const stateResponse = await fx.bridge.fetch(

@@ -150,6 +150,7 @@ export interface MonitorStore {
   readonly linkChat: (chat: string, url: string | null) => Promise<void>;
   readonly loadOlder: () => void;
   readonly deleteBrowserData: () => Promise<void>;
+  readonly calls: MonitorClient['calls'];
   readonly history: (chat: string, before?: string) => Promise<HistoryPage>;
   readonly refresh: () => void;
   readonly dismissError: () => void;
@@ -597,6 +598,7 @@ export function createMonitorStore(
     loadOlder,
     deleteBrowserData,
     history: client.history,
+    calls: client.calls,
     refresh: client.refresh,
     dismissError() {
       set({ error: null });

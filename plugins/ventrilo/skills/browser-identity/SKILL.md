@@ -70,6 +70,14 @@ A child may inherit `CODEX_THREAD_ID` from its parent. Supply a child reference
 only when the host establishes that the ID belongs to the child. The root and
 worker have independent bookmarks.
 
+To check a descendant's progress from your original conversation, ask the worker
+for its activity ID. If the catalog supports it, call
+`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
+worker's status and latest operation are in `delegated_progress`. The top-level
+receipt belongs to you. In a shared session, both IDs must belong to that
+session. Use Monitor for other workers or if this option or host conversation
+identity is unavailable.
+
 Resume a worker with its own previously returned activity handle. An explicit
 new child `connect` creates a new worker, even if labels repeat. Unknown,
 deleted or conflicting parent handles fail explicitly: recover the exact
@@ -100,10 +108,17 @@ turn. When the user follows up in the originating chat, continue with the same
 `activity_id`. Admitted work marks that activity working. Follow current-view,
 input and cleanup contracts.
 
-On tools that act on a tab, you can pass an optional `caption_title` (two or
-three words naming the step, such as "Sorted results") and `caption` (one
-sentence on what the call does for the user). The Monitor shows them with the
-screenshot so the user can ride along and understand what you are doing.
+People skim Monitor to follow your work and find decisions later. You and each
+delegated worker must label every tab call, including reads and cleanup. Use a
+distinctive `caption_title` (2–3 words, up to 40 characters). In `caption` (one
+sentence, up to 200 characters), name the target and explain what you are doing
+and why it matters. For a retry, say what changed. Avoid private details and
+predictions of success.
+
+- **Check delivery fees** — Read the shop’s shipping terms to see whether the
+  order stays within budget.
+- **Try public rates** — The calculator required a login, so check the shop’s
+  public rate table for the same destination.
 
 ## Financial transactions and sensitive fields
 

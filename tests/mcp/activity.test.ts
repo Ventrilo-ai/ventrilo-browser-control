@@ -492,7 +492,7 @@ void test('navigate_tab returns the same tab and confirmed request without an im
   });
 });
 
-void test('tab tools pass trimmed optional captions to the Monitor scope, not to the browser input', async () => {
+void test('tab tools validate captions and accept omissions from cached catalogs without forwarding captions to Chrome', async () => {
   const url = 'https://example.test/homes';
   const contexts: ThreadContext[] = [];
   const inputs: unknown[] = [];
@@ -528,6 +528,15 @@ void test('tab tools pass trimmed optional captions to the Monitor scope, not to
   assert.equal(toolResult(await navigate({})).isError, undefined);
   assert.equal(Object.hasOwn(contexts[1] ?? {}, 'caption_title'), false);
   assert.equal(Object.hasOwn(contexts[1] ?? {}, 'caption'), false);
+  assert.equal(toolResult(await navigate({ caption })).isError, undefined);
+  assert.equal(contexts[2]?.caption, caption);
+  assert.equal(
+    toolResult(await navigate({ caption_title: ' Check prices ' })).isError,
+    undefined,
+  );
+  assert.equal(contexts[3]?.caption_title, 'Check prices');
+  assert.equal(Object.hasOwn(contexts[3], 'caption'), false);
+  assert.deepEqual(inputs[3], { browser, tab: 3, url });
   for (const words of [
     { caption_title: '   ' },
     { caption_title: 'x'.repeat(41) },
@@ -548,7 +557,7 @@ void test('tab tools pass trimmed optional captions to the Monitor scope, not to
     ).isError,
     true,
   );
-  assert.equal(contexts.length, 2);
+  assert.equal(contexts.length, 4);
 });
 
 void test('catalog has explicit activity inputs and no monitor-to-agent or native-help tools', async () => {
@@ -604,9 +613,24 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
       );
       assert.equal(
         tool.inputSchema.required?.includes(field) ?? false,
-        false,
+        tabTools.includes(tool.name),
         tool.name,
       );
+      if (tabTools.includes(tool.name)) {
+        const property = z
+          .object({
+            description: z.string(),
+            maxLength: z.number(),
+            minLength: z.number(),
+          })
+          .parse(tool.inputSchema.properties?.[field]);
+        assert.equal(property.maxLength, field === 'caption_title' ? 40 : 200);
+        assert.equal(property.minLength, 1);
+        assert.match(
+          property.description,
+          field === 'caption_title' ? /2–3/u : /why.*retry/u,
+        );
+      }
     }
     const preActivityTools = [
       'open_monitor',
@@ -630,7 +654,7 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
     browsers: [],
     tabs: ['browser'],
     get_ventrilo_help: ['topic'],
-    get_activity: ['activity_id'],
+    get_activity: ['activity_id', 'delegated_activity_id'],
     recover_activity: [],
     submit_bug_report: ['text'],
     submit_feature_request: ['text'],
@@ -708,6 +732,7 @@ void test('stateless image calls return native MCP image content and the explici
     view: crypto.randomUUID(),
     mode: 'image',
     url: 'https://example.test/',
+    response_status: 429,
     title: 'Example',
     settling: 'settled',
     png: 'iVBORw0KGgo=',
@@ -757,6 +782,7 @@ void test('stateless image calls return native MCP image content and the explici
     activity_id: activity,
     status: 'working',
     tab: 3,
+    response_status: 429,
     view: page.view,
   });
   assert.equal('task' in parsed, false);
@@ -768,6 +794,7 @@ void test('stateless image calls return native MCP image content and the explici
 void test('text reads show the requested tab, extraction limit and omissions before the body', async () => {
   const page = {
     mode: 'text',
+    response_status: 404,
     title: 'Directory',
     url: 'https://example.test/directory',
     scope: 'loaded_top_document',
@@ -2952,6 +2979,104 @@ void test('a legacy agent pause reaches the agent as a stopped note without a St
     reminder: activityReminder,
   });
   assert.doesNotMatch(snapshot.text, /Acknowledge|stop_id/u);
+});
+
+void test('get_activity keeps the caller receipt and requests only exact delegated progress', async () => {
+  const calls: TrackingRequest[] = [];
+  const progress = {
+    status: 'done',
+    retained_requests: 0,
+    latest_request: null,
+  } as const;
+  const metadata = { threadId: crypto.randomUUID() };
+  const args = { activity_id: activity, delegated_activity_id: browser };
+  const lookup = (track: TrackSession, host: AgentHost = 'Codex') =>
+    rpc(
+      'tools/call',
+      {
+        name: 'get_activity',
+        arguments: args,
+        _meta: metadata,
+      },
+      unexpected,
+      'account-a',
+      track,
+      undefined,
+      host,
+    );
+  const result = toolResult(
+    await lookup(async (input) => {
+      calls.push(input);
+      return {
+        ...(await acceptedTracking(input)),
+        delegated_progress: progress,
+      };
+    }),
+  );
+  assert.deepEqual(calls, [
+    {
+      kind: 'resolve',
+      activity: await activityKey('account-a', activity),
+      delegated_activity: await activityKey('account-a', browser),
+      native: await nativeSessionKey('account-a', metadata, 'Codex'),
+    },
+  ]);
+  const ordinary = toolResult(
+    await rpc(
+      'tools/call',
+      {
+        name: 'get_activity',
+        arguments: { activity_id: activity },
+        _meta: metadata,
+      },
+      unexpected,
+    ),
+  );
+  assert.deepEqual(payload(result, 'delegated_progress'), {
+    ...z
+      .record(z.string(), z.unknown())
+      .parse(payload(ordinary, 'activity_id')),
+    delegated_progress: progress,
+  });
+  // Only the saved issuer identifies Codex when clientInfo is absent.
+  const saved = await nativeSessionKey('account-a', metadata, 'Codex');
+  const resumed = toolResult(
+    await lookup(async (input) => {
+      assert.equal(input.kind, 'resolve');
+      assert.equal(input.native, saved);
+      return {
+        ...(await acceptedTracking(input)),
+        delegated_progress: progress,
+      };
+    }, 'ChatGPT'),
+  );
+  assert.equal(resumed.isError, undefined);
+  // An older peer must never be mistaken for a worker with no activity.
+  const unsupported = toolResult(await lookup(acceptedTracking));
+  assert.equal(unsupported.isError, true);
+  assert.match(unsupported.content[0]?.text ?? '', /tracking-unavailable/u);
+  for (const tool of [
+    browserWork,
+    {
+      name: 'update_activity',
+      arguments: { activity_id: activity, status: 'done' },
+    },
+  ]) {
+    const denied = toolResult(
+      await rpc(
+        'tools/call',
+        {
+          ...tool,
+          arguments: { ...tool.arguments, delegated_activity_id: browser },
+        },
+        unexpected,
+        'account-a',
+        recordTracking(calls),
+      ),
+    );
+    assert.equal(denied.isError, true);
+  }
+  assert.equal(calls.length, 1);
 });
 
 /** The JSON content block that carries the named key. */

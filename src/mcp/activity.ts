@@ -23,6 +23,7 @@ export const activityReminder =
 
 export const connectReminder =
   'Keep this activity_id for later calls and share monitor_url with the user. If you delegate browser work to subagents, give each child this activity_id as parent_activity_id so each worker calls connect and uses its own returned activity_id. ' +
+  'For users following or revisiting the work, you and each worker must give every tab call a caption_title and a caption explaining what you are checking and why. ' +
   activityReminder;
 
 const stoppedReminder = 'The user stopped this task. End this turn now.';
