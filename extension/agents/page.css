@@ -3944,6 +3944,7 @@ button.player-jump:hover:not(:disabled) {
   font-weight: 600;
   white-space: nowrap;
 }
+.activity-step-status[data-status='page'],
 .activity-step-status[data-status='unknown'] {
   background: var(--color-warning-bg);
   color: var(--color-warning);

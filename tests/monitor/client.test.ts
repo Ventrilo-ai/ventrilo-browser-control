@@ -351,6 +351,7 @@ void it('an active hosted viewer receives typed image removals without expiring'
   const history = client.history('task');
   const request = requests.at(-1);
   assert.equal(request?.path, '/monitor/history');
+  assert.equal(request.url.searchParams.get('page_status'), '1');
   request.respond(Response.json({ entries: [], before: null }));
   assert.deepEqual(await history, { entries: [], before: null });
 });

@@ -1787,6 +1787,7 @@ async function capture(
   });
   const page = pageViewSchema.parse({
     view: id,
+    response_status: result.page.response_status,
     title: result.page.title,
     settling: result.page.settling,
     url: observationUrl(
@@ -1976,6 +1977,7 @@ export async function captureMonitorObservation(
   signal?: AbortSignal,
 ): Promise<{
   readonly png: string;
+  readonly response_status?: number | undefined;
   readonly title: string;
   readonly url: string;
 }> {
@@ -1993,6 +1995,7 @@ function monitorCapture(
   signal: AbortSignal | undefined,
 ): Promise<{
   readonly png: string;
+  readonly response_status?: number | undefined;
   readonly title: string;
   readonly url: string;
 }> {
@@ -2018,6 +2021,7 @@ function monitorCapture(
       const url = new URL(result.page.url);
       return {
         png: result.png,
+        response_status: result.page.response_status,
         title: result.page.title,
         url: url.origin + url.pathname,
       };

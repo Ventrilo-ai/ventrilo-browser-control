@@ -67,6 +67,7 @@ interface CaptureTools {
     tab: number,
     signal?: AbortSignal,
   ) => Promise<{
+    readonly response_status?: number;
     readonly png: string;
     readonly title: string;
     readonly url: string;
@@ -206,6 +207,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     hangSeekHelperInstall?: boolean;
     validateCoverChecks: number;
     navigateOnClick?: string;
+    topStatus?: number;
     topDocumentId: string;
     childDocumentId: string;
     topUrl: string;
@@ -273,6 +275,7 @@ function captureFixture(t: TestContext, includeChild = false) {
         return {
           type: 'captured',
           page: {
+            response_status: isChild ? 403 : state.topStatus,
             captureId: command.captureId,
             url,
             title: isChild ? 'Child page' : parentTitle,
@@ -688,6 +691,18 @@ void it('reports a fixed capture error for failed and malformed scheduler replie
   assert.deepEqual(warnings[0], ['The page scheduler failed.', diagnostic]);
   assert.ok(warnings[1]?.[1] instanceof Error);
   assert.ok(warnings[2]?.[1] instanceof Error);
+});
+
+void it('uses only the top response for action and Monitor screenshots', async (t) => {
+  const { state, seePage, captureMonitorObservation } = captureFixture(t, true);
+  assert.equal((await seePage({ tab })).response_status, undefined);
+  assert.equal(
+    (await captureMonitorObservation(tab)).response_status,
+    undefined,
+  );
+  state.topStatus = 429;
+  assert.equal((await seePage({ tab })).response_status, 429);
+  assert.equal((await captureMonitorObservation(tab)).response_status, 429);
 });
 
 void it('labels only the failed frame in the returned parent image', async (t) => {

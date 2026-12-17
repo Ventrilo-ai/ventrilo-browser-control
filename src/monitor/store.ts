@@ -327,6 +327,7 @@ const imageRowSchema = z.object({
   caption: historyEntrySchema.shape.caption,
   attached_file: nullableText,
   observed_at: integer,
+  response_status: historyEntrySchema.shape.response_status.unwrap().nullable(),
   title: z.string().max(4096),
   url: z.string().max(8192),
   bytes: integer,
@@ -400,7 +401,7 @@ function projectActivityControl(state: ActivityControlState): ActivityControl {
   };
 }
 
-function imageEntry(row: unknown): HistoryEntry {
+function imageEntry(row: unknown, pageStatus = false): HistoryEntry {
   const value = imageRowSchema.parse(row);
   return historyEntrySchema.parse({
     id: value.id,
@@ -424,6 +425,9 @@ function imageEntry(row: unknown): HistoryEntry {
           },
     view: value.result_view,
     observedAt: value.observed_at,
+    ...(pageStatus && value.response_status !== null
+      ? { response_status: value.response_status }
+      : {}),
     title: value.title,
     url: value.url,
     bytes: value.bytes,
@@ -765,7 +769,7 @@ export class MonitorStore {
         id TEXT PRIMARY KEY, chat TEXT NOT NULL, browser TEXT NOT NULL,
         operation TEXT NOT NULL, observed_at INTEGER NOT NULL, title TEXT NOT NULL,
         url TEXT NOT NULL, bytes INTEGER NOT NULL, object_key TEXT NOT NULL UNIQUE,
-        seq INTEGER NOT NULL UNIQUE, file_name TEXT, sha256 TEXT
+        seq INTEGER NOT NULL UNIQUE, file_name TEXT, sha256 TEXT, response_status INTEGER
       )`);
       const imageColumns = new Set(
         this.#sql
@@ -773,6 +777,10 @@ export class MonitorStore {
           .toArray()
           .map((row) => z.object({ name: z.string() }).parse(row).name),
       );
+      if (!imageColumns.has('response_status'))
+        this.#sql.exec(
+          'ALTER TABLE cloud_monitor_v1_images ADD COLUMN response_status INTEGER',
+        );
       for (const column of ['file_name', 'sha256'])
         if (!imageColumns.has(column))
           this.#sql.exec(
@@ -2568,8 +2576,8 @@ export class MonitorStore {
       const file = value.file;
       this.#sql.exec(
         `INSERT INTO cloud_monitor_v1_images
-        (id, chat, browser, operation, observed_at, title, url, bytes, object_key, seq, file_name, sha256)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, chat, browser, operation, observed_at, title, url, bytes, object_key, seq, file_name, sha256, response_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         file.file_id,
         request.chat,
         browser,
@@ -2582,6 +2590,7 @@ export class MonitorStore {
         request.seq,
         file.file_name,
         file.sha256,
+        value.response_status ?? null,
       );
       this.#sql.exec(
         `UPDATE cloud_monitor_v1_chats SET latest_image = ?, latest_seq = ? WHERE id = ? AND latest_seq < ?`,
@@ -2611,6 +2620,7 @@ export class MonitorStore {
       stored.file_name !== file.file_name ||
       stored.sha256 !== file.sha256 ||
       stored.bytes !== file.size_bytes ||
+      stored.response_status !== (observation.response_status ?? null) ||
       stored.title !== observation.title ||
       stored.url !== observation.url
     )
@@ -2973,7 +2983,12 @@ export class MonitorStore {
     });
   }
 
-  history(chat: string, before?: string, browser?: string): HistoryPage {
+  history(
+    chat: string,
+    before?: string,
+    browser?: string,
+    pageStatus = false,
+  ): HistoryPage {
     const id = chatKeySchema.parse(chat);
     const cursor =
       before === undefined
@@ -3001,7 +3016,7 @@ export class MonitorStore {
     const page = rows.slice(0, 60).map((row) => imageRowSchema.parse(row));
     const last = page.at(-1);
     return historyPageSchema.parse({
-      entries: page.map(imageEntry),
+      entries: page.map((row) => imageEntry(row, pageStatus)),
       before:
         rows.length > 60 && last !== undefined
           ? JSON.stringify({ seq: last.seq })

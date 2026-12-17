@@ -10,6 +10,7 @@ import {
   activityControlLevel,
   activityControlPath,
   activityControlQuery,
+  pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
   visibilitySchema,
@@ -454,7 +455,12 @@ export async function monitorResponse(
         );
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
-        const page = store.history(chat, before, browser);
+        const page = store.history(
+          chat,
+          before,
+          browser,
+          url.searchParams.get(pageStatusQuery) === '1',
+        );
         return Response.json(
           {
             ...page,

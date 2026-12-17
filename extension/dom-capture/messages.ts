@@ -4,6 +4,7 @@ import {
   type FileBytesInput,
 } from '../../src/files/index.ts';
 import {
+  pageViewSchema,
   inspectVideoResultSchema,
   sampleVideoResultSchema,
   type PageKey,
@@ -210,6 +211,7 @@ const captureItemSchema = z.discriminatedUnion('type', [
 export type CaptureItem = z.infer<typeof captureItemSchema>;
 
 export const measuredPageSchema = z.strictObject({
+  response_status: pageViewSchema.shape.response_status,
   selfLinked: z.boolean().optional(),
   captureId: z.uuid(),
   url: z.url(),

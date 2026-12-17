@@ -4,6 +4,7 @@ import {
   browserResponseSchema,
   pageTextSchema,
   pageViewSchema,
+  serializeBrowserResponse,
   responseHasObservation,
   withoutObservation,
 } from '../../src/browser-bridge/index.ts';
@@ -31,6 +32,30 @@ const textPage = pageTextSchema.parse({
     graphics: 0,
   },
   openedTabs: [42],
+});
+
+void test('keeps nested reads compatible with Workers that did not request HTTP status', () => {
+  const reply = (status: object) => ({
+    id,
+    ok: true,
+    type: 'run_steps',
+    result: {
+      state: 'complete',
+      page: { ...page, ...status },
+      steps: [
+        { index: 0, input: 'not_sent', text: { ...textPage, ...status } },
+      ],
+    },
+  });
+  const current = browserResponseSchema.parse(reply({ response_status: 429 }));
+  assert.deepEqual(
+    JSON.parse(serializeBrowserResponse(current, true)),
+    current,
+  );
+  assert.deepEqual(
+    JSON.parse(serializeBrowserResponse(current, false)),
+    reply({}),
+  );
 });
 
 void test('withholds a completed batch screenshot and retains its input and opened-tab receipts', () => {
