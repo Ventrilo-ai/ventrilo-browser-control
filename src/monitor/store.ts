@@ -110,15 +110,22 @@ const browserChatScope = `(controller = ? OR EXISTS (
   )) AND browser_request.browser = ?
 ))`;
 // The same projection keeps old Workers compatible and preserves edits they make during rollback.
-function legacyLabelSql(source: '?' | 'description'): string {
+function legacyLabelSql(
+  source: '?' | 'description' | 'OLD.description' | 'NEW.description',
+): string {
   // 80 SQLite codepoints fit the former 160 UTF-16 code-unit limit.
   return `CASE substr(${source}, 1, 80)
     WHEN '' THEN 'Browser task' ELSE substr(${source}, 1, 80) END`;
 }
-const savedTaskExpression = `CASE
-  WHEN description IS NULL THEN label
-  WHEN label = description OR label = (${legacyLabelSql('description')}) THEN description
-  ELSE label || char(10) || description END`;
+function savedTaskSql(prefix: '' | 'OLD.' | 'NEW.'): string {
+  const label = `${prefix}label`;
+  const description = `${prefix}description` as const;
+  return `CASE
+    WHEN ${description} IS NULL THEN ${label}
+    WHEN ${label} = ${description} OR ${label} = (${legacyLabelSql(description)}) THEN ${description}
+    ELSE ${label} || char(10) || ${description} END`;
+}
+const savedTaskExpression = savedTaskSql('');
 const sessionWithoutTask = `NOT EXISTS (
   SELECT 1 FROM cloud_monitor_v1_activities AS activity
   JOIN cloud_monitor_v1_chats AS chat ON chat.id = activity.thread
@@ -557,6 +564,16 @@ export class MonitorStore {
           UPDATE cloud_monitor_v1_chats
           SET done_note = NULL
           WHERE id = NEW.id AND done_note IS NOT NULL;
+        END`);
+      // A rollback Worker can change the objective without updating the report.
+      // Invalidate carried notes at the write, regardless of the Worker version.
+      this.#sql
+        .exec(`CREATE TRIGGER IF NOT EXISTS cloud_monitor_v1_clear_previous_task_note
+        AFTER UPDATE OF label, description ON cloud_monitor_v1_chats
+        WHEN OLD.done_note IS NOT NULL AND NEW.done_note IS OLD.done_note
+          AND (${savedTaskSql('OLD.')}) IS NOT (${savedTaskSql('NEW.')})
+        BEGIN
+          UPDATE cloud_monitor_v1_chats SET done_note = NULL WHERE id = NEW.id;
         END`);
       this.#sql.exec(`CREATE TABLE IF NOT EXISTS cloud_monitor_v1_tasks_epoch (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1), epoch INTEGER NOT NULL
@@ -1697,20 +1714,13 @@ export class MonitorStore {
     if (control.stop_id !== undefined) return this.#stoppedWork(control);
 
     const priorRow = this.#one(
-      `SELECT ${savedTaskExpression} AS saved_task, agent_name, activity_report, done_note,
-         usage_client, run_started_at, usage_app, chat_url, chat_link_edited
-       FROM cloud_monitor_v1_chats WHERE id = ?`,
+      'SELECT agent_name, activity_report, done_note, usage_client, run_started_at, usage_app, chat_url, chat_link_edited FROM cloud_monitor_v1_chats WHERE id = ?',
       thread,
     );
     const parsedPrior =
       priorRow === undefined
         ? undefined
-        : taskUsageRowSchema
-            .extend({
-              ...chatLinkRowSchema.shape,
-              saved_task: chatRowSchema.shape.saved_task,
-            })
-            .parse(priorRow);
+        : taskUsageRowSchema.extend(chatLinkRowSchema.shape).parse(priorRow);
     const prior =
       parsedPrior === undefined
         ? undefined
@@ -1720,25 +1730,22 @@ export class MonitorStore {
           };
     const now = Date.now();
     const task = input.task ?? null;
-    // A legacy completion note belongs to one objective. Preserve it on a
-    // retry, but clear it when the objective changes, even in a separate call.
-    let nextReport = input.report;
-    const previous = prior?.activity_report;
-    if (previous?.state === 'done' && previous.note !== undefined) {
-      if (task !== null && task !== prior?.saved_task)
-        nextReport ??= { state: 'done' };
-      else if (nextReport?.state === 'done' && nextReport.note === undefined)
-        nextReport = previous;
-    }
-    const hasReport = nextReport !== undefined;
+    const hasReport = input.report !== undefined;
     let report: string | null = null;
-    if (nextReport !== undefined)
+    if (input.report !== undefined)
       report =
-        nextReport.state === 'done'
+        input.report.state === 'done'
           ? '{"state":"done"}'
-          : JSON.stringify(nextReport);
+          : JSON.stringify(input.report);
+    // A cached completion retry must not erase a note saved before upgrade.
+    const previousNote =
+      prior?.activity_report?.state === 'done'
+        ? prior.activity_report.note
+        : undefined;
     const doneNote =
-      nextReport?.state === 'done' ? (nextReport.note ?? null) : null;
+      input.report?.state === 'done'
+        ? (input.report.note ?? previousNote ?? null)
+        : null;
     const rawHost = prior?.usage_client ?? null;
     const savedHost = agentHost(rawHost);
     const nextHost = nextStoredHost(rawHost, input.usage_client ?? null);
