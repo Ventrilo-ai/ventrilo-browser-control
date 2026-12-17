@@ -197,7 +197,7 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
       );
       assert.match(
         first512,
-        /\bupdate_activity\b.*objective changes.*help.*finish\./u,
+        /\bupdate_activity\b.*task changes.*help.*finish\./u,
       );
       assert.doesNotMatch(
         value.result.instructions,

@@ -64,8 +64,7 @@ Include this handoff in the delegated request.
 Each child calls `connect` with the immediate `parent_activity_id`, its own
 `agent` and `task`, and an optional `chat_url` for its own chat. The child uses
 the returned worker `activity_id` for its registered work. The parent handle
-establishes the relationship. Name the worker’s specific source or question in
-its task so the user can distinguish parallel assignments.
+establishes the relationship.
 
 A child may inherit `CODEX_THREAD_ID` from its parent. Supply a child reference
 only when the host establishes that the ID belongs to the child. The root and
@@ -87,18 +86,19 @@ shared conversation requires the exact activity ID. If delegated registration
 was uncertain, check the exact candidate ID. If it is unavailable, register your
 worker with its immediate parent ID before doing browser work.
 
-Send `task` to `update_activity` only when the objective changes. Report
-`needs_help` with a short `note` saying what the user needs to do, ask in the
-original chat, and end the turn. Report `done` when you finish, give the user
-the result in chat, and end the turn. Use `note` only for `needs_help`. If the
-user stops the task, acknowledge the exact `control.stop_id` with
+Call `update_activity` when the task changes. Report `needs_help` with a short
+`note` saying what the user needs to do, ask in the original chat, and end the
+turn. Report `done` when you finish (optionally with a short `note` summarizing
+the outcome), give the user the result, and end the turn. If the user stops the
+task, acknowledge the exact `control.stop_id` with
 `update_activity(status: "stopped", stop_id: ...)` using your own `activity_id`.
 Recover a missing `activity_id` with `recover_activity({})` in the originating
 chat. If a Stop blocked dispatch and its pending token could not be read, check
-`get_activity({ activity_id })` for a pending Stop before ending the turn. End
-the current turn. When the user follows up in the originating chat, continue
-with the same `activity_id`. Admitted work marks that activity working. Follow
-current-view, input and cleanup contracts.
+`get_activity({ activity_id })` for a pending Stop before ending the turn. You
+can include a note on where you left off when acknowledging. End the current
+turn. When the user follows up in the originating chat, continue with the same
+`activity_id`. Admitted work marks that activity working. Follow current-view,
+input and cleanup contracts.
 
 People skim Monitor to follow your work and find decisions later. You and each
 delegated worker must label every tab call, including reads and cleanup. Use a

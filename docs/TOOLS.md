@@ -31,7 +31,7 @@ full MCP tool catalog.
 | Tool               | Description                                                                                              |
 | :----------------- | :------------------------------------------------------------------------------------------------------- |
 | `connect`          | Register a browser task (or child worker via `parent_activity_id`) and get `activity_id` + `monitor_url` |
-| `update_activity`  | Update the task, status or `chat_url`. Include a `note` only for `needs_help`.                           |
+| `update_activity`  | Update task status (`working`, `needs_help`, `done`, `stopped`), note, or `chat_url`                     |
 | `get_activity`     | Retrieve an exact existing activity's current state and Monitor URL                                      |
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |

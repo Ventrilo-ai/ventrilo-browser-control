@@ -5614,40 +5614,6 @@ void it('ignores a stale or future app snapshot left by a different Worker', (co
   }
 });
 
-void it('keeps a saved completion note on retry only for the same objective', (context) => {
-  const { database, store } = fixture();
-  context.after(() => {
-    database.close();
-  });
-  const activity = workerActivity();
-  const { session_id, thread } = registeredWorker(store, activity);
-  const update = { kind: 'update', session_id, activity } as const;
-  const report = { state: 'done', note: 'Found a direct route.' } as const;
-  store.track({ ...update, report });
-  for (const task of [{}, { task: activity }]) {
-    store.track({ ...update, ...task, report: { state: 'done' } });
-    assert.deepEqual(store.getChat(thread)?.report, report);
-  }
-  store.track({ ...update, task: 'Compare fares.' });
-  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
-  store.track({ ...update, report: { state: 'done' } });
-  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
-
-  store.track({ ...update, report });
-  store.track({ ...update, task: 'Check seats.', report: { state: 'done' } });
-  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
-
-  // A rolled-back Worker edits the task without touching done_note.
-  store.track({ ...update, report });
-  database
-    .prepare(
-      'UPDATE cloud_monitor_v1_chats SET label = ?, description = ? WHERE id = ?',
-    )
-    .run('Read terms.', 'Read terms.', thread);
-  store.track({ ...update, report: { state: 'done' } });
-  assert.deepEqual(store.getChat(thread)?.report, { state: 'done' });
-});
-
 void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor viewers', async (context) => {
   const { database, store, reopen } = fixture();
   context.after(() => {

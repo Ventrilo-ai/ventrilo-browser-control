@@ -111,7 +111,7 @@ export type {
 } from './browser-operations.ts';
 
 const taskInput = activityTaskSchema.describe(
-  'One short sentence with the user’s goal and key constraint. For a worker, name its specific source or question so users can tell assignments apart.',
+  'One short sentence about what the user wants to accomplish and the constraints that distinguish the task. Example: Compare direct flights to Lisbon in May under $700.',
 );
 const financialTransactionGuard =
   'No financial transactions or checkouts (see instructions).';
@@ -827,11 +827,7 @@ function createServer(
       inputSchema: z
         .strictObject({
           activity_id: activityIdSchema,
-          task: activityTaskSchema
-            .optional()
-            .describe(
-              'Send only when the objective changes. Omit for progress and completion.',
-            ),
+          task: taskInput.optional(),
           status: activityStatusSchema.optional(),
           chat_url: chatUrlInputSchema,
           stop_id: z
@@ -843,7 +839,7 @@ function createServer(
           note: activityNoteSchema
             .optional()
             .describe(
-              'Required only with needs_help. Ask for one concrete action in a short sentence. Skip the status and agent name. Omit for all other statuses.',
+              'With needs_help, say what the user needs to do. With done or stopped, optionally leave a short summary or note.',
             ),
         })
         .refine(
@@ -872,7 +868,8 @@ function createServer(
               ? note !== undefined
               : status === 'done' || status === 'stopped' || note === undefined,
           {
-            error: 'Describe the required user action only with needs_help.',
+            error:
+              'Supply a note with needs_help. Only done and stopped also accept a note.',
             path: ['note'],
           },
         ),
@@ -893,14 +890,12 @@ function createServer(
         host,
       );
       if (binding.state === 'rejected') return trackingError(binding);
-      // A cached tool schema may still send a completion or Stop note.
-      // Honor the status change without saving the obsolete text.
       const report =
         args.status === undefined
           ? undefined
           : activityReportSchema.parse({
               state: args.status,
-              ...(args.status === 'needs_help' ? { note: args.note } : {}),
+              ...(args.note === undefined ? {} : { note: args.note }),
             });
       let updated: TrackingResult;
       let chatLink: ReturnType<typeof resolveChatUrl> = { url: null };

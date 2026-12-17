@@ -110,22 +110,15 @@ const browserChatScope = `(controller = ? OR EXISTS (
   )) AND browser_request.browser = ?
 ))`;
 // The same projection keeps old Workers compatible and preserves edits they make during rollback.
-function legacyLabelSql(
-  source: '?' | 'description' | 'OLD.description' | 'NEW.description',
-): string {
+function legacyLabelSql(source: '?' | 'description'): string {
   // 80 SQLite codepoints fit the former 160 UTF-16 code-unit limit.
   return `CASE substr(${source}, 1, 80)
     WHEN '' THEN 'Browser task' ELSE substr(${source}, 1, 80) END`;
 }
-function savedTaskSql(prefix: '' | 'OLD.' | 'NEW.'): string {
-  const label = `${prefix}label`;
-  const description = `${prefix}description` as const;
-  return `CASE
-    WHEN ${description} IS NULL THEN ${label}
-    WHEN ${label} = ${description} OR ${label} = (${legacyLabelSql(description)}) THEN ${description}
-    ELSE ${label} || char(10) || ${description} END`;
-}
-const savedTaskExpression = savedTaskSql('');
+const savedTaskExpression = `CASE
+  WHEN description IS NULL THEN label
+  WHEN label = description OR label = (${legacyLabelSql('description')}) THEN description
+  ELSE label || char(10) || description END`;
 const sessionWithoutTask = `NOT EXISTS (
   SELECT 1 FROM cloud_monitor_v1_activities AS activity
   JOIN cloud_monitor_v1_chats AS chat ON chat.id = activity.thread
@@ -564,16 +557,6 @@ export class MonitorStore {
           UPDATE cloud_monitor_v1_chats
           SET done_note = NULL
           WHERE id = NEW.id AND done_note IS NOT NULL;
-        END`);
-      // A rollback Worker can change the objective without updating the report.
-      // Invalidate carried notes at the write, regardless of the Worker version.
-      this.#sql
-        .exec(`CREATE TRIGGER IF NOT EXISTS cloud_monitor_v1_clear_previous_task_note
-        AFTER UPDATE OF label, description ON cloud_monitor_v1_chats
-        WHEN OLD.done_note IS NOT NULL AND NEW.done_note IS OLD.done_note
-          AND (${savedTaskSql('OLD.')}) IS NOT (${savedTaskSql('NEW.')})
-        BEGIN
-          UPDATE cloud_monitor_v1_chats SET done_note = NULL WHERE id = NEW.id;
         END`);
       this.#sql.exec(`CREATE TABLE IF NOT EXISTS cloud_monitor_v1_tasks_epoch (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1), epoch INTEGER NOT NULL
@@ -1737,15 +1720,8 @@ export class MonitorStore {
         input.report.state === 'done'
           ? '{"state":"done"}'
           : JSON.stringify(input.report);
-    // A cached completion retry must not erase a note saved before upgrade.
-    const previousNote =
-      prior?.activity_report?.state === 'done'
-        ? prior.activity_report.note
-        : undefined;
     const doneNote =
-      input.report?.state === 'done'
-        ? (input.report.note ?? previousNote ?? null)
-        : null;
+      input.report?.state === 'done' ? (input.report.note ?? null) : null;
     const rawHost = prior?.usage_client ?? null;
     const savedHost = agentHost(rawHost);
     const nextHost = nextStoredHost(rawHost, input.usage_client ?? null);
