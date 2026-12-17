@@ -3761,6 +3761,7 @@ void it('drops expired worker mappings but requires the surviving root handle in
 });
 
 void it('reads only the requested descendant’s retained progress without changing admission', (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 20_000 });
   const { store, database } = fixture();
   context.after(() => {
     database.close();
@@ -3791,7 +3792,9 @@ void it('reads only the requested descendant’s retained progress without chang
         delegated_activity,
       }),
     );
-  const anonymous = lookup(grand, unrelated, native);
+  const ownChild = workerActivity();
+  registeredWorker(store, ownChild, { parent_activity: unrelated });
+  const anonymous = lookup(ownChild, unrelated, native);
   assert.equal(anonymous.state, 'rejected');
   assert.match(anonymous.message, /Check the worker in Monitor/u);
   const empty = lookup(otherTask);
@@ -3804,6 +3807,7 @@ void it('reads only the requested descendant’s retained progress without chang
     latest_request: null,
   });
   store.seen({ thread: leaf.thread }, 'open_link', browserA);
+  context.mock.timers.setTime(19_000);
   const request = crypto.randomUUID();
   store.seen(
     { thread: leaf.thread, caption: 'Private search details' },
@@ -3829,7 +3833,7 @@ void it('reads only the requested descendant’s retained progress without chang
       latest_request: {
         operation: 'see_page',
         status: 'failed',
-        at: store.getChat(leaf.thread)?.lastAt,
+        at: 19_000,
       },
     });
   }
@@ -3842,7 +3846,7 @@ void it('reads only the requested descendant’s retained progress without chang
     lookup(otherTask, null),
     lookup(otherTask, task, null),
     lookup(otherTask, task, childNative),
-    lookup(grand, unrelated, null),
+    lookup(ownChild, unrelated, null),
     store.track({ kind: 'resolve', activity: otherTask, native }),
     store.track({
       kind: 'update',
@@ -3877,7 +3881,10 @@ void it('reads exact descendants in a shared session without inferring the calle
   const leaf = workerActivity();
   registeredWorker(store, leaf, { native, parent_activity: otherTask });
   const sibling = workerActivity();
-  registeredWorker(store, sibling, { native, parent_activity: task });
+  const peer = registeredWorker(store, sibling, {
+    native,
+    parent_activity: task,
+  });
   const remote = workerActivity();
   registeredWorker(store, remote, {
     native: 'chatgpt:' + task,
@@ -3894,13 +3901,19 @@ void it('reads exact descendants in a shared session without inferring the calle
       native: caller,
       delegated_activity,
     });
+  store.seen({ thread: child.thread }, 'see_page', browserA);
+  store.seen({ thread: peer.thread }, 'click', browserB);
   const result = lookup(task, otherTask);
   assert.equal(result.state, 'linked');
   assert.equal(result.thread, root.thread);
   assert.deepEqual(result.delegated_progress, {
     status: 'working',
-    retained_requests: 0,
-    latest_request: null,
+    retained_requests: 1,
+    latest_request: {
+      operation: 'see_page',
+      status: 'completed',
+      at: store.getChat(child.thread)?.lastAt,
+    },
   });
   assert.equal(lookup(task, leaf).state, 'linked');
   assert.equal(lookup(otherTask, leaf).state, 'linked');

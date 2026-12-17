@@ -2994,20 +2994,23 @@ void test('get_activity keeps the caller receipt and requests only exact delegat
       native: await nativeSessionKey('account-a', metadata, 'Codex'),
     },
   ]);
-  assert.deepEqual(
-    z
-      .object({
-        activity_id: z.uuid(),
-        task: z.string(),
-        delegated_progress: z.unknown(),
-      })
-      .parse(payload(result, 'delegated_progress')),
-    {
-      activity_id: activity,
-      task: flightTask,
-      delegated_progress: progress,
-    },
+  const ordinary = toolResult(
+    await rpc(
+      'tools/call',
+      {
+        name: 'get_activity',
+        arguments: { activity_id: activity },
+        _meta: metadata,
+      },
+      unexpected,
+    ),
   );
+  assert.deepEqual(payload(result, 'delegated_progress'), {
+    ...z
+      .record(z.string(), z.unknown())
+      .parse(payload(ordinary, 'activity_id')),
+    delegated_progress: progress,
+  });
   // Only the saved issuer identifies Codex when clientInfo is absent.
   const saved = await nativeSessionKey('account-a', metadata, 'Codex');
   const resumed = toolResult(
