@@ -1893,9 +1893,15 @@ void it('reuses only the exact recent session with current Terms after extension
         'By clicking <strong>Continue with Google</strong>, you agree to our <a href="https://ventrilo.ai/terms-of-use" target="_blank" rel="noopener noreferrer">Terms of Use</a> and acknowledge our <a href="https://ventrilo.ai/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.',
       ),
     );
+    // An app is waiting on this sign-in, so leaving for local setup is not offered.
+    assert.doesNotMatch(html, /class="local-setup"/u);
     // A new install lands here signed out, so it offers the no-account path.
+    const installed = await (
+      await server.fetch('/connect-browser', { headers: { Cookie: current } })
+    ).text();
+    assert.ok(installed.includes('class="google"'));
     assert.ok(
-      html.includes(
+      installed.includes(
         '<p class="local-setup">Using a terminal? <a href="/local-cli">Set up locally without an account</a>.</p>',
       ),
     );

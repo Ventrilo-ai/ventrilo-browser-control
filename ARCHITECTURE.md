@@ -1579,12 +1579,15 @@ preserves the extension's installation identity.
 
 **Terms.** On install the extension opens hosted browser enrollment, reusing any
 pending app authorization tab. The original authorization or setup resumes after
-enrollment. Browser enrollment can reuse the current session if it accepted the
-current Terms and Firebase authenticated the account within five minutes. The
-page displays the account, and an explicit click sends a session-bound stamp
-through the local extension. The Worker checks the cookie, stamp, Terms and
-original authentication time again before enrolling that installation with the
-same session. Older sessions use the Google sign-in and Terms form, which uses a
+enrollment. With no such tab open, an open `/local-cli` page is reloaded
+instead, so a no-account setup is not sent to sign-in; the signed-out enrollment
+page links to `/local-cli` unless an app authorization is waiting on it. Browser
+enrollment can reuse the current session if it accepted the current Terms and
+Firebase authenticated the account within five minutes. The page displays the
+account, and an explicit click sends a session-bound stamp through the local
+extension. The Worker checks the cookie, stamp, Terms and original
+authentication time again before enrolling that installation with the same
+session. Older sessions use the Google sign-in and Terms form, which uses a
 conspicuous sign-in-wrap disclosure directly beneath the action button naming
 the button and linking to the Terms of Use and Privacy Policy (associated via
 `aria-describedby`) instead of a pre-action checkbox. The site records

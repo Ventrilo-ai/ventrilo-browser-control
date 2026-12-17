@@ -1149,6 +1149,32 @@ void test('a new install returns to the hosted page it came from', () => {
     ),
     returnTo(4, `${connect}?return=%2Fauthorize%3Fclient_id%3Dapp`),
   );
+  assert.deepEqual(
+    installLanding(
+      [localCli, tab(7, `${origin}/signin?return=%2Fsetup`)],
+      origin,
+    ),
+    returnTo(7, connect),
+  );
+  // An account tab Chrome cannot address still opens Connect, keeping its return.
+  assert.deepEqual(
+    installLanding(
+      [
+        localCli,
+        {
+          id: undefined,
+          windowId: 100,
+          incognito: false,
+          url: `${origin}/authorize?client_id=app`,
+        },
+      ],
+      origin,
+    ),
+    {
+      kind: 'open',
+      url: `${connect}?return=%2Fauthorize%3Fclient_id%3Dapp`,
+    },
+  );
   // Connect wins over a setup tab, and a tab Chrome cannot address opens a new one.
   assert.deepEqual(
     installLanding([tab(5, `${origin}/setup`), tab(6, connect)], origin),

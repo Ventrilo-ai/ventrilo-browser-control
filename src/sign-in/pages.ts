@@ -9,6 +9,7 @@ import {
   parseExtensionOriginId,
 } from '../monitor/index.ts';
 import { localCliPath } from './local-cli-contracts.ts';
+import { appAuthorizePath } from './return-to.ts';
 import {
   extensionInstallSchema,
   type ExtensionInstall,
@@ -281,8 +282,11 @@ export function signInPage(
     : '';
   const termsRef = needsTerms ? ' aria-describedby="terms-notice"' : '';
   // A new install lands here signed out; terminal-only use needs no account.
+  // Not offered while an app waits on this sign-in, where it would abandon it.
   const localSetup =
-    browser && session === null
+    browser &&
+    session === null &&
+    URL.parse(returnTo)?.pathname !== appAuthorizePath
       ? `<p class="local-setup">Using a terminal? <a href="${localCliPath}">Set up locally without an account</a>.</p>`
       : '';
   return page(
