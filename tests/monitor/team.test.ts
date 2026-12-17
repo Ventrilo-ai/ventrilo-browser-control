@@ -946,41 +946,21 @@ void it('separates server host identity from display names for icons, labels, an
     filter: 'Antigravity',
     family: 'antigravity',
   });
-  assert.equal(
-    displayAgent('Antigravity Gemini', 'Antigravity').name,
-    'Antigravity Gemini',
-  );
-  assert.equal(displayAgent('Codex Research', 'Codex').name, 'Codex Research');
-  assert.equal(
-    displayAgent('Claude  Code Research', 'Claude').name,
-    'Claude · Claude  Code Research',
-  );
-  assert.equal(
-    displayAgent('Claude  Code Research', 'Claude Code').name,
-    'Claude Code Research',
-  );
-  assert.equal(
-    displayAgent('Claude Code: Research', 'Claude').name,
-    'Claude · Claude Code: Research',
-  );
-  assert.equal(displayAgent('CodexLab', 'Codex').name, 'Codex · CodexLab');
-  assert.equal(displayAgent('codex Research', 'Codex').name, 'Codex Research');
-  assert.equal(
-    displayAgent('Claude code', 'Claude').name,
-    'Claude · Claude code',
-  );
-  assert.equal(
-    displayAgent('Claude Code', 'Claude').name,
-    'Claude · Claude Code',
-  );
-  assert.equal(
-    displayAgent('Claude Code Research', 'Claude').name,
-    'Claude · Claude Code Research',
-  );
-  assert.equal(
-    displayAgent('Claude Code Research', 'Claude Code').name,
-    'Claude Code Research',
-  );
+  for (const [agent, host, expected] of [
+    ['Antigravity Gemini', 'Antigravity', 'Antigravity Gemini'],
+    ['Codex Research', 'Codex', 'Codex Research'],
+    ['Claude  Code Research', 'Claude', 'Claude · Claude  Code Research'],
+    ['Claude  Code Research', 'Claude Code', 'Claude Code Research'],
+    ['Claude Code: Research', 'Claude', 'Claude · Claude Code: Research'],
+    ['CodexLab', 'Codex', 'Codex · CodexLab'],
+    ['codex Research', 'Codex', 'Codex Research'],
+    ['Claude code', 'Claude', 'Claude · Claude code'],
+    ['Claude Code', 'Claude', 'Claude · Claude Code'],
+    ['Claude Code Research', 'Claude', 'Claude · Claude Code Research'],
+    ['Claude Code Research', 'Claude Code', 'Claude Code Research'],
+  ] as const) {
+    assert.equal(displayAgent(agent, host).name, expected);
+  }
   assert.deepEqual(displayAgent('Scout', 'Antigravity'), {
     name: 'Antigravity · Scout',
     filter: 'Antigravity',
