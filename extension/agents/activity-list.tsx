@@ -192,6 +192,9 @@ export function ActivityList({
   const current = useRef(currentId);
   current.current = currentId;
   useLayoutEffect(() => {
+    // Leave the list mounted at the reader's scroll position. On return,
+    // compare against the last step they could see, never a hidden update.
+    if (reading) return;
     const before = shown.current;
     shown.current = { id: currentId, following };
     const list = area.current;
@@ -206,9 +209,7 @@ export function ActivityList({
       const left = rowFor(list, before.id);
       follow =
         left === null ||
-        // Hidden rows have no geometry. Only substitute the visibility
-        // measurement so Jump to Current and agent changes still take effect.
-        (log.current?.open ? inView.current : overlaps(left, list)) ||
+        overlaps(left, list) ||
         (following && !before.following);
       behavior = 'auto';
     }
@@ -237,7 +238,7 @@ export function ActivityList({
         scrollWithin(list, row, 'nearest', 'instant');
     };
     const look = (): void => {
-      if (log.current?.open) return;
+      if (list.hidden) return;
       const row = currentRow();
       inView.current = row !== null && overlaps(row, list);
     };
@@ -259,17 +260,20 @@ export function ActivityList({
   } | null>(null);
   useEffect(() => {
     const list = area.current;
-    if (list === null || reveal === null) return;
+    if (list === null || reveal === null || flash?.at === reveal.at) return;
     const id = frames[reveal.index]?.id;
     const row = id === undefined ? null : rowFor(list, id);
     if (id === undefined || row === null) return;
-    if (log.current !== null) log.current.open = false;
+    if (reading && log.current !== null) {
+      log.current.open = false;
+      return;
+    }
     list.scrollIntoView({ block: 'nearest' });
     scrollWithin(list, row, 'center', 'auto');
     row.querySelector('button')?.focus({ preventScroll: true });
     setFlash({ id, at: reveal.at });
     // Only a new reveal moves the list; frames are read for the row's ID.
-  }, [reveal]);
+  }, [reveal, reading]);
 
   const progress = playedFraction(index, frames.length) * 100;
 
@@ -303,7 +307,7 @@ export function ActivityList({
           <CallLog key={chat} chat={chat} calls={calls} day={day} />
         ) : null}
       </details>
-      <div ref={area} className="activity-scroll" hidden={!open}>
+      <div ref={area} className="activity-scroll" hidden={!open || reading}>
         {playback.truncated && frames.length > 0 ? (
           <p className="activity-truncated">
             Showing the most recent {maxFrames} steps.

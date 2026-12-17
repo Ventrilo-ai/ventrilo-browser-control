@@ -3822,9 +3822,6 @@ button.player-jump:hover:not(:disabled) {
     max-block-size: 420px;
   }
 }
-.call-log[open] + .activity-scroll {
-  display: none;
-}
 .call-page {
   padding: var(--space-4) var(--space-16) var(--space-12);
 }
