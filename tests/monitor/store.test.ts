@@ -5904,7 +5904,7 @@ void it('ignores a stale or future app snapshot left by a different Worker', (co
   }
 });
 
-void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor viewers', async (context) => {
+void it('keeps stored notes intact but sends only help requests to every Monitor version', async (context) => {
   const { database, store, reopen } = fixture();
   context.after(() => {
     database.close();
@@ -5994,26 +5994,29 @@ void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor vi
     return response.json();
   };
 
-  for (const currentVersion of ['10', activityControlVersion]) {
+  for (const query of ['', `${focusTargetQuery}=${focusTargetVersion}`]) {
     const state = monitorSnapshotSchema.parse(
-      await read('state', currentVersion),
+      await read(`state?${query}`, activityControlVersion),
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === doneTask.thread)?.report,
-      { state: 'done', note: doneNote },
+      { state: 'done' },
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === stoppedTask.thread)?.report,
-      { state: 'stopped', note: stoppedNote },
+      { state: 'stopped' },
     );
     assert.deepEqual(
       state.chats.find((chat) => chat.id === helpTask.thread)?.report,
       { state: 'needs_help', note: helpNote },
     );
     const detail = monitorChatDetailSchema.parse(
-      await read(`chat?chat=${doneTask.thread}`, currentVersion),
+      await read(
+        `chat?chat=${doneTask.thread}&${query}`,
+        activityControlVersion,
+      ),
     );
-    assert.deepEqual(detail.chat.report, { state: 'done', note: doneNote });
+    assert.deepEqual(detail.chat.report, { state: 'done' });
   }
 
   const legacyStateSchema = z.object({
@@ -6034,7 +6037,7 @@ void it('persists done.note in MonitorStore and strips it for pre-v10 Monitor vi
       state.chats.find((chat) => chat.id === stoppedTask.thread)?.report,
       legacyVersion === '1' || legacyVersion === undefined
         ? null
-        : { state: 'stopped', note: stoppedNote },
+        : { state: 'stopped' },
       String(legacyVersion),
     );
     assert.deepEqual(

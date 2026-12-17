@@ -356,7 +356,7 @@ void it('an active hosted viewer receives typed image removals without expiring'
   assert.deepEqual(await history, { entries: [], before: null });
 });
 
-void it('opts in every hosted snapshot request while keeping the pagination cursor', async (context) => {
+void it('keeps the hosted snapshot cursor and focus target without requesting delegation text', async (context) => {
   const { client, requests, socket } = page(context);
   socket.open();
   const pageRead = client.older('next-page');
@@ -369,12 +369,13 @@ void it('opts in every hosted snapshot request while keeping the pagination curs
       url.searchParams.get('browser_metadata'),
       url.searchParams.get('activity_control'),
       url.searchParams.get('focus_target'),
+      url.searchParams.get('agent_context'),
     ]),
     [
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['GET', '/monitor/state', '2', activityControlVersion, '1'],
-      ['POST', '/monitor/delete', '2', activityControlVersion, '1'],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['GET', '/monitor/state', '2', activityControlVersion, '1', null],
+      ['POST', '/monitor/delete', '2', activityControlVersion, '1', null],
     ],
   );
   assert.equal(requests[1]?.url.searchParams.get('before'), 'next-page');

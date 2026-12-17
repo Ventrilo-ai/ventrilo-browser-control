@@ -4,9 +4,11 @@ import type { MonitorChat } from '../../src/monitor/index.ts';
 import {
   ago,
   agentFamily,
+  agentLabel,
   agentOptions,
   buildTeam,
   displayAgent,
+  distinctText,
   familyNow,
   familyOf,
   filterLeads,
@@ -18,8 +20,10 @@ import {
   lastActive,
   leadActivity,
   listOrder,
+  noStepsRecorded,
   sourceOf,
   taskAgents,
+  taskLabelIds,
   type HomeFilters,
   type Lead,
   type Member,
@@ -163,10 +167,43 @@ for (const [name, overrides, status] of cases) {
   });
 }
 
-void it('keeps the note the agent left in its report', () => {
+void it('distinguishes identical worker registrations and keeps actions without screenshots separate from empty registrations', () => {
+  const root = task();
+  const first = worker(root, root, {
+    task: 'Check prices',
+    createdRevision: 17,
+  });
+  const second = worker(root, root, {
+    task: 'Check prices',
+    createdRevision: 18,
+  });
+  assert.equal(agentLabel(member(root)), 'Codex');
+  assert.equal(agentLabel(member(first)), '#17 · Codex');
+  assert.equal(agentLabel(member(second)), '#18 · Codex');
+  assert.equal(noStepsRecorded(member(root)), false);
+  assert.equal(noStepsRecorded(member(first)), true);
+  assert.equal(noStepsRecorded(member(running(second))), false);
+  assert.equal(
+    noStepsRecorded(
+      member({
+        ...second,
+        activity: {
+          operation: 'see_page',
+          state: 'failed',
+          browser: null,
+          action: null,
+          at: now,
+        },
+      }),
+    ),
+    false,
+  );
+});
+
+void it('shows only help requests, even for older reports with completion or stop notes', () => {
   assert.equal(
     member(task({ report: { state: 'needs_help', note: 'Sign in.' } }))
-      .statusNote,
+      .helpRequest,
     'Sign in.',
   );
   assert.equal(
@@ -175,8 +212,8 @@ void it('keeps the note the agent left in its report', () => {
         ...stopped,
         report: { state: 'stopped', note: 'Compared one route.' },
       }),
-    ).statusNote,
-    'Compared one route.',
+    ).helpRequest,
+    null,
   );
   assert.equal(
     member(
@@ -184,12 +221,12 @@ void it('keeps the note the agent left in its report', () => {
         ...done,
         report: { state: 'done', note: 'Booked the nonstop flight.' },
       }),
-    ).statusNote,
-    'Booked the nonstop flight.',
+    ).helpRequest,
+    null,
   );
-  assert.equal(member(task(stopped)).statusNote, null);
-  assert.equal(member(task(done)).statusNote, null);
-  assert.equal(member(task(working)).statusNote, null);
+  assert.equal(member(task(stopped)).helpRequest, null);
+  assert.equal(member(task(done)).helpRequest, null);
+  assert.equal(member(task(working)).helpRequest, null);
 });
 
 void it('turns idle after five minutes without activity', () => {
@@ -540,10 +577,40 @@ void it('a task without sub agents, and a sub agent, have no agents list', () =>
   }
 });
 
+void it('shows an assignment once and keeps each worker selectable', () => {
+  const root = task({ task: 'Compare rates.' });
+  const first = worker(root, root, { task: 'Check Cedar at $150.' });
+  const second = worker(root, root, { task: '  Check   Cedar at $150 ' });
+  const other = worker(root, root, { task: 'Check Cedar at $151.' });
+  const agents = [root, first, second, other].map((chat) => member(chat));
+  assert.deepEqual([...taskLabelIds(agents, root.task)], [first.id, other.id]);
+  assert.deepEqual([...taskLabelIds(agents, second.task)], [root.id, other.id]);
+  assert.equal(agents.length, 4);
+  assert.equal(
+    distinctText('Check on Dec 17.', 'Check on Dec 16'),
+    'Check on Dec 17.',
+  );
+  assert.equal(distinctText('Check A.', 'Check a.'), 'Check A.');
+});
+
+void it('uses the worker name when its assignment repeats the root task', () => {
+  const chat = task({ task: 'Choose Cedar.' });
+  const child = worker(chat, chat, {
+    task: 'Choose Cedar',
+    agent: 'Claude',
+    createdRevision: 12,
+  });
+  assert.equal(
+    sourceOf(chat, child.id, new Map([[child.id, child]])).name,
+    '#12 · Claude',
+  );
+});
+
 void it('combined activity is attributed to the stream that produced it', () => {
   const root = task({ agent: 'Codex', workerCount: 1 });
   const child = worker(root, root, {
     agent: 'Claude',
+    createdRevision: 13,
     task: 'Compare fares',
   });
   const recreated = task({
@@ -562,7 +629,8 @@ void it('combined activity is attributed to the stream that produced it', () => 
     agent: { name: 'Codex', filter: 'Codex', family: 'openai' },
   });
   assert.deepEqual(sourceOf(root, child.id, chats), {
-    name: 'Compare fares',
+    label: 'Compare fares',
+    name: '#13 · Compare fares',
     agent: { name: 'Claude', filter: 'Claude', family: 'claude' },
   });
   // A worker of an earlier root generation never belongs to this one.
@@ -594,7 +662,7 @@ void it('combined activity is attributed to the stream that produced it', () => 
     bytes: 1,
   };
   const busy = { ...root, latestImage: image };
-  assert.equal(imageSource(busy, chats)?.name, 'Compare fares');
+  assert.equal(imageSource(busy, chats)?.name, '#13 · Compare fares');
   // Ordinary tasks need no attribution: the task's own agent took the step.
   assert.equal(imageSource({ ...busy, workerCount: 0 }, chats), null);
   const busyMember = member(busy);
@@ -617,12 +685,25 @@ void it('combined activity is attributed to the stream that produced it', () => 
   });
   assert.equal(
     familyNow(sourced, chats),
-    'Last seen just now · Looking at the page · Compare fares',
+    'Last seen just now · Looking at the page · #13 · Compare fares',
+  );
+  assert.equal(
+    leadActivity({ ...sourced, where: 'Compare fares.' }, chats),
+    familyNow(sourced, chats),
+  );
+  const repeated = new Map([[child.id, { ...child, task: root.task }]]);
+  assert.equal(
+    leadActivity({ ...sourced, where: 'Claude' }, repeated),
+    familyNow(sourced, repeated),
   );
   // Home describes the entry with its step, page and screenshot source.
   assert.equal(
     leadActivity(sourced, chats),
-    'Last seen just now · Looking at the page · Compare fares · Fares · Latest screenshot from Compare fares',
+    'Last seen just now · Looking at the page · #13 · Compare fares · Fares',
+  );
+  assert.equal(
+    leadActivity(member({ ...sourced.chat, activityThread: root.id }), chats),
+    'Last seen just now · Looking at the page · Main agent · Fares · Latest screenshot from #13 · Compare fares',
   );
   assert.equal(leadActivity(member(task()), chats), 'No steps observed');
 });
@@ -865,6 +946,21 @@ void it('separates server host identity from display names for icons, labels, an
     filter: 'Antigravity',
     family: 'antigravity',
   });
+  for (const [agent, host, expected] of [
+    ['Antigravity Gemini', 'Antigravity', 'Antigravity Gemini'],
+    ['Codex Research', 'Codex', 'Codex Research'],
+    ['Claude  Code Research', 'Claude', 'Claude · Claude  Code Research'],
+    ['Claude  Code Research', 'Claude Code', 'Claude Code Research'],
+    ['Claude Code: Research', 'Claude', 'Claude · Claude Code: Research'],
+    ['CodexLab', 'Codex', 'Codex · CodexLab'],
+    ['codex Research', 'Codex', 'Codex Research'],
+    ['Claude code', 'Claude', 'Claude · Claude code'],
+    ['Claude Code', 'Claude', 'Claude · Claude Code'],
+    ['Claude Code Research', 'Claude', 'Claude · Claude Code Research'],
+    ['Claude Code Research', 'Claude Code', 'Claude Code Research'],
+  ] as const) {
+    assert.equal(displayAgent(agent, host).name, expected);
+  }
   assert.deepEqual(displayAgent('Scout', 'Antigravity'), {
     name: 'Antigravity · Scout',
     filter: 'Antigravity',

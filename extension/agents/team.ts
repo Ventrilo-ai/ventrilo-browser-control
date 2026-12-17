@@ -2,6 +2,7 @@
 // Home lists root tasks by status; workers are reached through their root.
 import {
   agentHost,
+  agentHostSchema,
   type AgentHost,
   type AgentIdentity,
   type MonitorChat,
@@ -57,10 +58,26 @@ export function displayAgent(
   host: AgentHost | null = null,
 ): AgentDisplay {
   if (host !== null) {
-    const name =
-      agent === null || agent === 'Unidentified' || agentHost(agent) === host
-        ? host
+    let name: string = host;
+    if (
+      agent !== null &&
+      agent !== 'Unidentified' &&
+      agentHost(agent) !== host
+    ) {
+      // Keep the verified host distinct if the name starts with another
+      // provider's longer label (for example, Claude and Claude Code).
+      const display = agent.trim().replace(/\s+/gu, ' ');
+      const label = `${display.toLowerCase()} `;
+      const repeatsHost =
+        label.startsWith(`${host.toLowerCase()} `) &&
+        !agentHostSchema.options.some(
+          (other) =>
+            other.length > host.length && label.startsWith(other.toLowerCase()),
+        );
+      name = repeatsHost
+        ? host + display.slice(host.length)
         : `${host} · ${agent}`;
+    }
     return { name, filter: host, family: hostFamily(host) };
   }
   const name = agent ?? 'Unidentified';
@@ -88,8 +105,8 @@ export interface Member {
   readonly chat: MonitorChat;
   readonly agent: AgentDisplay;
   readonly status: TaskStatus;
-  /** The agent's note: what it needs, or where it left off. */
-  readonly statusNote: string | null;
+  /** Only a request for action from the user is shown with the status. */
+  readonly helpRequest: string | null;
   /** Most recent observed activity, independent of the agent's report. */
   readonly now: string;
   /** Page shown by the latest screenshot. */
@@ -143,6 +160,7 @@ export type ListSort = 'newest' | 'oldest';
 
 /** Who produced an observation in a root's combined activity. */
 export interface Source {
+  readonly label?: string;
   readonly name: string;
   readonly agent: AgentDisplay;
 }
@@ -224,6 +242,40 @@ function statusOf(
   return state === 'needs_help' ? 'needs_help' : 'idle';
 }
 
+// Compare only presentation differences. Keep case, punctuation inside
+// the sentence and the original text of anything we display.
+function textKey(text: string): string {
+  return text.trim().replace(/\s+/gu, ' ').replace(/\.$/u, '');
+}
+
+/** Keep a detail only when it adds something to the surrounding text. */
+export function distinctText(
+  text: string | null | undefined,
+  ...shown: readonly (string | null | undefined)[]
+): string | null {
+  if (text === null || text === undefined) return null;
+  const key = textKey(text);
+  if (key === '' || shown.some((other) => textKey(other ?? '') === key))
+    return null;
+  return text;
+}
+
+/** A roster keeps every agent but prints each assignment once, including the heading. */
+export function taskLabelIds(
+  agents: readonly Member[],
+  heading: string,
+): ReadonlySet<string> {
+  const seen = new Set([textKey(heading)]);
+  const labels = new Set<string>();
+  for (const { chat } of agents) {
+    const key = textKey(chat.task);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    labels.add(chat.id);
+  }
+  return labels;
+}
+
 function memberOf(chat: MonitorChat, now: number): Member {
   const report = chat.report;
   const image = chat.latestImage;
@@ -232,8 +284,7 @@ function memberOf(chat: MonitorChat, now: number): Member {
     chat,
     agent: displayAgent(chat.agent, chat.host ?? null),
     status: statusOf(chat, running, now),
-    statusNote:
-      report !== null && 'note' in report ? (report.note ?? null) : null,
+    helpRequest: report?.state === 'needs_help' ? report.note : null,
     now: observedActivity(chat, now),
     where: image === null ? '' : image.title || hostOf(image.url),
   };
@@ -405,6 +456,34 @@ export function isMainAgent(member: Member): boolean {
   return member.chat.worker === undefined;
 }
 
+/** Registration numbers survive paging, changes in sort order and deletions. */
+export function agentLabel(member: Member): string {
+  if (isMainAgent(member)) return member.agent.name;
+  return workerLabel(member.chat, member.agent.name);
+}
+
+function workerLabel(
+  { createdRevision, id }: MonitorChat,
+  text: string,
+): string {
+  // Older rows can predate the creation revision.
+  const registration =
+    createdRevision === 0 ? id.slice(0, 6) : String(createdRevision);
+  return `#${registration} · ${text}`;
+}
+
+/** A registration can exist without any retained browser request or image. */
+export function noStepsRecorded(member: Member): boolean {
+  const { chat } = member;
+  return (
+    !isMainAgent(member) &&
+    chat.activity === null &&
+    chat.latestImage === null &&
+    chat.issue === null &&
+    (chat.runningRequests ?? 0) === 0
+  );
+}
+
 export interface TaskAgents {
   /** The main agent, then its loaded sub agents in the order they started. */
   readonly agents: readonly Member[];
@@ -442,11 +521,11 @@ export function sourceOf(
       agent: displayAgent(root.agent, root.host ?? null),
     };
   const worker = chats.get(thread);
-  if (worker !== undefined && rootOf(worker) === root.id)
-    return {
-      name: worker.task,
-      agent: displayAgent(worker.agent, worker.host ?? null),
-    };
+  if (worker !== undefined && rootOf(worker) === root.id) {
+    const agent = displayAgent(worker.agent, worker.host ?? null);
+    const label = distinctText(worker.task, root.task) ?? agent.name;
+    return { name: workerLabel(worker, label), label, agent };
+  }
   return { name: 'A worker not loaded here', agent: displayAgent(null, null) };
 }
 
@@ -478,10 +557,13 @@ export function leadActivity(
   const source = imageSource(member.chat, chats);
   return [
     familyNow(member, chats),
-    member.where,
-    source === null ? '' : `Latest screenshot from ${source.name}`,
+    distinctText(member.where, member.chat.task, source?.label ?? source?.name),
+    source === null ||
+    member.chat.activityThread === member.chat.latestImage?.thread
+      ? ''
+      : `Latest screenshot from ${source.name}`,
   ]
-    .filter((part) => part !== '')
+    .filter(Boolean)
     .join(' · ');
 }
 

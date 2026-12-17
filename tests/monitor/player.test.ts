@@ -391,6 +391,8 @@ void it('plays a sub agent’s own steps and gives the main agent the rest', () 
 void it('opens on the main agent unless only its sub agents took steps', () => {
   const subAgents = ['first', 'second'];
   const subs = [entry(1, { thread: 'first' }), entry(2, { thread: 'second' })];
+  assert.equal(openingAgent(null, 'main', subAgents), null);
+  assert.equal(openingAgent(null, 'main', subAgents, true), 'main');
   assert.equal(openingAgent([], 'main', subAgents), 'main');
   // The main agent took a step, however long ago.
   assert.equal(
@@ -399,6 +401,7 @@ void it('opens on the main agent unless only its sub agents took steps', () => {
   );
   // It only directs: open on the sub agent that acted last.
   assert.equal(openingAgent(subs, 'main', subAgents), 'second');
+  assert.equal(openingAgent(subs, 'main', subAgents, true), 'main');
   // An unlisted sub agent's steps play with the main agent's.
   assert.equal(
     openingAgent(

@@ -384,13 +384,19 @@ sub agents. The person picks one, and the player, header and Activity list show
 only that agent's steps, filtered from the root's one history by image thread;
 steps of workers that are not loaded play with the main agent's, so they stay
 watchable. The main agent is shown first, or the sub agent that acted last when
-the main agent has no steps. The root's own note stays in the header whichever
-agent is shown. A direct `#chat=<worker>` link shows that worker as an ordinary
-task. Older links carrying `worker=` open the root. Inline widgets add the task,
-a read-only roster and combined activity labeled per image thread; unloaded
-threads read as unloaded workers rather than the root agent. The monitor
-distinguishes an agent report from an observed browser or file request. Silence
-says when work was last observed.
+the main agent has no steps and no active help request. The roster shows each
+assignment once, counting the selected heading. Comparisons ignore repeated or
+surrounding whitespace and a final period. Every agent remains selectable with
+its task in its accessible name. A direct `#chat=<worker>` link shows that
+worker as an ordinary task. Older links carrying `worker=` open the root. Inline
+widgets add the task, a read-only roster and combined activity labeled per image
+thread; unloaded threads read as unloaded workers rather than the root agent.
+The monitor distinguishes an agent report from an observed browser or file
+request. Silence says when work was last observed.
+
+Registration numbers come from each worker’s creation revision, so identical
+names stay distinct as pages load. A worker without a retained request or image
+can show “No steps recorded” without implying a cause.
 
 Activity-scoped MCP results merge the activity envelope into a single JSON text
 block (or `[image, JSON]` on image tools, preserving `imageBlock._meta`).
@@ -468,8 +474,8 @@ finish, ask for help or are archived. The list shows Home's tasks as one list in
 the same order, newest or oldest first, pins still first. The status filter
 (All, Needs help, Live, Idle) and the agent filter apply to both layouts, and
 the chosen layout is remembered per device. Every card, list row and task-view
-Status cell shows the same status badge, Idle included; its hidden detail is the
-agent's note. Hovering or focusing a task that is not live replays up to 12
+Status cell shows the same status badge, Idle included; only a request for help
+adds detail. Hovering or focusing a task that is not live replays up to 12
 screenshots sampled from its newest five history pages (`replay.ts`); live tasks
 crossfade to each new screenshot. Expanding or viewing archived tasks never
 changes archive status. Known icon names are exact identifiers; arbitrary
@@ -1132,10 +1138,10 @@ key on the Live status, so a quiet working task acts like any Idle task until
 its next step makes it Live. Jump to Current appears whenever the player holds
 an earlier step, whatever the status. The player's badge shows only the task's
 status label with that status badge's look; only Live's dot pulses, and only
-while following. The page shows a Needs help task's note in its warning box; for
-any other status, a note the agent left appears in a grey box headed Note from
-the agent. A step's title and caption are the agent's `caption_title` and
-`caption`, otherwise plain operation words with the page title or host. An
+while following. The static row shows Agent, Role, Status and Activity, omitting
+Role for solo tasks. The help card, tab action and status announcement follow
+the selected agent. A step's title and caption are the agent's `caption_title`
+and `caption`, otherwise plain operation words with the page title or host. An
 attachment step's caption always starts with the attached file's name and size,
 before the agent's words. Its SHA-256 is kept on the history entry rather than
 shown, because a hover tooltip cannot carry a value people may need to copy. The
@@ -1171,17 +1177,17 @@ request row also keeps the optional `caption_title` and `caption` an agent
 passes to a tool that acts on a tab, and for `upload_file` the file's name, size
 and SHA-256 as `attached_file`, taken from the dispatched command whatever its
 outcome; each image of that request reports them (null for older rows,
-uncaptioned calls and other operations). Viewers declare activity version 10 to
-receive optional `note` on `done` reports (projected away for
-`activity_control < 10` in `src/browser-bridge/monitor.ts`), version 9 to
-receive `failedFrom` on recorded actions (the first point index where a failed
-request or early-stopped batch did not complete), version 6 for `attached_file`,
-and version 5 for step captions; earlier viewers receive entries without the
-fields their version predates because already-open viewers validate entries
-strictly, and the bridge removes captions before sending the command, so the
-extension protocol is unchanged. A batch that stops early answers successfully
-but is recorded as failed with `failedFrom` derived from the earliest non-sent
-input receipt (or `points.length` when every pictured input was sent — including
+uncaptioned calls and other operations). Monitor hides completion and Stop notes
+for every viewer without changing stored reports. Version 10 still accepts older
+responses with completion notes. Viewers declare version 9 to receive
+`failedFrom` on recorded actions (the first point index where a failed request
+or early-stopped batch did not complete), version 6 for `attached_file`, and
+version 5 for step captions; earlier viewers receive entries without the fields
+their version predates because already-open viewers validate entries strictly,
+and the bridge removes captions before sending the command, so the extension
+protocol is unchanged. A batch that stops early answers successfully but is
+recorded as failed with `failedFrom` derived from the earliest non-sent input
+receipt (or `points.length` when every pictured input was sent — including
 single-point failures whose `failure.action.status` is `succeeded` — and a later
 non-pictured step or post-action capture failed), so the monitor never shows it
 as completed, rings only the failing target point(s), limits replay pointer and

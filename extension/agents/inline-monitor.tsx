@@ -3,7 +3,7 @@
 import type { ReactElement } from 'react';
 import { AdmittedWorkNotice, StopTaskAction } from './activity-control.tsx';
 import {
-  ActivityNote,
+  InlineHelpRequest,
   ActivityStatusAnnouncement,
   Avatar,
   SourceTag,
@@ -66,7 +66,7 @@ export function InlineMonitor({
             key={`${member.chat.id}:${String(member.chat.createdRevision)}:status`}
             member={member}
           />
-          <ActivityNote member={member} />
+          <InlineHelpRequest member={member} />
           <AdmittedWorkNotice chat={member.chat} />
           <StopTaskAction
             key={`${member.chat.id}:${String(member.chat.createdRevision)}:stop`}
@@ -92,6 +92,7 @@ export function InlineMonitor({
           {workers === null ? null : (
             <WorkerRoster
               workers={workers}
+              rootTask={member.chat.task}
               total={member.chat.workerCount ?? 0}
             />
           )}
