@@ -192,6 +192,8 @@ function captureFixture(t: TestContext, includeChild = false) {
     };
     contexts?: () => Promise<unknown[]>;
     beforeFrame?: () => Promise<void> | void;
+    loading?: ReadonlySet<number>;
+    observations: number;
     installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
     endMonitor?: (documentId: string) => void;
@@ -212,6 +214,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     pendingUrl?: string;
   } = {
     scheduler: () => settled,
+    observations: 0,
     render: () => Promise.resolve({ ok: true, png: 'AA==', drew: true }),
     clicks: 0,
     executeScripts: 0,
@@ -260,6 +263,8 @@ function captureFixture(t: TestContext, includeChild = false) {
         state.endMonitor?.(documentId);
         return { type: 'monitor-capture-ended' };
       case 'begin-observation':
+        state.observations++;
+        return { type: 'observed', changed: false };
       case 'sample-observation':
         return { type: 'observed', changed: false };
       case 'capture':
@@ -428,7 +433,7 @@ function captureFixture(t: TestContext, includeChild = false) {
   const chrome = {
     storage: { session: { get: () => Promise.resolve({}) } },
     tabs: {
-      get: () =>
+      get: (id: number) =>
         Promise.resolve({
           url,
           ...(state.pendingUrl === undefined
@@ -436,7 +441,7 @@ function captureFixture(t: TestContext, includeChild = false) {
             : { pendingUrl: state.pendingUrl }),
           incognito: false,
           discarded: false,
-          status: 'complete',
+          status: state.loading?.has(id) ? 'loading' : 'complete',
         }),
       onUpdated: {
         addListener: () => undefined,
@@ -1842,8 +1847,50 @@ for (const [stage, lookup] of [
         f.monitorLeases.length,
         lookup === 1 || lookup === 2 ? 0 : 1,
       );
+      assert.equal(f.state.observations, stage === 'renderer' ? 1 : 0);
       assert.equal(f.renders.length, 0);
       assert.deepEqual(f.documents, []);
     },
   );
 }
+
+void it('prepares a ready tab while four other tabs are loading', async (t) => {
+  const f = monitorFixture(t);
+  const loading = new Set([4, 5, 6, 7]);
+  f.state.loading = loading;
+  const connection = new AbortController();
+  const waiting = Array.from(loading, (id) =>
+    assert.rejects(
+      f.captureMonitorObservation(id, connection.signal),
+      /disconnected/,
+    ),
+  );
+  const image = await advanceUntilSettled(t, f.captureMonitorObservation(tab));
+  assert.equal(image.png, 'AA==');
+  assert.deepEqual(f.monitorLeases, ['top']);
+  connection.abort(new Error('disconnected'));
+  await Promise.all(waiting);
+});
+
+void it('finishes an active top draw and restores its lease across yield', async (t) => {
+  const f = monitorFixture(t);
+  const drawing = Promise.withResolvers<undefined>();
+  const finish = Promise.withResolvers<unknown>();
+  f.state.render = () => {
+    drawing.resolve(undefined);
+    return finish.promise;
+  };
+  const image = f.captureMonitorObservation(tab);
+  await advanceUntilSettled(t, drawing.promise);
+  const read = f.seePage({ tab, mode: 'text' });
+  await advanceBy(t, 4700);
+  assert.deepEqual(f.ended, []);
+  finish.resolve({ ok: true, png: 'AA==', drew: true });
+  const [result, text] = await advanceUntilSettled(
+    t,
+    Promise.all([image, read]),
+  );
+  assert.equal(result.png, 'AA==');
+  assert.deepEqual(f.ended, ['top']);
+  assert.ok('text' in text && text.text === 'ok');
+});
