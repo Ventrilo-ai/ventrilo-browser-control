@@ -530,6 +530,13 @@ void test('tab tools validate captions and accept omissions from cached catalogs
   assert.equal(Object.hasOwn(contexts[1] ?? {}, 'caption'), false);
   assert.equal(toolResult(await navigate({ caption })).isError, undefined);
   assert.equal(contexts[2]?.caption, caption);
+  assert.equal(
+    toolResult(await navigate({ caption_title: ' Check prices ' })).isError,
+    undefined,
+  );
+  assert.equal(contexts[3]?.caption_title, 'Check prices');
+  assert.equal(Object.hasOwn(contexts[3] ?? {}, 'caption'), false);
+  assert.deepEqual(inputs[3], { browser, tab: 3, url });
   for (const words of [
     { caption_title: '   ' },
     { caption_title: 'x'.repeat(41) },
@@ -550,7 +557,7 @@ void test('tab tools validate captions and accept omissions from cached catalogs
     ).isError,
     true,
   );
-  assert.equal(contexts.length, 3);
+  assert.equal(contexts.length, 4);
 });
 
 void test('catalog has explicit activity inputs and no monitor-to-agent or native-help tools', async () => {

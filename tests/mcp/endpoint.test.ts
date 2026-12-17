@@ -146,6 +146,29 @@ function rawMcpRequest(
   );
 }
 
+function assertInstructionPreview(instructions: string): void {
+  assert.ok(
+    instructions.length <= 2048,
+    `instructions exceeded 2048 chars (${String(instructions.length)})`,
+  );
+  const first512 = instructions.slice(0, 512);
+  for (const entry of [
+    'browsers',
+    'tabs',
+    'get_ventrilo_help',
+    'connect',
+    'chat_url',
+    'activity_id',
+    'monitor_url',
+    'get_activity',
+    'recover_activity',
+    'caption_title',
+  ])
+    assert.ok(first512.includes(entry), `first 512 chars must route ${entry}`);
+  assert.match(first512, /\bcaption\b.*(?:why|purpose|goal).*\n/u);
+  assert.match(first512, /\bupdate_activity\b.*task.*help.*finish\b/u);
+}
+
 void test('both published MCP endpoint forms negotiate legacy protocols before any activity exists', async () => {
   for (const version of ['2025-03-26', '2025-06-18', '2025-11-25']) {
     for (const path of ['/mcp', '/mcp/']) {
@@ -170,29 +193,7 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
           ),
         );
       assert.equal(value.result.protocolVersion, version, `${path} ${version}`);
-      assert.ok(
-        value.result.instructions.length <= 2048,
-        `instructions exceeded 2048 chars (${String(value.result.instructions.length)})`,
-      );
-      const first512 = value.result.instructions.slice(0, 512);
-      for (const entry of [
-        'browsers',
-        'tabs',
-        'get_ventrilo_help',
-        'connect',
-        'chat_url',
-        'activity_id',
-        'monitor_url',
-        'get_activity',
-        'recover_activity',
-        'caption_title',
-      ])
-        assert.ok(
-          first512.includes(entry),
-          `first 512 chars must route ${entry}`,
-        );
-      assert.match(first512, /\bcaption\b.*(?:why|purpose|goal).*\n/u);
-      assert.match(first512, /\bupdate_activity\b.*task.*help.*finish\b/u);
+      assertInstructionPreview(value.result.instructions);
       assert.doesNotMatch(
         value.result.instructions,
         /\b(Codex|Claude|ChatGPT|Antigravity)\b/iu,
@@ -237,6 +238,24 @@ void test('both published MCP endpoint forms negotiate legacy protocols before a
 void test('both endpoint forms expose the same modern catalog while unrelated paths stay unavailable', async () => {
   const names: string[][] = [];
   for (const path of ['/mcp', '/mcp/']) {
+    const params = {
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': {},
+        'io.modelcontextprotocol/clientInfo': {
+          name: 'endpoint-test',
+          version: '1.0.0',
+        },
+      },
+    };
+    const discovery = z
+      .object({ result: z.object({ instructions: z.string() }) })
+      .parse(
+        await result(
+          await request(path, '2026-07-28', 'server/discover', params),
+        ),
+      );
+    assertInstructionPreview(discovery.result.instructions);
     const value = z
       .object({
         result: z.object({
@@ -255,18 +274,7 @@ void test('both endpoint forms expose the same modern catalog while unrelated pa
         }),
       })
       .parse(
-        await result(
-          await request(path, '2026-07-28', 'tools/list', {
-            _meta: {
-              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-              'io.modelcontextprotocol/clientCapabilities': {},
-              'io.modelcontextprotocol/clientInfo': {
-                name: 'endpoint-test',
-                version: '1.0.0',
-              },
-            },
-          }),
-        ),
+        await result(await request(path, '2026-07-28', 'tools/list', params)),
       );
     const catalog = value.result.tools.map((tool) => tool.name);
     for (const retired of [
