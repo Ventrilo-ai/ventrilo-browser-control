@@ -66,7 +66,8 @@ export function displayAgent(
     ) {
       // Keep the verified host distinct if the name starts with another
       // provider's longer label (for example, Claude and Claude Code).
-      const label = `${agent.toLowerCase().replace(/\s+/gu, ' ')} `;
+      const display = agent.trim().replace(/\s+/gu, ' ');
+      const label = `${display.toLowerCase()} `;
       const repeatsHost =
         label.startsWith(`${host.toLowerCase()} `) &&
         !agentHostSchema.options.some(
@@ -75,7 +76,7 @@ export function displayAgent(
             label.startsWith(`${other.toLowerCase()} `),
         );
       name = repeatsHost
-        ? host + agent.slice(host.length)
+        ? host + display.slice(host.length)
         : `${host} · ${agent}`;
     }
     return { name, filter: host, family: hostFamily(host) };
@@ -160,6 +161,7 @@ export type ListSort = 'newest' | 'oldest';
 
 /** Who produced an observation in a root's combined activity. */
 export interface Source {
+  readonly assignment?: string;
   readonly name: string;
   readonly agent: AgentDisplay;
 }
@@ -523,6 +525,7 @@ export function sourceOf(
   if (worker !== undefined && rootOf(worker) === root.id) {
     const agent = displayAgent(worker.agent, worker.host ?? null);
     return {
+      assignment: worker.task,
       name: workerLabel(
         worker,
         distinctText(worker.task, root.task) ?? agent.name,
@@ -561,7 +564,11 @@ export function leadActivity(
   const source = imageSource(member.chat, chats);
   return [
     familyNow(member, chats),
-    distinctText(member.where, member.chat.task, source?.name),
+    distinctText(
+      member.where,
+      member.chat.task,
+      source?.assignment ?? source?.name,
+    ),
     source === null ||
     member.chat.activityThread === member.chat.latestImage?.thread
       ? ''

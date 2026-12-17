@@ -629,6 +629,7 @@ void it('combined activity is attributed to the stream that produced it', () => 
     agent: { name: 'Codex', filter: 'Codex', family: 'openai' },
   });
   assert.deepEqual(sourceOf(root, child.id, chats), {
+    assignment: 'Compare fares',
     name: '#13 · Compare fares',
     agent: { name: 'Claude', filter: 'Claude', family: 'claude' },
   });
@@ -685,6 +686,10 @@ void it('combined activity is attributed to the stream that produced it', () => 
   assert.equal(
     familyNow(sourced, chats),
     'Last seen just now · Looking at the page · #13 · Compare fares',
+  );
+  assert.equal(
+    leadActivity({ ...sourced, where: 'Compare fares.' }, chats),
+    familyNow(sourced, chats),
   );
   // Home describes the entry with its step, page and screenshot source.
   assert.equal(
@@ -944,6 +949,10 @@ void it('separates server host identity from display names for icons, labels, an
   assert.equal(
     displayAgent('Claude  Code Research', 'Claude').name,
     'Claude · Claude  Code Research',
+  );
+  assert.equal(
+    displayAgent('Claude  Code Research', 'Claude Code').name,
+    'Claude Code Research',
   );
   assert.equal(displayAgent('CodexLab', 'Codex').name, 'Codex · CodexLab');
   assert.equal(displayAgent('codex Research', 'Codex').name, 'Codex Research');

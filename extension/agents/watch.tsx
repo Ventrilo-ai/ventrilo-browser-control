@@ -321,7 +321,7 @@ export function WatchView({
       subAgents,
       member.helpRequest !== null,
     );
-    if (opening !== chat.id) setPicked(opening);
+    setPicked(opening);
   }
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSettings, setStudioSettings] = useState<TimelapseSettings>(
