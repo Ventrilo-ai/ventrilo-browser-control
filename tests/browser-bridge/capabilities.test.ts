@@ -20,6 +20,8 @@ import {
   navigateTabDetailsCapability,
   navigateTabResultSchema,
   openLinkWithoutTabCapability,
+  pageStatusCapability,
+  pageViewSchema,
   semanticActionsCapability,
   tabStatesCapability,
   tabsSchema,
@@ -31,6 +33,7 @@ import {
   claimMonitorInvitation,
   enrollBrowser,
   routeBrowserConnection,
+  seeBrowserPage,
   setupUsage,
 } from '../../src/browser-bridge/server.ts';
 import { verifyBridgeRoutingToken } from '../../src/browser-bridge/routing-token.ts';
@@ -619,6 +622,74 @@ void it('parses capability query params into DO tags without changing rollback-c
   );
 });
 
+void it('only requests document status when both the Worker and browser support it', async (t) => {
+  const fx = createFixture(t);
+  await setupUsage(fx.namespace, account, false);
+  const thread = await fx.startActivity();
+  const legacyPage = pageViewSchema.omit({ response_status: true });
+  for (const capability of [pageStatusCapability, undefined]) {
+    const browser = crypto.randomUUID();
+    const { socket } = await fx.connectBrowser(browser, capability);
+    const input = { browser, context: { thread }, tab: 5 };
+    // Alternate caller versions on the same socket. The header applies only to
+    // its own command. A context field cannot opt an older Worker in.
+    for (const caller of ['current', 'legacy', 'unknown-version']) {
+      const count = socket.sent.length;
+      const pending =
+        caller === 'current'
+          ? seeBrowserPage(fx.namespace, account, input)
+          : fx
+              .sendCommand(
+                {
+                  ...input,
+                  type: 'see_page',
+                  id: crypto.randomUUID(),
+                  context:
+                    caller === 'legacy'
+                      ? { thread }
+                      : { thread, page_status: true },
+                },
+                caller === 'legacy' ? {} : { 'X-Ventrilo-Page-Status': '2' },
+              )
+              .then(async (response) =>
+                legacyPage.parse(await response.json()),
+              );
+      await socket.waitForSent(count + 1);
+      const { id, context } = z
+        .object({
+          id: z.uuid(),
+          context: z.strictObject({
+            thread: z.literal(thread),
+            checkpoint: z.int(),
+            page_status: z.literal(true).optional(),
+          }),
+        })
+        .parse(JSON.parse(socket.sent[count] ?? ''));
+      fx.respondChunked(socket, {
+        id,
+        ok: true,
+        type: 'see_page',
+        page: {
+          mode: 'image',
+          view: crypto.randomUUID(),
+          url: 'https://example.test/',
+          title: 'Example',
+          settling: 'settled',
+          png: 'iVBORw0KGgo=',
+          ...(context.page_status ? { response_status: 429 } : {}),
+        },
+      });
+      const result = await pending;
+      const enabled = capability !== undefined && caller === 'current';
+      assert.equal(context.page_status, enabled ? true : undefined);
+      assert.equal(
+        'response_status' in result ? result.response_status : undefined,
+        enabled ? 429 : undefined,
+      );
+    }
+  }
+});
+
 void it('guards tab-less open_link behind open-link-without-tab before MonitorStore.seen without closing legacy sockets', async (t) => {
   const fx = createFixture(t);
   await setupUsage(fx.namespace, account, false);
@@ -987,7 +1058,7 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
   assert.equal(seedResponse.status, 200);
 
   const uploadRes = await fx.bridge.fetch(
-    new Request('https://browser/monitor/capture', {
+    new Request('https://browser/monitor/capture?response_status=404', {
       method: 'POST',
       headers: {
         ...sessionHeaders(fx.session),
@@ -1015,6 +1086,17 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
     }),
   );
   assert.equal(uploadRes.status, 200);
+  const history = await fx.bridge.fetch(
+    new Request(
+      `https://browser/monitor/history?chat=${activeThread}&page_status=1`,
+      {
+        headers: sessionHeaders(fx.session),
+      },
+    ),
+  );
+  z.object({
+    entries: z.tuple([z.object({ response_status: z.literal(404) })]),
+  }).parse(await history.json());
 
   const readChat = async () => {
     const stateResponse = await fx.bridge.fetch(

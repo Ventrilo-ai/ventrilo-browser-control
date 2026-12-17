@@ -270,7 +270,7 @@ void test('embedded presentation pins its originating task independently of expa
     appJson(`/monitor/delete-account?viewer_generation=${generation}`, {}),
   );
   await appJson(
-    `/monitor/history?chat=${task}&viewer_generation=${generation}`,
+    `/monitor/history?page_status=1&chat=${task}&viewer_generation=${generation}`,
   );
   const image = '00000000-0000-4000-8000-000000000001';
   assert.equal(
@@ -340,6 +340,7 @@ void test('embedded presentation pins its originating task independently of expa
       arguments: {
         request: {
           kind: 'history',
+          page_status: '1',
           chat: task,
           viewer_generation: generation,
         },

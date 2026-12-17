@@ -30,6 +30,8 @@ export interface OffscreenBudget {
   readonly untilMs: number;
   /** The longest the operation may hold the open document, in milliseconds. */
   readonly holdMs: number;
+  /** Cancels a reservation only before the operation starts. */
+  readonly waitSignal?: AbortSignal | undefined;
 }
 
 // A service worker that stops leaves its document open. The next worker closes
@@ -55,9 +57,15 @@ async function settledBy<T>(
   work: Promise<T>,
   untilMs: number,
   late: () => Error,
+  signal?: AbortSignal,
 ): Promise<T> {
   void work.catch(() => undefined);
+  signal?.throwIfAborted();
   const expired = Promise.withResolvers<never>();
+  const abort = (): void => {
+    expired.reject(signal?.reason);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(
     () => {
       expired.reject(late());
@@ -67,6 +75,7 @@ async function settledBy<T>(
   try {
     return await Promise.race([work, expired.promise]);
   } finally {
+    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
   }
 }
@@ -138,15 +147,19 @@ export async function withOffscreenDocument<T>(
       'Waiting for the offscreen document exceeded the operation’s deadline.',
     );
   try {
-    await settledBy(previous, budget.untilMs, waitedOut);
+    await settledBy(previous, budget.untilMs, waitedOut, budget.waitSignal);
+    budget.waitSignal?.throwIfAborted();
     if (Date.now() >= budget.untilMs) throw waitedOut();
     requireAvailable();
     clearTimeout(idle);
-    await openDocument(options, budget.untilMs).catch((cause: unknown) => {
+    try {
+      await openDocument(options, budget);
+      budget.waitSignal?.throwIfAborted();
+    } catch (cause) {
       // A document that may still be open is closed once idle.
       closeWhenIdle();
       throw cause;
-    });
+    }
     return await useDocument(
       Math.min(budget.untilMs, Date.now() + budget.holdMs),
       operation,
@@ -161,7 +174,7 @@ export async function withOffscreenDocument<T>(
 // by the operation's deadline and does not count against its hold.
 async function openDocument(
   options: chrome.offscreen.CreateParameters,
-  untilMs: number,
+  { untilMs, waitSignal }: OffscreenBudget,
 ): Promise<void> {
   const late = new OffscreenIntegrityError(
     'The offscreen document did not open before the operation’s deadline.',
@@ -180,13 +193,17 @@ async function openDocument(
       );
       requireAvailable();
     }
-    const open = await within(documentOpen()).catch((cause: unknown) => {
-      if (cause === late) throw late;
+    // Only the read-only lookup can be abandoned. A creation or close must
+    // settle under this reservation before the next owner can use Chrome.
+    waitSignal?.throwIfAborted();
+    const lookup = documentOpen().catch((cause: unknown) => {
       throw new OffscreenIntegrityError(
         'Chrome did not report whether an offscreen document is open.',
         { cause },
       );
     });
+    const open = await settledBy(lookup, untilMs, () => late, waitSignal);
+    waitSignal?.throwIfAborted();
     if (!open) {
       await within(chrome.offscreen.createDocument(options)).catch(
         (cause: unknown) => {

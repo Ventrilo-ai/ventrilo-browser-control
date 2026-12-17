@@ -2,6 +2,7 @@ import {
   activityControlPath,
   activityControlQuery,
   activityControlVersion,
+  pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
   monitorAcknowledgementSchema,
@@ -824,6 +825,7 @@ export function createMonitorClient(callbacks: {
     async history(chat, before) {
       const query = new URLSearchParams({
         chat,
+        [pageStatusQuery]: '1',
         [activityControlQuery]: activityControlVersion,
       });
       if (before !== undefined) query.set('before', before);

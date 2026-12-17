@@ -233,21 +233,35 @@ async function resolveTracking(
   activity: string | null,
   metadata: unknown,
   host?: AgentHost | null,
-  includeActivityUsage = false,
+  options?: {
+    readonly includeActivityUsage?: boolean;
+    readonly delegatedActivity?: string | undefined;
+  },
 ): Promise<ActivityTrackingResult> {
   try {
+    const delegated = options?.delegatedActivity;
+    let nativeKey = await nativeSessionKey(
+      account,
+      metadata,
+      activity === null || delegated !== undefined ? host : undefined,
+    );
+    // A bare threadId can only match an existing Codex binding. The store
+    // requires the exact live native key before returning any progress.
+    if (delegated !== undefined && nativeKey === null)
+      nativeKey = await nativeSessionKey(account, metadata, 'Codex');
     const binding = await track(
       {
         kind: 'resolve',
+        ...(delegated === undefined
+          ? {}
+          : {
+              delegated_activity: await activityKey(account, delegated),
+            }),
         activity:
           activity === null ? null : await activityKey(account, activity),
-        native: await nativeSessionKey(
-          account,
-          metadata,
-          activity === null ? host : undefined,
-        ),
+        native: nativeKey,
       },
-      includeActivityUsage,
+      options?.includeActivityUsage ?? false,
     );
     if (binding.state === 'rejected') return binding;
     const native = await nativeSessionKey(
@@ -401,7 +415,7 @@ function createServer(
       activity_id,
       metadata,
       host,
-      server.record !== undefined,
+      { includeActivityUsage: server.record !== undefined },
     );
     if (binding.state === 'rejected') return trackingError(binding);
     server.setActivityKey(context.mcpReq.id, binding.activity_key);
@@ -553,7 +567,9 @@ function createServer(
     reminder?: string,
   ): CallToolResult {
     return withActivity(
-      { content: [] },
+      binding.delegated_progress === undefined
+        ? { content: [] }
+        : jsonResult({ delegated_progress: binding.delegated_progress }),
       { ...binding, monitor_url: monitorLink(monitorUrl, binding).url },
       activity_id,
       { mode: 'full', reminder },
@@ -605,7 +621,7 @@ function createServer(
       activity_id ?? null,
       context.mcpReq._meta,
       requestHost(context.mcpReq, fallbackHost),
-      server.record !== undefined,
+      { includeActivityUsage: server.record !== undefined },
     );
     if (binding.state === 'rejected') return trackingError(binding);
     server.setActivityKey(context.mcpReq.id, binding.activity_key);
@@ -971,8 +987,15 @@ function createServer(
     'get_activity',
     {
       description:
-        'Look up the saved task, its status, any pending Stop, and its Monitor URL by exact activity_id. Use this to check an uncertain registration or an existing task even when Chrome is offline.',
-      inputSchema: z.strictObject({ activity_id: activityIdSchema }),
+        'Read your saved task, status, pending Stop and Monitor URL by exact activity_id, even offline. For read-only worker progress, pass your own activity_id and set delegated_activity_id to the worker’s activity_id. In a shared session both IDs must belong to that session.',
+      inputSchema: z.strictObject({
+        activity_id: activityIdSchema,
+        delegated_activity_id: activityIdSchema
+          .optional()
+          .describe(
+            'Optional activity_id of a delegated descendant. Returns only its status, retained request count and latest operation.',
+          ),
+      }),
       ...titled('Look up a task', {
         readOnlyHint: true,
         destructiveHint: false,
@@ -980,17 +1003,26 @@ function createServer(
         openWorldHint: false,
       }),
     },
-    async ({ activity_id }, context) => {
+    async ({ activity_id, delegated_activity_id }, context) => {
       const binding = await resolveTracking(
         track,
         account,
         activity_id,
         context.mcpReq._meta,
         requestHost(context.mcpReq, fallbackHost),
+        { delegatedActivity: delegated_activity_id },
       );
-      return binding.state === 'rejected'
-        ? trackingError(binding)
-        : activityReceipt(activity_id, binding);
+      if (binding.state === 'rejected') return trackingError(binding);
+      if (
+        delegated_activity_id !== undefined &&
+        binding.delegated_progress === undefined
+      )
+        return trackingError({
+          code: 'tracking-unavailable',
+          message:
+            'Delegated progress is unavailable. Check the worker in Monitor.',
+        });
+      return activityReceipt(activity_id, binding);
     },
   );
   server.registerTool(

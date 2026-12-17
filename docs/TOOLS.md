@@ -36,6 +36,16 @@ full MCP tool catalog.
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |
 
+To check a worker across conversations, use
+`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
+top level still describes your task. Read the worker's status,
+`retained_requests` and `latest_request` under `delegated_progress`. The latest
+request uses admission order and `at` is Unix time in milliseconds. A zero count
+means Monitor has no retained requests for that worker. The call requires your
+original host conversation and a live delegation chain. In a shared session,
+both IDs must belong to that session. Use Monitor for other workers or if
+conversation identity or this option is unavailable.
+
 ## Observation & Search
 
 | Tool        | Description                                                                                                                                                                |
@@ -51,6 +61,15 @@ full MCP tool catalog.
 | `navigate_tab` | Load an HTTP(S) URL in an existing tab (`observed` / `redirected` / `requested` receipt) |
 | `reload_tab`   | Reload an existing HTTP(S) tab and return a fresh image and action view                  |
 | `close_tabs`   | Close 1–100 unique HTTP(S) tab IDs in bulk with per-tab receipts                         |
+
+A completed browser action can land on an error page. When available,
+`response_status` on an image or text observation is the HTTP status of the top
+document. Monitor marks HTTP errors separately from the action result. A 404
+means the resource was missing, and a 429 means the site rate limited the
+request. A 403 alone cannot establish a bot check. Describe an observed
+challenge in the next caption or ask for help. Check the page even on a 200. A
+missing status leaves the response unknown. A navigation load error is reported
+separately in `navigation.loading_state`.
 
 ## Page Interaction & Batched Steps
 
