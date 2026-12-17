@@ -272,7 +272,8 @@ export function usePlayback(
     },
     jumpCount,
     jumpToCurrent: () => {
-      setJumpCount((count) => count + 1);
+      if (playback.position.kind !== 'follow')
+        setJumpCount((count) => count + 1);
       move((current) => movePlayback(current, follow));
     },
     togglePlay: () => {
