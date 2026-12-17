@@ -49,6 +49,7 @@ import {
   browserEnrollmentPath,
   browserPlatformSchema,
   browserRemovedCloseCode,
+  type CaptureReason,
   focusTabResultSchema,
   captureUpload,
   monitorAcknowledgementSchema,
@@ -113,6 +114,7 @@ import {
 } from './local-cli-control.ts';
 import { startNativeBridge, type NativeAction } from './native-bridge.ts';
 import {
+  beginObservationCheck,
   beginObservationPrivacyCheck,
   clearCachedPageExclusions,
   clearPrivateEntry,
@@ -222,6 +224,12 @@ let focusRequestSequence = 0;
 let pendingCaptureCharacters = 0;
 let readingFile = false;
 type ToolRequest = Exclude<BrowserRequest, { type: 'read_file' }>;
+type UnavailableCapture = Extract<
+  MonitorObservation,
+  { state: 'unavailable' }
+> & {
+  readonly issue: CaptureReason;
+};
 type LocalObservation =
   | {
       readonly state: 'image';
@@ -230,9 +238,10 @@ type LocalObservation =
       readonly url: string;
       readonly png: string;
     }
-  | Extract<MonitorObservation, { state: 'unavailable' }>;
+  | UnavailableCapture;
 type PersistedObservation =
-  | MonitorObservation
+  | UnavailableCapture
+  | Extract<MonitorObservation, { state: 'image' }>
   | {
       readonly state: 'storage-error';
       readonly code: DeviceStorageFailureCode;
@@ -521,7 +530,9 @@ function updateAccount(work: () => Promise<void>): Promise<void> {
 function eraseDisconnectedAccount(account: string): Promise<void> {
   return updateAccount(() => eraseAccountData(accountStorage, account));
 }
-type MonitorTarget = { readonly tab: number } | { readonly reason: string };
+type MonitorTarget =
+  | { readonly tab: number }
+  | { readonly reason: string; readonly issue: 'no-page' | 'target' };
 interface MonitorJob {
   readonly pageStatus: boolean;
   readonly id: string;
@@ -539,12 +550,14 @@ const closeCaptureWaitMs = 5_000;
 function monitorTarget(request: ToolRequest): MonitorTarget | null {
   if (request.type === 'close_tabs')
     return {
+      issue: 'no-page',
       reason:
         'The close-tabs request has no single current page image. Inspect remaining tabs before another close.',
     };
   if (request.type === 'open_link')
     return request.tab === undefined
       ? {
+          issue: 'target',
           reason:
             'No opened tab could be confirmed for this open_link request; inspect Chrome before retrying.',
         }
@@ -561,6 +574,7 @@ function monitorTarget(request: ToolRequest): MonitorTarget | null {
     };
   } catch (cause) {
     return {
+      issue: 'target',
       reason:
         `The original monitor target is unavailable: ${errorMessage(cause)}`.slice(
           0,
@@ -634,6 +648,7 @@ async function unretainedObservation(
   }
   return {
     state: 'unavailable',
+    issue: 'storage',
     title: observation.title,
     url: observation.url,
     reason,
@@ -650,6 +665,7 @@ async function persistObservation(
       state: 'unavailable',
       title: '',
       url: '',
+      issue: 'stopped',
       reason: 'The task stopped before the screenshot could be saved.',
     };
   const characters = observation.png.length;
@@ -713,7 +729,7 @@ async function recordMonitor(
 ): Promise<void> {
   if (job.signal.aborted) return;
   const observation: MonitorObservation =
-    capture.state === 'storage-error'
+    capture.state !== 'image'
       ? {
           state: 'unavailable',
           title: capture.title,
@@ -725,11 +741,18 @@ async function recordMonitor(
   // and a request reaching it now would begin a new record.
   if (job.token !== producerToken) return;
   try {
-    const { url, body } = captureUpload(serverOrigin, {
-      request: job.id,
-      policy_revision: revision,
-      observation,
-    });
+    let reason: CaptureReason | undefined;
+    if (capture.state === 'storage-error') reason = 'storage';
+    if (capture.state === 'unavailable') reason = capture.issue;
+    const { url, body } = captureUpload(
+      serverOrigin,
+      {
+        request: job.id,
+        policy_revision: revision,
+        observation,
+      },
+      reason,
+    );
     const response = await fetch(url, {
       method: 'POST',
       credentials: 'include',
@@ -756,8 +779,13 @@ async function recordMonitor(
     );
   }
 }
-function unavailableMonitor(job: MonitorJob, reason: string): Promise<void> {
+function unavailableMonitor(
+  issue: CaptureReason,
+  job: MonitorJob,
+  reason: string,
+): Promise<void> {
   return recordMonitor(job, {
+    issue,
     state: 'unavailable',
     title: '',
     url: '',
@@ -770,12 +798,12 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
   if (job.signal.aborted) return;
   let observation: LocalObservation;
   const revision = currentExclusionPolicy()?.revision ?? 0;
-  const checkPrivacy = beginObservationPrivacyCheck();
+  const checkPrivacy = beginObservationCheck();
   try {
     const page = await captureMonitorObservation(tab, job.signal);
     const privacy = await checkPrivacy(tab);
     if (privacy !== null) {
-      await unavailableMonitor(job, privacy);
+      await unavailableMonitor(privacy.issue, job, privacy.reason);
       return;
     }
     observation = {
@@ -790,6 +818,11 @@ async function processMonitor(job: MonitorJob, tab: number): Promise<void> {
       state: 'unavailable',
       title: '',
       url: '',
+      issue:
+        cause instanceof BrowserOperationError &&
+        cause.failure.code === 'page-private'
+          ? 'privacy'
+          : 'capture',
       reason: `Monitor capture unavailable: ${errorMessage(cause)}`.slice(
         0,
         512,
@@ -812,20 +845,21 @@ async function observeAfterResponse(
     resolved = { tab: response.tab };
   if (resolved === null) return;
   if ('tab' in resolved) {
-    const privacy = await tabPrivacyReason(resolved.tab);
+    const privacy = await beginObservationCheck()(resolved.tab);
     if (privacy !== null) {
-      await unavailableMonitor(local, privacy);
+      await unavailableMonitor(privacy.issue, local, privacy.reason);
       return;
     }
   }
   if ('reason' in resolved) {
-    await unavailableMonitor(local, resolved.reason);
+    await unavailableMonitor(resolved.issue, local, resolved.reason);
     return;
   }
   const tab = resolved.tab;
   if (local.signal.aborted) return;
   if (!monitorCaptures.admit(tab, () => processMonitor(local, tab)))
     await unavailableMonitor(
+      'queue',
       local,
       `The monitor observation queue reached its ${String(monitorCaptureLimit)}-call limit.`,
     );
@@ -896,7 +930,7 @@ async function respondToRequest(
     signal,
   };
   const policyRevision = currentExclusionPolicy()?.revision ?? 0;
-  const checkObservationPrivacy = beginObservationPrivacyCheck();
+  const checkObservationPrivacy = beginObservationCheck();
   const observationTarget = monitorTarget(request);
   const threadStopAtStart =
     threadStopRevisions.get(request.context.thread) ?? 0;
@@ -1331,7 +1365,11 @@ async function respondToRequest(
   if (response.ok && responseHasObservation(response)) {
     const unavailable = await checkObservationPrivacy(observationPrivacyTarget);
     if (unavailable !== null)
-      response = withoutObservation(response, 'page-private', unavailable);
+      response = withoutObservation(
+        response,
+        'page-private',
+        unavailable.reason,
+      );
   }
   let observation: PersistedObservation | null = null;
   const image = responseImage(response);
@@ -1349,7 +1387,11 @@ async function respondToRequest(
     );
     const unavailable = await checkObservationPrivacy(observationPrivacyTarget);
     if (unavailable !== null) {
-      response = withoutObservation(response, 'page-private', unavailable);
+      response = withoutObservation(
+        response,
+        'page-private',
+        unavailable.reason,
+      );
       if (observation.state === 'image' && owner !== undefined)
         await deleteLocalFiles(
           [observation.file.file_id],
@@ -1366,7 +1408,7 @@ async function respondToRequest(
         state: 'unavailable',
         title: '',
         url: '',
-        reason: unavailable,
+        ...unavailable,
       };
     } else if (observation.state === 'storage-error') {
       response = withoutObservation(

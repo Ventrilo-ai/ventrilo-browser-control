@@ -372,6 +372,18 @@ export const monitorAcknowledgementSchema = z.object({
   accepted: z.literal(true),
 });
 
+// Additive query metadata leaves the strict upload body readable on rollback.
+export const captureReasonQuery = 'capture_reason';
+export const captureReasonSchema = z.enum([
+  'queue',
+  'privacy',
+  'target',
+  'no-page',
+  'capture',
+  'storage',
+  'stopped',
+]);
+export type CaptureReason = z.infer<typeof captureReasonSchema>;
 export const captureUploadSchema = z.strictObject({
   request: z.uuid(),
   policy_revision: z.int().nonnegative(),
@@ -381,9 +393,12 @@ export const captureUploadSchema = z.strictObject({
 export function captureUpload(
   origin: string,
   input: z.infer<typeof captureUploadSchema>,
+  reason?: CaptureReason,
 ): { url: URL; body: string } {
   const url = new URL('/monitor/capture', origin);
   const { observation } = input;
+  if (observation.state === 'unavailable' && reason !== undefined)
+    url.searchParams.set(captureReasonQuery, reason);
   if (
     observation.state !== 'image' ||
     observation.response_status === undefined
@@ -457,6 +472,25 @@ export const historyPageSchema = z.strictObject({
   before: z.string().max(256).nullable(),
 });
 export type HistoryPage = z.infer<typeof historyPageSchema>;
+// Unlike screenshot history, a call page belongs to exactly one selected agent.
+export const callEntrySchema = z.object({
+  id: z.uuid(),
+  operation: historyEntrySchema.shape.operation,
+  caption_title: historyEntrySchema.shape.caption_title,
+  caption: historyEntrySchema.shape.caption,
+  status: historyEntrySchema.shape.status,
+  admittedAt: timestamp,
+  capture: z.enum(['pending', 'writing', 'published', 'unavailable', 'failed']),
+  // Future producers may add categories while this reader is still open.
+  reason: captureReasonSchema.nullable().catch(null),
+  receivedAt: timestamp.nullable(),
+});
+export type CallEntry = z.infer<typeof callEntrySchema>;
+export const callPageSchema = z.object({
+  calls: z.array(callEntrySchema).max(60),
+  before: historyPageSchema.shape.before,
+});
+export type CallPage = z.infer<typeof callPageSchema>;
 export const monitorChatSchema = z.strictObject({
   id: chatKeySchema,
   task: savedTaskSchema,

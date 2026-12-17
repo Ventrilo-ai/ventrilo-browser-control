@@ -388,22 +388,36 @@ export async function tabPrivacyReason(tab: number): Promise<string | null> {
  * Snapshot the active exclusion policy before an observation starts and return
  * a post-capture check that fails closed on privacy or policy changes.
  */
+export function beginObservationCheck(): (
+  target: ObservationPrivacyTarget,
+) => Promise<{ issue: 'target' | 'privacy'; reason: string } | null> {
+  const policy = currentExclusionPolicy();
+  return async (target) => {
+    const unavailable = {
+      issue: 'target',
+      reason: tabObservationUnavailableMessage,
+    } as const;
+    if (target === 'unresolved') return unavailable;
+    if (typeof target === 'number') {
+      try {
+        const reason = await tabPrivacyReason(target);
+        if (reason !== null) return { issue: 'privacy', reason };
+      } catch (cause) {
+        console.error(new Error(tabObservationUnavailableMessage, { cause }));
+        return unavailable;
+      }
+    }
+    return policy !== currentExclusionPolicy()
+      ? { issue: 'privacy', reason: exclusionsChangedMessage }
+      : null;
+  };
+}
+
 export function beginObservationPrivacyCheck(): (
   target: ObservationPrivacyTarget,
 ) => Promise<string | null> {
-  const policy = currentExclusionPolicy();
-  return async (target) => {
-    if (target === 'unresolved') return tabObservationUnavailableMessage;
-    if (typeof target === 'number') {
-      const privacy = await tabPrivacyReason(target).catch(
-        () => tabObservationUnavailableMessage,
-      );
-      if (privacy !== null) return privacy;
-    }
-    return policy !== currentExclusionPolicy()
-      ? exclusionsChangedMessage
-      : null;
-  };
+  const check = beginObservationCheck();
+  return async (target) => (await check(target))?.reason ?? null;
 }
 
 function handoffKey(tab: number): string {

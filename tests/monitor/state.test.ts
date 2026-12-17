@@ -97,6 +97,7 @@ function fixture(context: TestContext, query = '') {
       calls.push('chat');
       return ++detailRequests === 1 ? detail.promise : revalidated.promise;
     },
+    calls: () => Promise.resolve({ calls: [], before: null }),
     history: () => Promise.resolve({ entries: [], before: null }),
     older: () => older.promise,
     browserFiles: () => Promise.resolve(null),

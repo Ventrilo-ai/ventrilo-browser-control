@@ -20,6 +20,7 @@ import {
   activityControlVersion,
   focusTargetQuery,
   focusTargetVersion,
+  callPageSchema,
   historyEntrySchema,
   historyPageSchema,
   activityControlSchema,
@@ -283,6 +284,9 @@ void it('clears one browser’s receipts while retaining the task and its histor
     files.forgetBrowser(browserA);
   });
   assert.ok(store.getChat(task));
+  const fenced = store.calls(task).calls.find((call) => call.id === pendingA);
+  assert.equal(fenced?.capture, 'unavailable');
+  assert.equal(fenced.reason, null);
   const cleared = { ...imageA, file_name: null, sha256: null };
   assert.deepEqual(store.history(task).entries, [imageB, cleared]);
   assert.equal(files.find(fileA.file_id), null);
@@ -1040,6 +1044,178 @@ void it('records requests once without changing the saved task or reported state
   store.finish(request, 'completed');
   assert.equal(store.getChat(task)?.activity?.state, 'completed');
   assert.deepEqual(store.getChat(task)?.report, workingReport);
+});
+
+void it('keeps unavailable capture metadata outside the legacy upload body', () => {
+  const input = {
+    request: crypto.randomUUID(),
+    policy_revision: 0,
+    observation: {
+      state: 'unavailable',
+      title: '',
+      url: '',
+      reason: 'Queue full',
+    },
+  } as const;
+  const { url, body } = captureUpload(
+    'https://monitor.example',
+    input,
+    'queue',
+  );
+  assert.equal(url.searchParams.get('capture_reason'), 'queue');
+  assert.deepEqual(JSON.parse(body), input);
+});
+
+void it('upgrades retained requests and refreshes call and capture status independently', (context) => {
+  const { database, store, reopen } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const first = crypto.randomUUID();
+  store.seen({ thread: task }, 'click', browserA, first);
+  store.finish(first, 'failed');
+  database.exec(
+    'ALTER TABLE cloud_monitor_v1_requests DROP COLUMN capture_reason',
+  );
+  const upgraded = reopen();
+  const old = upgraded.calls(task).calls[0];
+  assert.equal(old?.id, first);
+  assert.equal(old.reason, null);
+  const id = crypto.randomUUID();
+  upgraded.seen({ thread: task }, 'see_page', browserA, id);
+  function current() {
+    const call = upgraded.calls(task).calls[0];
+    assert.equal(call?.id, id);
+    return [call.status, call.capture];
+  }
+  assert.deepEqual(current(), ['running', 'pending']);
+  upgraded.finish(id, 'completed');
+  assert.deepEqual(current(), ['completed', 'pending']);
+  upgraded.capture(browserA, id, observation(browserA));
+  assert.deepEqual(current(), ['completed', 'published']);
+  upgraded.capture(
+    browserA,
+    first,
+    { state: 'unavailable', title: '', url: '', reason: 'No page' },
+    'no-page',
+  );
+  assert.equal(reopen().calls(task).calls[1]?.reason, 'no-page');
+});
+
+void it('keeps capture gaps with their calls and orders by admission even when receipts arrive late', async (context) => {
+  const { database, store, reopen } = fixture(true);
+  context.after(() => {
+    database.close();
+  });
+  const first = crypto.randomUUID();
+  const gap = crypto.randomUUID();
+  const latest = crypto.randomUUID();
+  const frame = observation(browserA);
+  const lastFrame = observation(browserB);
+  store.seen({ thread: task }, 'see_page', browserA, first);
+  store.seen(
+    {
+      thread: task,
+      caption_title: 'Check price',
+      caption: 'Verify the final cost before comparing offers.',
+    },
+    'click',
+    browserA,
+    gap,
+  );
+  store.seen({ thread: task }, 'open_link', browserB, latest);
+  store.capture(
+    browserA,
+    gap,
+    {
+      state: 'unavailable',
+      title: 'private',
+      url: 'https://example.test',
+      reason: 'Diagnostic with private details',
+    },
+    'queue',
+  );
+  store.capture(browserB, latest, lastFrame);
+  store.capture(browserA, first, frame);
+  for (const id of [first, gap, latest]) store.finish(id, 'completed');
+  assert.equal(store.getChat(task)?.issue, null);
+  const restored = reopen();
+  const response = await monitorResponse(
+    new Request(`https://monitor.example/monitor/history?chat=${task}&calls=1`),
+    restored,
+    [],
+    () => Promise.reject(new Error('Call log must not request an image.')),
+    { forgetScope: () => undefined },
+  );
+  assert.equal(response.status, 200);
+  const page = callPageSchema.parse(await response.json());
+  assert.deepEqual(
+    page.calls.map((c) => [c.id, c.status, c.capture, c.reason]),
+    [
+      [latest, 'completed', 'published', null],
+      [gap, 'completed', 'unavailable', 'queue'],
+      [first, 'completed', 'published', null],
+    ],
+  );
+  assert.deepEqual(
+    callPageSchema.parse({
+      ...page,
+      future: true,
+      calls: page.calls.map((call) => ({ ...call, future: 1 })),
+    }),
+    page,
+  );
+  assert.equal(page.calls[1]?.caption_title, 'Check price');
+  assert.equal(page.calls[1].receivedAt, null);
+  assert.equal(
+    page.calls[2]?.receivedAt,
+    restored.image(frame.file.file_id)?.observedAt,
+  );
+  assert.deepEqual(
+    restored.calls(task, undefined, browserA).calls.map((c) => c.id),
+    [gap, first],
+  );
+  database
+    .prepare(
+      "UPDATE cloud_monitor_v1_requests SET capture_reason = 'future' WHERE id = ?",
+    )
+    .run(gap);
+  assert.deepEqual(
+    restored.calls(task).calls.map((c) => [c.id, c.reason]),
+    [
+      [latest, null],
+      [gap, null],
+      [first, null],
+    ],
+  );
+  assert.equal(restored.history(task).entries.length, 2);
+  restored.deleteChat(task, creationRevision(restored, task));
+  assert.deepEqual(restored.calls(task), { calls: [], before: null });
+});
+
+void it('paginates the selected agent including failed calls with no capture report', (context) => {
+  const { database, store } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const ids = Array.from({ length: 61 }, () => crypto.randomUUID());
+  for (const id of ids) {
+    store.seen({ thread: task }, 'open_link', browserA, id);
+    store.finish(id, 'failed');
+  }
+  const first = store.calls(task);
+  assert.equal(first.calls.length, 60);
+  assert.ok(first.before);
+  assert.equal(first.calls[0]?.status, 'failed');
+  assert.equal(first.calls[0].capture, 'pending');
+  assert.equal(first.calls[0].reason, null);
+  const last = store.calls(task, first.before);
+  assert.equal(last.before, null);
+  assert.deepEqual(
+    [...first.calls, ...last.calls].map((c) => c.id),
+    ids.reverse(),
+  );
+  assert.throws(() => store.calls(task, '{}'));
 });
 
 void it('binds file receipts to the admitted producer browser and returns metadata only', (context) => {
@@ -4110,6 +4286,14 @@ void it('root activity retains surviving concurrent work and aggregates images w
   assert.deepEqual(
     store.history(a.thread).entries.map((entry) => entry.id),
     [frameA.file.file_id],
+  );
+  assert.equal(
+    store.calls(root.thread).calls.some((call) => call.id === requestA),
+    false,
+  );
+  assert.deepEqual(
+    store.calls(a.thread).calls.map((call) => call.id),
+    [requestA],
   );
   assert.equal(store.image(frameB.file.file_id)?.thread, b.thread);
   assert.equal(

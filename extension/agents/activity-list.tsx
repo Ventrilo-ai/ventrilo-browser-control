@@ -14,6 +14,8 @@ import {
   type ReactElement,
 } from 'react';
 import type { HistoryEntry } from '../../src/monitor/index.ts';
+import { CallLog } from './call-log.tsx';
+import type { MonitorClient } from './client.ts';
 import { ListIcon } from './icons.tsx';
 import {
   clockTime,
@@ -135,27 +137,33 @@ const Step = memo(function Step({
 /** Open: "Step 4 of 8". Closed: "8 steps". */
 function position(playback: Playback, open: boolean): string {
   const count = playback.frames.length;
-  if (playback.loading && count === 0) return 'Loading…';
+  if (count === 0) return playback.loading ? 'Loading…' : 'No screenshots';
   return open ? stepCount(playback.index, count) : stepTotal(count);
 }
 
 export function ActivityList({
+  chat,
+  calls,
   playback,
   now,
   reveal,
   open,
   onToggle,
 }: {
+  readonly chat: string;
+  readonly calls: MonitorClient['calls'];
   readonly playback: Playback;
   readonly now: number;
   /** Bumped by the page when the step-name pill asks to reveal a row. */
-  readonly reveal: { readonly index: number; readonly at: number } | null;
+  readonly reveal: { readonly id: string; readonly at: number } | null;
   readonly open: boolean;
   /** Absent when the list always stays open. */
   readonly onToggle?: (() => void) | undefined;
 }): ReactElement {
-  const { frames, index, following, loading } = playback;
+  const { frames, index, jumpCount, loading } = playback;
   const heading = useId();
+  const [reading, setReading] = useState(false);
+  const log = useRef<HTMLDetailsElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const watch = useNearby(() => area.current);
   const day = startOfDay(now);
@@ -176,8 +184,8 @@ export function ActivityList({
   const currentId = frames[index]?.id ?? null;
   const shown = useRef<{
     readonly id: string | null;
-    readonly following: boolean;
-  }>({ id: null, following });
+    readonly jumpCount: number;
+  }>({ id: null, jumpCount });
   // Whether the current row was in view when the list last moved. Rows loading
   // around it and the list resizing keep it there only then.
   const inView = useRef(true);
@@ -185,37 +193,28 @@ export function ActivityList({
   current.current = currentId;
   useLayoutEffect(() => {
     const before = shown.current;
-    shown.current = { id: currentId, following };
+    const jumped = jumpCount !== before.jumpCount;
+    // Compare against the last visible row, even if a step arrives as the
+    // log closes. A jump or a newly opened panel starts at the current row.
+    if (reading) return;
+    shown.current = { id: open ? currentId : null, jumpCount };
+    if (!open) return;
     const list = area.current;
     if (list === null || currentId === null) return;
     const row = rowFor(list, currentId);
     if (row === null) return;
     // New rows, or the same step with rows loading around it: stay in view
     // only if it was. A new step: follow from a row the person could see.
-    let follow = before.id === null || inView.current;
+    let follow = jumped || before.id === null || inView.current;
     let behavior: ScrollBehavior = 'instant';
     if (before.id !== null && currentId !== before.id) {
       const left = rowFor(list, before.id);
-      follow =
-        left === null ||
-        overlaps(left, list) ||
-        (following && !before.following);
+      follow = jumped || left === null || overlaps(left, list);
       behavior = 'auto';
     }
     if (follow) scrollWithin(list, row, 'nearest', behavior);
     inView.current = follow || overlaps(row, list);
-  }, [currentId, following, frames.length]);
-  // A closed list has no rows on screen; opening it shows the current step.
-  useLayoutEffect(() => {
-    const list = area.current;
-    const row =
-      list === null || current.current === null
-        ? null
-        : rowFor(list, current.current);
-    if (!open || list === null || row === null) return;
-    scrollWithin(list, row, 'nearest', 'instant');
-    inView.current = true;
-  }, [open]);
+  }, [currentId, jumpCount, frames.length, reading, open]);
   useEffect(() => {
     const list = area.current;
     if (list === null) return;
@@ -227,6 +226,7 @@ export function ActivityList({
         scrollWithin(list, row, 'nearest', 'instant');
     };
     const look = (): void => {
+      if (list.hidden) return;
       const row = currentRow();
       inView.current = row !== null && overlaps(row, list);
     };
@@ -248,16 +248,18 @@ export function ActivityList({
   } | null>(null);
   useEffect(() => {
     const list = area.current;
-    if (list === null || reveal === null) return;
-    const id = frames[reveal.index]?.id;
-    const row = id === undefined ? null : rowFor(list, id);
-    if (id === undefined || row === null) return;
+    if (list === null || reveal === null || flash?.at === reveal.at) return;
+    const row = rowFor(list, reveal.id);
+    if (row === null) return;
+    if (reading && log.current !== null) {
+      log.current.open = false;
+      return;
+    }
     list.scrollIntoView({ block: 'nearest' });
     scrollWithin(list, row, 'center', 'auto');
     row.querySelector('button')?.focus({ preventScroll: true });
-    setFlash({ id, at: reveal.at });
-    // Only a new reveal moves the list; frames are read for the row's ID.
-  }, [reveal]);
+    setFlash(reveal);
+  }, [reveal, reading]);
 
   const progress = playedFraction(index, frames.length) * 100;
 
@@ -271,14 +273,27 @@ export function ActivityList({
         icon={<ListIcon />}
         title="Activity"
         titleId={heading}
-        meta={position(playback, open)}
+        meta={reading && open ? 'By start time' : position(playback, open)}
         open={open}
         onToggle={onToggle}
       />
       <div className="activity-progress" aria-hidden="true" hidden={!open}>
         <span style={{ inlineSize: `${String(progress)}%` }} />
       </div>
-      <div ref={area} className="activity-scroll" hidden={!open}>
+      <details
+        ref={log}
+        hidden={!open}
+        className="call-log"
+        onToggle={(event) => {
+          setReading(event.currentTarget.open);
+        }}
+      >
+        <summary>Call history</summary>
+        {reading && open ? (
+          <CallLog key={chat} chat={chat} calls={calls} day={day} />
+        ) : null}
+      </details>
+      <div ref={area} className="activity-scroll" hidden={!open || reading}>
         {playback.truncated && frames.length > 0 ? (
           <p className="activity-truncated">
             Showing the most recent {maxFrames} steps.
@@ -288,7 +303,7 @@ export function ActivityList({
           <p className="activity-empty">
             {playback.truncated
               ? 'This agent has no steps among the most recent ones loaded here.'
-              : 'Each step the agent takes shows up here.'}
+              : 'Open call history to check for actions without screenshots.'}
           </p>
         ) : null}
         <ol className="activity-steps">

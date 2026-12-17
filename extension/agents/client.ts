@@ -37,6 +37,8 @@ import {
   MonitorStaleViewerError,
   readMonitorImageProblem,
   readMonitorStaleViewer,
+  callPageSchema,
+  type CallPage,
   historyPageSchema,
   monitorSnapshotSchema,
   monitorChatDetailSchema,
@@ -386,6 +388,7 @@ export async function historyImageUrl(
 }
 export interface MonitorClient {
   readonly connect: () => void;
+  readonly calls: (chat: string, before?: string) => Promise<CallPage>;
   readonly history: (chat: string, before?: string) => Promise<HistoryPage>;
   readonly chat: (id: string) => Promise<MonitorChatDetail>;
   readonly refresh: () => void;
@@ -830,6 +833,13 @@ export function createMonitorClient(callbacks: {
       });
       if (before !== undefined) query.set('before', before);
       return historyPageSchema.parse(
+        await json(`/monitor/history?${query.toString()}`),
+      );
+    },
+    async calls(chat, before) {
+      const query = new URLSearchParams({ chat, calls: '1' });
+      if (before !== undefined) query.set('before', before);
+      return callPageSchema.parse(
         await json(`/monitor/history?${query.toString()}`),
       );
     },

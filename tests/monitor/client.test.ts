@@ -354,6 +354,20 @@ void it('an active hosted viewer receives typed image removals without expiring'
   assert.equal(request.url.searchParams.get('page_status'), '1');
   request.respond(Response.json({ entries: [], before: null }));
   assert.deepEqual(await history, { entries: [], before: null });
+  const log = client.calls('task', 'cursor');
+  const read = requests.at(-1);
+  assert.equal(read?.path, '/monitor/history');
+  assert.equal(read.url.searchParams.get('calls'), '1');
+  assert.equal(read.url.searchParams.get('before'), 'cursor');
+  assert.equal(
+    read.url.searchParams.get('viewer_generation'),
+    accountGeneration,
+  );
+  read.respond(Response.json({ calls: [], before: null }));
+  assert.deepEqual(await log, { calls: [], before: null });
+  const legacy = client.calls('task');
+  requests.at(-1)?.respond(Response.json({ entries: [], before: null }));
+  await assert.rejects(legacy);
 });
 
 void it('keeps the hosted snapshot cursor and focus target without requesting delegation text', async (context) => {
