@@ -552,6 +552,21 @@ function createFixture(
     );
   }
 
+  function uploadCapture(token: string, query: string, body: unknown) {
+    return bridge.fetch(
+      new Request('https://browser/monitor/capture' + query, {
+        method: 'POST',
+        headers: {
+          ...sessionHeaders(session),
+          'X-Ventrilo-Producer': 'browser',
+          'X-Ventrilo-Connection': token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
   function respondChunked(
     socket: FakeWorkersWebSocket,
     payload: unknown,
@@ -578,6 +593,7 @@ function createFixture(
     connectBrowser,
     injectLegacyHibernatedSocket,
     sendCommand,
+    uploadCapture,
     respondChunked,
   };
 }
@@ -1076,22 +1092,11 @@ void it('retains only recognized screenshot issue codes when a capture is unavai
       },
     });
     assert.equal((await pending).status, 200);
-    const upload = await fx.bridge.fetch(
-      new Request('https://browser/monitor/capture' + query, {
-        method: 'POST',
-        headers: {
-          ...sessionHeaders(fx.session),
-          'X-Ventrilo-Producer': 'browser',
-          'X-Ventrilo-Connection': connected.token,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          request: id,
-          policy_revision: revision,
-          observation,
-        }),
-      }),
-    );
+    const upload = await fx.uploadCapture(connected.token, query, {
+      request: id,
+      policy_revision: revision,
+      observation,
+    });
     assert.equal(upload.status, 200);
   }
   const response = await fx.bridge.fetch(
@@ -1158,33 +1163,26 @@ void it('settles unsupported-browser-command replies with 502 not-attempted whil
   const seedResponse = await seedPending;
   assert.equal(seedResponse.status, 200);
 
-  const uploadRes = await fx.bridge.fetch(
-    new Request('https://browser/monitor/capture?response_status=404', {
-      method: 'POST',
-      headers: {
-        ...sessionHeaders(fx.session),
-        'Content-Type': 'application/json',
-        'X-Ventrilo-Producer': 'browser',
-        'X-Ventrilo-Connection': connected.token,
-      },
-      body: JSON.stringify({
-        request: seedId,
-        policy_revision: 0,
-        observation: {
-          state: 'image',
-          title: 'Seeded',
-          url: 'https://example.test/seeded',
-          file: {
-            file_id: crypto.randomUUID(),
-            browser,
-            file_name: 'seeded.png',
-            mime_type: 'image/png',
-            size_bytes: 128,
-            sha256: 'a'.repeat(64),
-          },
+  const uploadRes = await fx.uploadCapture(
+    connected.token,
+    '?response_status=404',
+    {
+      request: seedId,
+      policy_revision: 0,
+      observation: {
+        state: 'image',
+        title: 'Seeded',
+        url: 'https://example.test/seeded',
+        file: {
+          file_id: crypto.randomUUID(),
+          browser,
+          file_name: 'seeded.png',
+          mime_type: 'image/png',
+          size_bytes: 128,
+          sha256: 'a'.repeat(64),
         },
-      }),
-    }),
+      },
+    },
   );
   assert.equal(uploadRes.status, 200);
   const history = await fx.bridge.fetch(
