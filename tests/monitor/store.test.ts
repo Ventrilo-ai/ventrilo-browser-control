@@ -1066,6 +1066,42 @@ void it('keeps unavailable capture metadata outside the legacy upload body', () 
   assert.deepEqual(JSON.parse(body), input);
 });
 
+void it('upgrades retained requests and refreshes call and capture status independently', (context) => {
+  const { database, store, reopen } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  const first = crypto.randomUUID();
+  store.seen({ thread: task }, 'click', browserA, first);
+  store.finish(first, 'failed');
+  database.exec(
+    'ALTER TABLE cloud_monitor_v1_requests DROP COLUMN capture_reason',
+  );
+  const upgraded = reopen();
+  const old = upgraded.calls(task).calls[0];
+  assert.equal(old?.id, first);
+  assert.equal(old.reason, null);
+  const id = crypto.randomUUID();
+  upgraded.seen({ thread: task }, 'see_page', browserA, id);
+  function current() {
+    const call = upgraded.calls(task).calls[0];
+    assert.equal(call?.id, id);
+    return [call.status, call.capture];
+  }
+  assert.deepEqual(current(), ['running', 'pending']);
+  upgraded.finish(id, 'completed');
+  assert.deepEqual(current(), ['completed', 'pending']);
+  upgraded.capture(browserA, id, observation(browserA));
+  assert.deepEqual(current(), ['completed', 'published']);
+  upgraded.capture(
+    browserA,
+    first,
+    { state: 'unavailable', title: '', url: '', reason: 'No page' },
+    'no-page',
+  );
+  assert.equal(reopen().calls(task).calls[1]?.reason, 'no-page');
+});
+
 void it('keeps capture gaps with their calls and orders by admission even when receipts arrive late', async (context) => {
   const { database, store, reopen } = fixture(true);
   context.after(() => {

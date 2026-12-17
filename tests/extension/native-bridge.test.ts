@@ -467,6 +467,11 @@ void it('rechecks tab privacy and exclusion policy post-capture for tab-addresse
     { ok: false, error: privateEntryMessage },
   );
 
+  assert.deepEqual(await beginObservationCheck()(42), {
+    issue: 'privacy',
+    reason: privateEntryMessage,
+  });
+  const checkPolicy = beginObservationCheck();
   // 3. View-addressed action withheld when exclusion policy updates mid-capture.
   pausedTabs.delete(42);
   viewResolvedTab = 42;
@@ -488,6 +493,10 @@ void it('rechecks tab privacy and exclusion policy post-capture for tab-addresse
   );
   assert.deepEqual(checkedTabs, [11, 42]);
 
+  assert.deepEqual(await checkPolicy('policy-only'), {
+    issue: 'privacy',
+    reason: exclusionsChangedMessage,
+  });
   // 4. Tab-addressed action fails closed when tab lookup rejects.
   duringExecute = () => {
     tabLookupError = new Error('No tab with id: 15');

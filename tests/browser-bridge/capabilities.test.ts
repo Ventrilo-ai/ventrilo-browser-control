@@ -1029,10 +1029,30 @@ void it('retains only recognized screenshot issue codes when a capture is unavai
   const thread = await fx.startActivity();
   const browser = crypto.randomUUID();
   const connected = await fx.connectBrowser(browser);
-  for (const [index, query] of [
-    '',
-    '?capture_reason=other',
-    '?capture_reason=queue',
+  const unavailable = {
+    state: 'unavailable',
+    title: '',
+    url: '',
+    reason: 'Private browser diagnostic',
+  };
+  const image = {
+    state: 'image',
+    title: 'Withheld',
+    url: 'https://example.test',
+    file: {
+      file_id: crypto.randomUUID(),
+      browser,
+      file_name: 'page.png',
+      mime_type: 'image/png',
+      size_bytes: 128,
+      sha256: 'a'.repeat(64),
+    },
+  };
+  for (const [index, { query, revision, observation }] of [
+    { query: '', revision: 0, observation: unavailable },
+    { query: '?capture_reason=other', revision: 0, observation: unavailable },
+    { query: '?capture_reason=queue', revision: 1, observation: unavailable },
+    { query: '?capture_reason=queue', revision: 1, observation: image },
   ].entries()) {
     const id = crypto.randomUUID();
     const pending = fx.sendCommand({
@@ -1067,13 +1087,8 @@ void it('retains only recognized screenshot issue codes when a capture is unavai
         },
         body: JSON.stringify({
           request: id,
-          policy_revision: index === 2 ? 1 : 0,
-          observation: {
-            state: 'unavailable',
-            title: '',
-            url: '',
-            reason: 'Private browser diagnostic',
-          },
+          policy_revision: revision,
+          observation,
         }),
       }),
     );
@@ -1088,12 +1103,25 @@ void it('retains only recognized screenshot issue codes when a capture is unavai
   const body = await response.text();
   assert.doesNotMatch(body, /Private browser diagnostic/u);
   const { calls } = z
-    .object({ calls: z.array(z.object({ reason: z.string().nullable() })) })
+    .object({
+      calls: z.array(
+        z.object({
+          capture: z.literal('unavailable'),
+          reason: z.string().nullable(),
+        }),
+      ),
+    })
     .parse(JSON.parse(body));
   assert.deepEqual(
     calls.map((call) => call.reason),
-    ['queue', null, null],
+    ['privacy', 'queue', null, null],
   );
+  const history = await fx.bridge.fetch(
+    new Request(`https://browser/monitor/history?chat=${thread}`, {
+      headers: sessionHeaders(fx.session),
+    }),
+  );
+  assert.deepEqual(await history.json(), { entries: [], before: null });
 });
 
 void it('settles unsupported-browser-command replies with 502 not-attempted while isolating concurrent requests and preserving Monitor state', async (t) => {
