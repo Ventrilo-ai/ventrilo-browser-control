@@ -193,6 +193,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     contexts?: () => Promise<unknown[]>;
     beforeFrame?: () => Promise<void> | void;
     loading?: ReadonlySet<number>;
+    onPageCommand?: (command: unknown) => void;
     observations: number;
     installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
@@ -254,6 +255,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     );
     const parentTitle =
       documentId === 'destination' ? 'Destination' : 'Parent page';
+    state.onPageCommand?.(command.type);
     switch (command.type) {
       case 'begin-monitor-capture':
         if (state.installMonitorHelper) return { type: 'page-helper-missing' };
@@ -466,10 +468,10 @@ function captureFixture(t: TestContext, includeChild = false) {
           ? activeChild
           : currentTop(tabId);
       },
-      getAllFrames: () =>
-        Promise.resolve(
-          includeChild ? [currentTop(), currentChild()] : [currentTop()],
-        ),
+      getAllFrames: async () => {
+        await state.beforeFrame?.();
+        return includeChild ? [currentTop(), currentChild()] : [currentTop()];
+      },
     },
     scripting: {
       executeScript({
@@ -1894,3 +1896,30 @@ void it('finishes an active top draw and restores its lease across yield', async
   assert.deepEqual(f.ended, ['top']);
   assert.ok('text' in text && text.text === 'ok');
 });
+
+for (const phase of ['capture', 'bind-frames']) {
+  void it(
+    'releases the lease directly on disconnect during ' + phase,
+    async (t) => {
+      const f = monitorFixture(t, true);
+      const connection = new AbortController();
+      const after: unknown[] = [];
+      f.state.beforeFrame = () => {
+        if (connection.signal.aborted) after.push('lookup');
+      };
+      f.state.onPageCommand = (command) => {
+        if (connection.signal.aborted) after.push(command);
+        if (command === phase) connection.abort(new Error('disconnected'));
+      };
+      await advanceUntilSettled(
+        t,
+        assert.rejects(
+          f.captureMonitorObservation(tab, connection.signal),
+          /disconnected/,
+        ),
+      );
+      assert.deepEqual(after, ['end-monitor-capture']);
+      assert.deepEqual(f.ended, ['top']);
+    },
+  );
+}

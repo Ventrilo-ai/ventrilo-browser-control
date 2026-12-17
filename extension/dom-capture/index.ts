@@ -1060,6 +1060,7 @@ async function snapshotDocument(
   // Chrome's record of the document's URL decides whether its own local host
   // may serve its resources; a document Chrome no longer lists gets no such
   // exception.
+  requireDispatch(tab);
   const documentURL =
     (
       await chrome.webNavigation.getFrame({
@@ -1174,6 +1175,7 @@ async function measure(
   while (performance.now() - started < 2000) {
     if (performance.now() - budget.startedAt >= 15000)
       throw new CaptureIntegrityError('Page composition exceeded 15 seconds.');
+    requireDispatch(tab);
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     const advancement = await schedule(tab, frame, { type: 'advance' });
     layoutStatus = advancement.resizeIssues;
@@ -1223,6 +1225,7 @@ async function publishIdentities(
   parent: Frame,
   captureId: string,
 ): Promise<Map<string, Frame | null>> {
+  requireDispatch(tab);
   const frames =
     (await chrome.webNavigation.getAllFrames({ tabId: tab })) ?? [];
   requireDispatch(tab);
@@ -1414,6 +1417,12 @@ async function composeFrame(
     (value) => ({ ok: true, value }) as const,
     (cause: unknown) => ({ ok: false, cause }) as const,
   );
+  // The Monitor lease disposes its observation on release. Finalizing a
+  // cancelled measurement here would wait for unpublished frame identities.
+  if (budget.monitorWait?.aborted) {
+    if (!measured.ok) throw measured.cause;
+    budget.monitorWait.throwIfAborted();
+  }
   const ended = await sourceCommand(tab, frame, {
     type: 'end-observation',
     captureId,
