@@ -187,9 +187,6 @@ export function ActivityList({
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = { id: currentId, following };
-    // Hidden rows have no geometry. Preserve the last visible follow decision
-    // until ResizeObserver can position the list again.
-    if (log.current?.open) return;
     const list = area.current;
     if (list === null || currentId === null) return;
     const row = rowFor(list, currentId);
@@ -202,13 +199,15 @@ export function ActivityList({
       const left = rowFor(list, before.id);
       follow =
         left === null ||
-        overlaps(left, list) ||
+        // Hidden rows have no geometry. Only substitute the visibility
+        // measurement so Jump to Current and agent changes still take effect.
+        (log.current?.open ? inView.current : overlaps(left, list)) ||
         (following && !before.following);
       behavior = 'auto';
     }
     if (follow) scrollWithin(list, row, 'nearest', behavior);
     inView.current = follow || overlaps(row, list);
-  }, [currentId, following, frames.length]);
+  }, [currentId, following, frames.length, reading]);
   // A closed list has no rows on screen; opening it shows the current step.
   useLayoutEffect(() => {
     const list = area.current;
