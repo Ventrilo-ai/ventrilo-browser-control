@@ -1852,6 +1852,8 @@ void it('reuses only the exact recent session with current Terms after extension
   assert.doesNotMatch(page, /id="terms-notice"/u);
   assert.doesNotMatch(page, /data-terms-version=/u);
   assert.doesNotMatch(page, /aria-describedby="terms-notice"/u);
+  // A signed-in person is connecting an account, not setting up locally.
+  assert.doesNotMatch(page, /class="local-setup"/u);
   const stamp = /data-account-stamp="([a-f0-9]+)"/u.exec(page)?.[1];
   assert.ok(stamp);
   const post = (current: string, source = extensionOrigin, optOut = false) =>
@@ -1891,7 +1893,24 @@ void it('reuses only the exact recent session with current Terms after extension
         'By clicking <strong>Continue with Google</strong>, you agree to our <a href="https://ventrilo.ai/terms-of-use" target="_blank" rel="noopener noreferrer">Terms of Use</a> and acknowledge our <a href="https://ventrilo.ai/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.',
       ),
     );
+    // An app is waiting on this sign-in, so leaving for local setup is not offered.
+    assert.doesNotMatch(html, /class="local-setup"/u);
+    // A new install lands here signed out, so it offers the no-account path.
+    const installed = await (
+      await server.fetch('/connect-browser', { headers: { Cookie: current } })
+    ).text();
+    assert.ok(installed.includes('class="google"'));
+    assert.ok(
+      installed.includes(
+        '<p class="local-setup">Using a terminal? <a href="/local-cli">Set up locally without an account</a>.</p>',
+      ),
+    );
   }
+  // Plain sign-in is not the install landing page and stays unchanged.
+  assert.doesNotMatch(
+    await (await server.fetch('/signin?return=%2Fsetup')).text(),
+    /class="local-setup"/u,
+  );
   assert.equal((await post(cookie, origin.origin)).status, 403);
   assert.equal(enroll.mock.callCount(), 0);
   const response = await post(cookie, extensionOrigin, true);

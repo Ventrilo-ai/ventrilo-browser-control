@@ -186,6 +186,7 @@ import {
   currentMonitorDocument,
   executeFocusTab,
   hasControlledTab,
+  installLanding,
   isEligibleControlledTab,
   readBrowserPageRequest,
   readLocalCliPageRequest,
@@ -2511,39 +2512,22 @@ chrome.runtime.onMessageExternal.addListener(
   },
 );
 
-// Resume an in-progress client authorization, including its sign-in redirect.
+// Return to the hosted page the install came from, or open Connect.
 async function openSetup(): Promise<void> {
-  const tabs = await chrome.tabs.query({ url: `${serverOrigin}/*` });
-  const pages = tabs.flatMap((tab) => {
-    if (!tab.url || tab.incognito) return [];
-    const url = new URL(tab.url);
-    const path =
-      url.pathname === '/signin'
-        ? url.searchParams.get('return')
-        : url.pathname + url.search;
-    return [{ tab, path }];
-  });
-  const target =
-    pages.find(
-      ({ tab }) => tab.url && new URL(tab.url).pathname === browserConnectPath,
-    ) ??
-    pages.find(({ path }) => path?.startsWith('/authorize?')) ??
-    pages.find(({ path }) => path === '/setup');
-  const connect = new URL(browserConnectPath, serverOrigin);
-  if (target?.path?.startsWith('/authorize?'))
-    connect.searchParams.set('return', target.path);
-  if (target?.tab.id === undefined) {
-    await chrome.tabs.create({ url: connect.href, active: true });
+  const landing = installLanding(
+    await chrome.tabs.query({ url: `${serverOrigin}/*` }),
+    serverOrigin,
+  );
+  if (landing.kind === 'open') {
+    await chrome.tabs.create({ url: landing.url, active: true });
     return;
   }
-  const alreadyConnecting =
-    target.tab.url && new URL(target.tab.url).pathname === browserConnectPath;
-  await chrome.tabs.update(target.tab.id, {
+  await chrome.tabs.update(landing.tab, {
     active: true,
-    ...(alreadyConnecting ? {} : { url: connect.href }),
+    ...(landing.url === null ? {} : { url: landing.url }),
   });
-  if (alreadyConnecting) await chrome.tabs.reload(target.tab.id);
-  await chrome.windows.update(target.tab.windowId, { focused: true });
+  if (landing.url === null) await chrome.tabs.reload(landing.tab);
+  await chrome.windows.update(landing.window, { focused: true });
 }
 chrome.action.onClicked.addListener((tab) => {
   void updateAccount(() => resumeAccountCleanup(accountStorage))
