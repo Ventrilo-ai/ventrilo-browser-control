@@ -99,7 +99,7 @@ mountLocalCliControls({
     waitingSummary:
       'Chrome permission is granted. If you have not installed the local host yet, run the init command below in your terminal.',
     enabledWithoutHostAnnouncement:
-      'Local CLI enabled. You can now run commands from your terminal.',
+      'Chrome permission granted. Connecting to the local host — run the init command below if you have not installed it yet.',
     missingResponseError: 'Could not update Local CLI access. Try again.',
   },
   subscribe: (refresh) => {

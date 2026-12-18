@@ -7,6 +7,7 @@ import {
   createLocalCliController,
   createSessionTabSet,
   formatLocalCliStoppedError,
+  nativeConnectReloadKey,
   nativeOverlayTabsKey,
   nativeOverlayThread,
   nativeStoppedKey,
@@ -1871,4 +1872,141 @@ void it('rejects in-flight native admissions when stopFromBrowser races storage 
   assert.equal(controller.activeAbortSignal().aborted, true);
   assert.equal(await controller.isStopped(), true);
   assert.equal(sessionArea.store.get(nativeStoppedKey), true);
+});
+
+void it('reloads once with a chrome.storage.local cooldown when connectNative is unbound after optional nativeMessaging grant', async (context) => {
+  const localArea = createMemoryStorageArea();
+  const sessionArea = createMemoryStorageArea();
+  let granted = true;
+  let clock = 100_000;
+  let connectNativeAvailable = false;
+  let reloadCount = 0;
+  const focusedTabIds: number[] = [];
+  const createdTabs: string[] = [];
+  let queriedTabs: {
+    readonly id: number;
+    readonly url: string;
+    readonly incognito: boolean;
+  }[] = [
+    {
+      id: 42,
+      url: 'https://mcp.ventrilo.ai/local-cli',
+      incognito: false,
+    },
+  ];
+
+  installNativeChrome(context, () => createMockPort(), {
+    manifest: {
+      version: '1.0.6',
+      permissions: ['tabs'],
+      optional_permissions: ['nativeMessaging'],
+    },
+    storage: { local: localArea, session: sessionArea },
+    permissions: {
+      contains: () => Promise.resolve(granted),
+      remove: () => {
+        granted = false;
+        return Promise.resolve(true);
+      },
+    },
+    alarms: {
+      get: () => Promise.resolve(undefined),
+      create: () => Promise.resolve(),
+      clear: () => Promise.resolve(true),
+    },
+    tabs: {
+      query: () => Promise.resolve(queriedTabs),
+      create: (opts: { readonly url?: string }) => {
+        if (opts.url !== undefined) createdTabs.push(opts.url);
+        return Promise.resolve({ id: 99 });
+      },
+    },
+  });
+
+  const makeBridge = () =>
+    startNativeBridge({
+      autoStart: false,
+      execute: () => Promise.resolve({ ok: true }),
+      resolveTab: ({ tab }) => tab ?? 1,
+      beginObservationCheck: () => () => Promise.resolve(null),
+    });
+
+  const makeController = (bridge: ReturnType<typeof makeBridge>) =>
+    createLocalCliController({
+      serverOrigin: 'https://mcp.ventrilo.ai',
+      bridge: () => bridge,
+      ensureOfflineExclusionsLoaded: () => Promise.resolve(),
+      clearLiveTabOverlay: () => Promise.resolve(),
+      focusTab: (tab) => {
+        if (tab.id !== undefined) focusedTabIds.push(tab.id);
+        return Promise.resolve();
+      },
+      verifyExternalDocument: () => Promise.resolve(true),
+      isConnectNativeAvailable: () => connectNativeAvailable,
+      reloadExtension: () => {
+        reloadCount += 1;
+      },
+      now: () => clock,
+      reloadDelayMs: 0,
+    });
+
+  // 1. Hosted /local-cli tab open: focuses hosted tab, persists cooldown with reopenExtensionPage:false, reloads once.
+  const preReloadBridge = makeBridge();
+  const preReloadController = makeController(preReloadBridge);
+  await preReloadController.syncPermission();
+  assert.equal(reloadCount, 1);
+  assert.equal(preReloadBridge.isEnabled(), false);
+  assert.deepEqual(focusedTabIds, [42]);
+  assert.deepEqual(localArea.store.get(nativeConnectReloadKey), {
+    at: 100_000,
+    reopenExtensionPage: false,
+  });
+
+  // 2. If connectNative is STILL unavailable in a restarted worker within 30s, cooldown prevents a reload loop.
+  clock += 5_000;
+  const loopGuardController = makeController(makeBridge());
+  await loopGuardController.syncPermission();
+  assert.equal(reloadCount, 1);
+
+  // 3. After reload with connectNative bound: clears marker, starts bridge, does not reopen local-cli.html.
+  connectNativeAvailable = true;
+  const postReloadBridge = makeBridge();
+  const postReloadController = makeController(postReloadBridge);
+  await postReloadController.syncPermission();
+  assert.equal(postReloadBridge.isEnabled(), true);
+  assert.equal(postReloadBridge.isConnected(), true);
+  assert.equal(localArea.store.has(nativeConnectReloadKey), false);
+  assert.deepEqual(createdTabs, []);
+
+  // 4. With NO hosted /local-cli tab open before reload, post-reload startup reopens local-cli.html cleanly.
+  clock += 60_000;
+  connectNativeAvailable = false;
+  queriedTabs = [];
+  const standalonePre = makeController(makeBridge());
+  await standalonePre.syncPermission();
+  assert.equal(reloadCount, 2);
+  assert.deepEqual(localArea.store.get(nativeConnectReloadKey), {
+    at: 165_000,
+    reopenExtensionPage: true,
+  });
+
+  connectNativeAvailable = true;
+  const standalonePostBridge = makeBridge();
+  const standalonePost = makeController(standalonePostBridge);
+  await standalonePost.syncPermission();
+  assert.equal(standalonePostBridge.isConnected(), true);
+  assert.equal(localArea.store.has(nativeConnectReloadKey), false);
+  assert.deepEqual(createdTabs, [
+    'chrome-extension://fixture-extension-id/local-cli.html',
+  ]);
+
+  // 5. Disabling Local CLI clears any stored reload marker.
+  await localArea.set({
+    [nativeConnectReloadKey]: { at: clock, reopenExtensionPage: false },
+  });
+  await standalonePost.handleExternalRequest(
+    { type: 'local-cli-disable' },
+    { tab: { id: 1, windowId: 7, incognito: false }, documentId: 'doc-1' },
+  );
+  assert.equal(localArea.store.has(nativeConnectReloadKey), false);
 });
