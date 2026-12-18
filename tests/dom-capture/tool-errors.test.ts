@@ -578,22 +578,29 @@ function captureFixture(t: TestContext, includeChild = false) {
           default:
             return assert.fail(`Unexpected injection ${func.name}`);
         }
-        const reply = [
-          { documentId: source.documentId, frameId: source.frameId, result },
-        ];
+        const resolveReply = (): Promise<
+          { documentId: string; frameId: number; result: unknown }[]
+        > =>
+          Promise.resolve(result).then((resolved) => [
+            {
+              documentId: source.documentId,
+              frameId: source.frameId,
+              result: resolved,
+            },
+          ]);
         const command =
           typeof args[0] === 'object' && args[0] && 'type' in args[0]
             ? args[0].type
             : undefined;
         const delay = state.onPageCommand?.(command);
-        if (delay) return delay.then(() => reply);
+        if (delay) return delay.then(resolveReply);
         if (state.cleanupMs && command === 'end-monitor-capture')
           return new Promise((resolve) =>
             setTimeout(() => {
-              resolve(reply);
+              resolve(resolveReply());
             }, state.cleanupMs),
           );
-        return Promise.resolve(reply);
+        return resolveReply();
       },
     },
     offscreen: {
@@ -746,21 +753,22 @@ void it('stops a page image that overruns and reports only that capture', async 
   assert.deepEqual(documents, ['create', 'close']);
   const sent = renders[0];
   assert.ok(sent);
-  // The renderer was told the limit the service worker enforced: it has just
-  // passed, within one step of the test's clock.
+  // The renderer was told the hold limit; when the offscreen document itself
+  // never answers, the service-worker backstop closes it after its 250 ms
+  // grace (within one 50 ms step of the test's clock).
   const overdue = Date.now() - sent.deadline;
-  assert.ok(overdue >= 0 && overdue <= 50);
+  assert.ok(overdue >= 250 && overdue <= 300);
   state.render = () => Promise.resolve({ ok: true, png: 'AA==', drew: true });
   const next = await advanceUntilSettled(t, seePage({ tab }));
   assert.equal(next.mode, 'image');
   assert.deepEqual(documents, ['create', 'close', 'create']);
 });
 
-void it('captures another tab once the overrunning image is stopped', async (t) => {
+void it('captures another tab alongside an overrunning image and opens a new renderer after backstop close', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { state, seePage, renders, documents } = captureFixture(t);
-  // The first image requested never arrives; the other tab's is queued
-  // behind it.
+  // The first image requested never arrives; the other tab runs concurrently
+  // in the shared offscreen pool and succeeds without waiting for the hang.
   state.render = () =>
     renders.length === 1
       ? unanswered()
@@ -777,7 +785,11 @@ void it('captures another tab once the overrunning image is stopped', async (t) 
   assert.equal(captured.status, 'fulfilled');
   assert.equal(captured.value.mode, 'image');
   assert.equal(renders.length, 2);
-  // The other tab's image was drawn in a new renderer.
+  // `other` succeeded in the same offscreen document before `slow` hit the
+  // whole-document backstop close; a subsequent capture opens a fresh one.
+  assert.deepEqual(documents, ['create', 'close']);
+  const after = await advanceUntilSettled(t, seePage({ tab: tab + 1 }));
+  assert.equal(after.mode, 'image');
   assert.deepEqual(documents, ['create', 'close', 'create']);
 });
 
@@ -923,10 +935,21 @@ void it('does not downgrade a child frame when the outer operation deadline cuts
   const drawn = { ok: true, png: 'AA==', drew: true };
   const targetChildHtml = `<html><body>Child tab ${String(tab)}</body></html>`;
   for (const mode of ['expired', 'renderer-timeout'] as const) {
-    // Queue three slow renders on other tabs ahead of `tab` so `tab`'s own
-    // child gets less than its full 5-second hold before its 15-second
-    // envelope expires.
-    let delayed = 0;
+    // Spend 11 seconds of `tab`'s 15-second capture envelope before rendering
+    // its child so the outer operation deadline cuts the child's 5-second hold
+    // short.
+    let delayedOnce = false;
+    state.scheduler = (documentId) => {
+      if (documentId === top.documentId && !delayedOnce) {
+        delayedOnce = true;
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve(settled);
+          }, 11_000);
+        });
+      }
+      return settled;
+    };
     let cutShortHoldMs = -1;
     state.render = (request) => {
       if (request.snapshot.html === targetChildHtml) {
@@ -939,25 +962,10 @@ void it('does not downgrade a child frame when the outer operation deadline cuts
               error: 'Snapshot rasterization exceeded its rendering deadline.',
             });
       }
-      if (delayed < 3) {
-        delayed += 1;
-        return new Promise((resolve) => {
-          setTimeout(() => {
-            resolve(drawn);
-          }, 4_000);
-        });
-      }
       return Promise.resolve(drawn);
     };
-    await advanceUntilSettled(
-      t,
-      Promise.allSettled([
-        seePage({ tab: tab + 1 }),
-        seePage({ tab: tab + 2 }),
-        seePage({ tab: tab + 3 }),
-        seePage({ tab }),
-      ]),
-    );
+    await advanceUntilSettled(t, Promise.allSettled([seePage({ tab })]));
+    state.scheduler = () => settled;
     assert.ok(cutShortHoldMs > 0 && cutShortHoldMs < 5_000);
     // Next capture of `tab` must still grant the child its full 5-second hold.
     const nextIndex = renders.length;
@@ -1783,20 +1791,29 @@ void it('withdraws a queued monitor on disconnect without stopping the active dr
 void it('yields behind queued agent images without dispatching a stale monitor draw', async (t) => {
   const f = monitorFixture(t, true);
   f.state.cleanupMs = 150;
-  f.state.render = slowRender;
-  const images = Promise.all([8, 9].map((id) => f.seePage({ tab: id })));
-  await advanceBy(t, 500);
+  f.state.render = () =>
+    new Promise((resolve) =>
+      setTimeout(() => {
+        resolve({ ok: true, png: 'AA==', drew: true });
+      }, 4950),
+    );
+  // Fill all 4 offscreen renderer pool slots and queue a 5th agent image ahead
+  // of the monitor draw (`tab` measures both top and child frames, so it
+  // queues behind the single-frame agent tabs and stays queued until yield).
+  const images = Promise.all(
+    [8, 9, 10, 11, 12].map((id) => f.seePage({ tab: id })),
+  );
   const monitor = assert.rejects(
     f.captureMonitorObservation(tab, new AbortController().signal),
     /yielded/,
   );
-  await advanceBy(t, 500);
+  await advanceBy(t, 350);
   assert.deepEqual(f.monitorLeases, ['top', 'child']);
   const started = Date.now();
   await advanceUntilSettled(t, f.seePage({ tab, mode: 'text' }));
   assert.ok(Date.now() - started >= 4900);
   await advanceUntilSettled(t, Promise.all([images, monitor]));
-  assert.equal(f.renders.length, 2);
+  assert.equal(f.renders.length, 5);
 });
 
 void it('skips cleanup if a missing helper never received the lease', async (t) => {

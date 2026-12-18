@@ -13,6 +13,7 @@ import {
   type ReactElement,
 } from 'react';
 import type {
+  ActivityStopScope,
   FocusTabTarget,
   HistoryEntry,
   MonitorChat,
@@ -24,6 +25,7 @@ import { recordActivityInteraction } from './client.ts';
 import {
   BackIcon,
   CrownIcon,
+  GridCamIcon,
   OpenIcon,
   PinIcon,
   ShareTimelapseIcon,
@@ -31,7 +33,13 @@ import {
 } from './icons.tsx';
 import { ActivityStatusAnnouncement } from './member.tsx';
 import { openingAgent, stepsOf } from './player.ts';
+import {
+  SecurityCamGrid,
+  SteerIslandToast,
+  type VoiceActivityBanner,
+} from './security-cam.tsx';
 import type { MonitorState, MonitorStore } from './state.ts';
+import { SteerComposer, StreamChatPanel } from './stream-chat.tsx';
 import { focusableTabTarget, type MonitorSurface } from './surface.ts';
 import { Player, usePlayback, useSteps } from './tape.tsx';
 import { TaskActions, pinFailure } from './task-actions.tsx';
@@ -49,6 +57,7 @@ import {
   type TimelapseSettings,
 } from './timelapse/model.ts';
 import { TimelapseStudio } from './timelapse/studio.tsx';
+import { numberFamilyAgents, type SteerTarget } from './voice-steer.ts';
 
 function RoleIcon({ member }: { readonly member: Member }): ReactElement {
   return isMainAgent(member) ? <CrownIcon /> : <SubAgentIcon />;
@@ -188,7 +197,9 @@ function PinButton({
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
-        document.querySelector('dialog[open], [popover]:popover-open') !== null
+        document.querySelector(
+          'dialog[open], [popover]:popover-open:not(.steer-island)',
+        ) !== null
       )
         return;
       event.preventDefault();
@@ -327,9 +338,59 @@ export function WatchView({
   const [studioSettings, setStudioSettings] = useState<TimelapseSettings>(
     defaultTimelapseSettings,
   );
+  const hasSubAgents = family !== null && family.agents.length > 1;
+  const [viewModeChoice, setViewModeChoice] = useState<
+    'auto' | 'cam' | 'single'
+  >('auto');
+  let viewMode: 'cam' | 'single' = hasSubAgents ? 'cam' : 'single';
+  if (viewModeChoice !== 'auto') viewMode = viewModeChoice;
+  const showingCamGrid = viewMode === 'cam' && hasSubAgents;
+  const [voiceBanner, setVoiceBanner] = useState<VoiceActivityBanner | null>(
+    null,
+  );
+  const [pulsedChats, setPulsedChats] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const pulseTimersRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    const timers = pulseTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+  function pulseAgent(chatId: string): void {
+    const existing = pulseTimersRef.current.get(chatId);
+    if (existing !== undefined) window.clearTimeout(existing);
+    setPulsedChats((previous) => {
+      const next = new Set(previous);
+      next.add(chatId);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      pulseTimersRef.current.delete(chatId);
+      setPulsedChats((previous) => {
+        if (!previous.has(chatId)) return previous;
+        const next = new Set(previous);
+        next.delete(chatId);
+        return next;
+      });
+    }, 2400);
+    pulseTimersRef.current.set(chatId, timer);
+  }
+  const steerAgents = family?.agents ?? [member];
   const viewed =
     family?.agents.find((agent) => agent.chat.id === picked) ?? member;
   const playback = usePlayback(steps, viewed, subAgents);
+  const defaultSteerTarget: SteerTarget = showingCamGrid
+    ? { kind: 'main' }
+    : { kind: 'agent', chatId: viewed.chat.id };
+  const activeEntryId =
+    !showingCamGrid && playback.index >= 0
+      ? playback.frames[playback.index]?.id
+      : undefined;
   const { reviewedHistory } = playback;
   useLayoutEffect(() => {
     const element = view.current;
@@ -387,7 +448,7 @@ export function WatchView({
   // open when the first sub agent starts, so it never closes under a reader.
   const [activityChosen, setActivityOpen] = useState(family === null);
   const activityOpen = family === null || activityChosen;
-  const [agentsOpen, setAgentsOpen] = useState(true);
+  const [agentsOpen, setAgentsOpen] = useState(!hasSubAgents);
   const [reveal, setReveal] = useState<{
     readonly id: string;
     readonly at: number;
@@ -431,6 +492,20 @@ export function WatchView({
   if (state.linked?.state === 'loading') refreshMessage = 'Refreshing task…';
   const online = state.online && !refreshing;
   const canShareTimelapse = steps.frames.length > 0;
+  const viewedNumbered = numberFamilyAgents(steerAgents).find(
+    (item) => item.member.chat.id === viewed.chat.id,
+  );
+  const stoppingSingleSubAgent =
+    hasSubAgents && !showingCamGrid && !isMainAgent(viewed);
+  const stopChat = stoppingSingleSubAgent ? viewed.chat : chat;
+  let stopScope: ActivityStopScope | undefined;
+  let stopLabel: string | undefined;
+  if (stoppingSingleSubAgent) {
+    stopScope = 'agent';
+    stopLabel = `Stop ${viewedNumbered?.shortLabel ?? 'agent'}`;
+  } else if (hasSubAgents) {
+    stopLabel = 'Stop all';
+  }
 
   function closeStudio(): void {
     setStudioOpen(false);
@@ -449,6 +524,8 @@ export function WatchView({
         onSettingsChange={setStudioSettings}
         surface={surface}
         visible={visible}
+        initialMode={showingCamGrid ? 'grid' : 'single'}
+        viewedAgent={viewed}
         onClose={closeStudio}
       />
     );
@@ -463,26 +540,107 @@ export function WatchView({
     >
       {/* Outside the layout, which a maximized player hides. */}
       <ActivityStatusAnnouncement key={viewed.chat.id} member={viewed} />
-      <div className="watch-layout">
-        <button type="button" className="ghost watch-back" onClick={onBack}>
-          <BackIcon />
-          All tasks
-        </button>
-        <div className="watch-player">
-          <Player
-            member={viewed}
-            playback={playback}
-            visible={visible}
-            now={now}
-            onRevealStep={(id) => {
-              setActivityOpen(true);
-              setReveal((previous) => ({
-                id,
-                at: (previous?.at ?? 0) + 1,
-              }));
-            }}
-          />
+      <SteerIslandToast
+        banner={voiceBanner}
+        agents={steerAgents}
+        onDismissBanner={() => {
+          setVoiceBanner(null);
+        }}
+        onPulseAgent={pulseAgent}
+        onInspect={
+          hasSubAgents
+            ? (id) => {
+                setPicked(id);
+                setViewModeChoice('single');
+                playback.jumpToCurrent();
+              }
+            : undefined
+        }
+      />
+      <div
+        className="watch-layout"
+        data-mode={showingCamGrid ? 'cam' : 'single'}
+      >
+        <div className="watch-topbar">
+          <div className="watch-nav-left">
+            <button type="button" className="ghost watch-back" onClick={onBack}>
+              <BackIcon />
+              All tasks
+            </button>
+            {hasSubAgents && !showingCamGrid ? (
+              <button
+                type="button"
+                className="ghost watch-back-grid"
+                onClick={() => {
+                  setPicked(chat.id);
+                  setViewModeChoice('cam');
+                }}
+              >
+                <GridCamIcon />
+                Back to grid
+              </button>
+            ) : null}
+          </div>
+          {hasSubAgents ? (
+            <div
+              className="watch-mode-switch"
+              role="group"
+              aria-label="Monitor layout"
+            >
+              <button
+                type="button"
+                className="watch-mode-btn"
+                aria-pressed={viewMode === 'cam'}
+                onClick={() => {
+                  setViewModeChoice('cam');
+                }}
+              >
+                <GridCamIcon />
+                Grid ({String(family.agents.length)})
+              </button>
+              <button
+                type="button"
+                className="watch-mode-btn"
+                aria-pressed={viewMode === 'single'}
+                onClick={() => {
+                  setViewModeChoice('single');
+                }}
+              >
+                Single
+              </button>
+            </div>
+          ) : null}
         </div>
+        {showingCamGrid ? (
+          <div className="watch-cam">
+            <SecurityCamGrid
+              agents={family.agents}
+              latestOf={latestOf}
+              pulsedChats={pulsedChats}
+              onInspect={(id) => {
+                setPicked(id);
+                setViewModeChoice('single');
+                playback.jumpToCurrent();
+              }}
+            />
+          </div>
+        ) : (
+          <div className="watch-player">
+            <Player
+              member={viewed}
+              playback={playback}
+              visible={visible}
+              now={now}
+              onRevealStep={(id) => {
+                setActivityOpen(true);
+                setReveal((previous) => ({
+                  id,
+                  at: (previous?.at ?? 0) + 1,
+                }));
+              }}
+            />
+          </div>
+        )}
         <header className="watch-header">
           <div className="watch-title-row">
             <div className="watch-title">
@@ -505,7 +663,9 @@ export function WatchView({
             <div className="watch-actions">
               <div className="watch-primary">
                 <StopTaskAction
-                  chat={chat}
+                  chat={stopChat}
+                  scope={stopScope}
+                  label={stopLabel}
                   online={online}
                   store={store}
                   onStopped={() => {
@@ -513,14 +673,14 @@ export function WatchView({
                     title.current?.focus({ preventScroll: true });
                   }}
                 />
-                {focusableViewed === null ? null : (
+                {!showingCamGrid && focusableViewed !== null ? (
                   <GoToTabButton
                     status={focusStatus}
                     onClick={() => {
                       focusTarget(focusableViewed);
                     }}
                   />
-                )}
+                ) : null}
                 {canShareTimelapse ? (
                   <button
                     type="button"
@@ -541,7 +701,7 @@ export function WatchView({
                   />
                 )}
                 <AdmittedWorkNotice chat={chat} />
-                {focusableViewed === null ? null : (
+                {!showingCamGrid && focusableViewed !== null ? (
                   <p
                     className="watch-tab-note"
                     role="status"
@@ -549,7 +709,7 @@ export function WatchView({
                   >
                     {tabFocusMessage(focusStatus) ?? ''}
                   </p>
-                )}
+                ) : null}
               </div>
               <PinButton chat={chat} online={online} store={store} />
               <TaskActions
@@ -583,22 +743,56 @@ export function WatchView({
           <RunDetails member={viewed} now={now} showRole={family !== null} />
         </header>
         <div className="watch-side">
-          <ActivityList
-            chat={viewed.chat.id}
-            calls={store.calls}
-            playback={playback}
-            now={now}
-            reveal={reveal}
-            open={activityOpen}
-            onToggle={
-              family === null
-                ? undefined
-                : () => {
-                    setActivityOpen(!activityOpen);
-                  }
-            }
-          />
-          {family === null ? null : (
+          {hasSubAgents ? (
+            <StreamChatPanel
+              agents={family.agents}
+              frames={steps.frames}
+              viewing={viewed.chat.id}
+              activeEntryId={activeEntryId}
+              defaultTarget={defaultSteerTarget}
+              online={online}
+              surface={surface}
+              store={store}
+              onBannerChange={setVoiceBanner}
+              onSelectStep={(id, entryId) => {
+                setPicked(id);
+                setViewModeChoice('single');
+                if (entryId === undefined) playback.jumpToCurrent();
+                else playback.seekToFrame(entryId);
+              }}
+            />
+          ) : null}
+          {showingCamGrid ? null : (
+            <ActivityList
+              chat={viewed.chat.id}
+              calls={store.calls}
+              playback={playback}
+              now={now}
+              reveal={reveal}
+              open={activityOpen}
+              onToggle={
+                family === null
+                  ? undefined
+                  : () => {
+                      setActivityOpen(!activityOpen);
+                    }
+              }
+              footer={
+                hasSubAgents ? undefined : (
+                  <SteerComposer
+                    numbered={numberFamilyAgents(steerAgents)}
+                    defaultTarget={defaultSteerTarget}
+                    online={online}
+                    surface={surface}
+                    store={store}
+                    onBannerChange={setVoiceBanner}
+                    allowMentions={false}
+                  />
+                )
+              }
+            />
+          )}
+          {family === null || showingCamGrid ? null : (
             <TaskAgentList
               family={family}
               viewing={viewed.chat.id}

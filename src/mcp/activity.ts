@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import {
   trackingRecovery,
   type ActivityControl,
+  type ActivityDirective,
   type ActivityReport,
   type TrackingResult,
 } from '../monitor/index.ts';
@@ -38,6 +39,22 @@ function pendingStopReminder(
   return 'The user stopped this task. Acknowledge Stop with update_activity using the exact activity_id, status="stopped", and control.stop_id as stop_id. End this turn after acknowledging.';
 }
 
+function pendingDirectiveReminder(
+  directive: ActivityDirective | undefined,
+  binding: ActivityBinding,
+): string | undefined {
+  if (directive === undefined) return undefined;
+  const isSubagent =
+    binding.parent_thread !== undefined ||
+    (binding.agent_index !== undefined && binding.agent_index > 0);
+  if (isSubagent)
+    return 'The user sent live steering guidance from Ventrilo Monitor in user_directive. Follow user_directive.instruction immediately, acknowledge your directive_id once with update_activity({ activity_id, directive_id: user_directive.directive_id, directive_reply, task? }) using a short first-person directive_reply (for example, "Changing directions to …"), and continue working (do not end your turn unless the instruction asks you to stop).';
+  const hasRoster = binding.roster !== undefined && binding.roster.length > 1;
+  if (hasRoster)
+    return 'The user sent live steering guidance from Ventrilo Monitor in user_directive. Follow user_directive.instruction immediately, acknowledge it once with update_activity({ activity_id, directive_id: user_directive.directive_id, directive_reply, task?, forward_directives? }), and continue working (do not end your turn unless the instruction asks you to stop). To redirect specific sub-agents, pass forward_directives: [{ thread, instruction }] using the exact thread IDs from user_directive.roster.';
+  return 'The user sent live steering guidance from Ventrilo Monitor in user_directive. Follow user_directive.instruction immediately, acknowledge it once with update_activity({ activity_id, directive_id: user_directive.directive_id, directive_reply, task?, forward_directives? }) using a short first-person directive_reply (for example, "Changing directions to …"), and continue working (do not end your turn unless the instruction asks you to stop). If you are a main agent redirecting specific sub-agents, pass forward_directives: [{ thread, instruction }] using the exact thread IDs from user_directive.roster.';
+}
+
 export function activityUpdateReminder(
   status: ActivityReport['state'] | undefined,
 ): string | undefined {
@@ -67,6 +84,7 @@ export type EnvelopeMode = 'full' | 'lean';
 export interface ActivityEnvelopeOptions {
   readonly mode: EnvelopeMode;
   readonly reminder?: string | undefined;
+  readonly directive?: ActivityDirective | undefined;
   readonly monitor_url?: string | undefined;
   readonly monitor_invitation?: string | undefined;
   readonly monitor_invitation_issue?: string | undefined;
@@ -112,7 +130,9 @@ export function controlChanged(
   return (
     before.revision !== after.revision ||
     before.state !== after.state ||
-    before.stop_id !== after.stop_id
+    before.stop_id !== after.stop_id ||
+    before.directive?.id !== after.directive?.id ||
+    before.directive?.state !== after.directive?.state
   );
 }
 
@@ -124,6 +144,9 @@ export function withActivity(
   options: ActivityEnvelopeOptions,
 ): CallToolResult {
   const { control, report } = binding;
+  const activeDirective =
+    options.directive ??
+    (control?.directive?.state === 'pending' ? control.directive : undefined);
   let status = report?.state ?? null;
   if (control?.stop_id !== undefined) status = 'stopped';
   else if (control?.state === 'working') status = 'working';
@@ -137,12 +160,30 @@ export function withActivity(
     report?.state === status && 'note' in report ? report.note : undefined;
   const reminder =
     pendingStopReminder(control, activityId) ??
+    pendingDirectiveReminder(activeDirective, binding) ??
     options.reminder ??
     activityReminder;
+  const userDirectiveBlock =
+    activeDirective === undefined
+      ? {}
+      : {
+          user_directive: {
+            directive_id: activeDirective.id,
+            source: 'user_via_monitor' as const,
+            instruction: activeDirective.instruction,
+            ...(binding.roster === undefined ? {} : { roster: binding.roster }),
+          },
+        };
   const envelope: Record<string, unknown> =
     options.mode === 'full'
       ? {
           ...(activityId === undefined ? {} : { activity_id: activityId }),
+          ...(binding.agent_index === undefined
+            ? {}
+            : { agent_index: binding.agent_index }),
+          ...(binding.agent_label === undefined
+            ? {}
+            : { agent_label: binding.agent_label }),
           ...(monitorUrl === undefined ? {} : { monitor_url: monitorUrl }),
           ...(binding.chat_link_note === undefined
             ? {}
@@ -151,6 +192,7 @@ export function withActivity(
           status,
           ...(note === undefined ? {} : { note }),
           ...(control === undefined ? {} : { control }),
+          ...userDirectiveBlock,
           reminder,
           ...(options.monitor_invitation === undefined
             ? {}
@@ -176,6 +218,7 @@ export function withActivity(
           ...(options.monitor_issue === undefined
             ? {}
             : { monitor_issue: options.monitor_issue }),
+          ...userDirectiveBlock,
           status,
         };
   if (result.content.length === 0)
@@ -232,6 +275,32 @@ export function stoppedWork(
       activity_id: activityId,
     },
     binding,
+  );
+}
+
+export function directivePausedWork(
+  binding: ActivityBinding,
+  activityId: string | undefined,
+  directive: ActivityDirective,
+): CallToolResult {
+  return withActivity(
+    {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            error:
+              'Paused before browser input because the user sent new steering guidance from Ventrilo Monitor.',
+            code: 'activity-directive-pending',
+            input: 'not_sent',
+          }),
+        },
+      ],
+      isError: true,
+    },
+    binding,
+    activityId,
+    { mode: 'full', directive },
   );
 }
 

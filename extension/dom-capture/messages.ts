@@ -859,6 +859,12 @@ const overlaySchema = z.discriminatedUnion('type', [
 ]);
 export type SnapshotOverlay = z.infer<typeof overlaySchema>;
 
+// Default and upper bound for the offscreen document's sandboxed renderer
+// iframe pool. Both the service worker (`index.ts`) and offscreen relay
+// (`offscreen.ts`) size their concurrency against these bounds.
+export const DEFAULT_RENDER_POOL_SIZE = 4;
+export const MAX_RENDER_POOL_SIZE = 8;
+
 export const renderRequestSchema = z.strictObject({
   target: z.literal('page-snapshot'),
   deadline: z.number().positive(),
