@@ -142,6 +142,12 @@ function DismissIcon(): ReactElement {
   );
 }
 
+function formatToastAgentName(label: string | undefined): string {
+  const trimmed = (label ?? '').trim();
+  if (trimmed === '' || trimmed === 'Main') return 'Main agent';
+  return trimmed;
+}
+
 function resolveIslandToast(
   banner: VoiceActivityBanner | null,
   bannerAt: number,
@@ -174,7 +180,7 @@ function resolveIslandToast(
     return {
       key: `sending:${banner.targetLabel ?? ''}:${banner.spoken}`,
       tone: 'sending',
-      lead: `Steering ${banner.targetLabel ?? 'Main'}`,
+      lead: `Steering ${formatToastAgentName(banner.targetLabel)}`,
       detail: `“${banner.spoken}”`,
       autoDismissMs: null,
       dismissesBanner: true,
@@ -196,7 +202,7 @@ function resolveIslandToast(
     return {
       key: `sent:${String(bannerAt)}:${banner.spoken}`,
       tone: 'sent',
-      lead: `Sent to ${banner.targetLabel ?? 'Main'}`,
+      lead: `Sent to ${formatToastAgentName(banner.targetLabel)}`,
       detail: `“${banner.spoken}”`,
       autoDismissMs: toastDurationMs,
       dismissesBanner: true,
@@ -297,11 +303,14 @@ export function SteerIslandToast({
     playSteerChime('confirm');
 
     const now = Date.now();
-    const reply = (
-      latest.member.chat.directive.reply ??
-      latest.member.chat.directive.instruction
-    ).trim();
-    const directiveId = latest.member.chat.directive.id;
+    const directive = latest.member.chat.directive;
+    const reply = (directive.reply ?? directive.instruction).trim();
+    const directiveId = directive.id;
+    const agentName = formatToastAgentName(latest.shortLabel);
+    const confirmedLead =
+      directive.state === 'acknowledged'
+        ? `Steered ${agentName}`
+        : `${agentName} received`;
 
     setAckToast((previous) => {
       const withinBurst =
@@ -312,8 +321,8 @@ export function SteerIslandToast({
       if (nextCount > 1) {
         return {
           key: `ack-burst:${directiveId}:${String(now)}`,
-          label: `${String(nextCount)} agents updated`,
-          message: `${latest.shortLabel}: ${reply}`,
+          label: `${String(nextCount)} agents steered`,
+          message: `${agentName}: ${reply}`,
           chatId: latest.member.chat.id,
           colorSlot: agentColorSlot(latest.index),
           at: now,
@@ -322,7 +331,7 @@ export function SteerIslandToast({
       }
       return {
         key: `ack:${latest.member.chat.id}:${directiveId}:${String(now)}`,
-        label: latest.shortLabel,
+        label: confirmedLead,
         message: reply,
         chatId: latest.member.chat.id,
         colorSlot: agentColorSlot(latest.index),
