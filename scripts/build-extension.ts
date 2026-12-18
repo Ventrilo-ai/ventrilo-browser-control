@@ -201,8 +201,13 @@ function buildManifestObject(
     content_security_policy: {
       extension_pages: `script-src 'self'; object-src 'none'; connect-src http: https: data: ${socketOrigin}; img-src 'self' blob: data:`,
       // The renderer page loads its own script and the snapshot image.
+      // `style-src-attr 'unsafe-inline'` prevents Blink from raising a CSP
+      // violation (with synchronous V8 stack capture) for every inline style
+      // attribute parsed inside `DOMParser().parseFromString` while keeping
+      // `<style>` blocks, external styles, and all network fetches blocked by
+      // `default-src 'none'` and `img-src data:`.
       sandbox:
-        "sandbox allow-scripts; default-src 'none'; script-src 'self'; img-src data:",
+        "sandbox allow-scripts; default-src 'none'; script-src 'self'; img-src data:; style-src-attr 'unsafe-inline'",
     },
   };
   return manifest;

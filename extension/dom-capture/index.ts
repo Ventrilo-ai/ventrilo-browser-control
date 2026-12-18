@@ -61,6 +61,7 @@ import {
 import { openLink, type OpenTab } from '../tab-links.ts';
 import { navigateLink, type NavigateLinkOptions } from './navigation.ts';
 import {
+  DEFAULT_RENDER_POOL_SIZE,
   parsePageResult,
   framePublicationSchema,
   popupRelayResultSchema,
@@ -890,11 +891,13 @@ function runInstalledScheduler(
 // frames' images) may take to the offscreen document, under Chrome's 64 MiB
 // (67,108,864-byte) extension message limit.
 const maxRenderBytes = 60_000_000;
-// One document's image holds the renderer at most this long. Every tab's
-// images are drawn one at a time, so each image queued ahead of another tab's
-// delays it by at most this much, plus closing and reopening the renderer
-// when that image overran.
+// One document's image holds a renderer slot at most this long. Multiple tabs
+// share the offscreen document's iframe pool up to `DEFAULT_RENDER_POOL_SIZE`
+// concurrently; if an iframe hangs past `holdMs`, `offscreen.ts` recycles only
+// that slot before this service-worker backstop grace closes the whole
+// offscreen document.
 const renderMaxMs = 5_000;
+const renderBackstopGraceMs = 250;
 // A child document whose image overran its hold is remembered in service-worker
 // memory and retried with a shorter limit so a transient stall recovers if it
 // then renders within that limit; a second overrun skips it for a cooldown,
@@ -984,43 +987,67 @@ async function render(
     throw new Error(
       `The page image request is at least ${String(bytes)} bytes, over the ${String(maxRenderBytes)}-byte message limit.`,
     );
+  waitSignal?.throwIfAborted();
+  requireConnection(signal);
   const hold = { full: false };
   const recordOverrun = (): void => {
     if (child !== undefined && hold.full)
       recordSlowChildOverrun(child.tab, child.documentId, holdMs < renderMaxMs);
   };
+  type OffscreenRenderOutcome =
+    | { readonly kind: 'wait-aborted' }
+    | { readonly kind: 'aborted' }
+    | { readonly kind: 'response'; readonly response: RenderResponse };
   try {
-    const rendered = await withOffscreenDocument(
+    const outcome = await withOffscreenDocument<OffscreenRenderOutcome>(
       {
         url: 'dom-capture/offscreen.html',
         reasons: [chrome.offscreen.Reason.BLOBS],
         justification:
           'Render the current page and its visible frames as one image.',
       },
-      { untilMs: request.deadline, holdMs, waitSignal },
+      {
+        untilMs: request.deadline,
+        holdMs,
+        concurrency: DEFAULT_RENDER_POOL_SIZE,
+        backstopGraceMs: renderBackstopGraceMs,
+        waitSignal,
+      },
       async (untilMs) => {
         // Distinguish a document exhausting its own hold from the outer
         // operation deadline cutting that hold short.
         hold.full = untilMs < request.deadline;
-        waitSignal?.throwIfAborted();
-        requireConnection(signal);
+        if (waitSignal?.aborted === true) return { kind: 'wait-aborted' };
+        if (signal?.aborted === true) return { kind: 'aborted' };
         const value: unknown = await chrome.runtime.sendMessage({
           ...message,
           deadline: untilMs,
         });
         const response = renderResponseSchema.parse(value);
-        if (response.ok) return response;
-        // Every image of the operation needs the renderer; one image's own
-        // failure stays with its document.
-        if (response.scope === 'renderer')
+        // Every image of the operation needs the renderer; image and per-slot
+        // timeout failures are isolated inside the offscreen iframe pool and
+        // returned without tearing down sibling renders.
+        if (!response.ok && response.scope === 'renderer')
           throw new CaptureIntegrityError(response.error);
-        if (response.scope === 'timeout') recordOverrun();
-        throw new Error(response.error);
+        return { kind: 'response', response };
       },
     );
+    if (outcome.kind === 'wait-aborted') {
+      waitSignal?.throwIfAborted();
+      throw new MonitorWaitError('Monitor draw wait was aborted.');
+    }
+    if (outcome.kind === 'aborted') {
+      requireConnection(signal);
+      throw new CaptureIntegrityError('Capture connection closed.');
+    }
+    const { response } = outcome;
+    if (!response.ok) {
+      if (response.scope === 'timeout') recordOverrun();
+      throw new Error(response.error);
+    }
     if (child !== undefined)
       slowChildFrames.delete(slowChildKey(child.tab, child.documentId));
-    return rendered;
+    return response;
   } catch (cause) {
     // Only this document's image is lost: the renderer was closed with it, and
     // the next image gets a new one.
