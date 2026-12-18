@@ -3121,6 +3121,7 @@ export class MonitorStore {
   /** The oldest timestamp `expire` would act on, or null when nothing is kept. */
   oldest(): number | null {
     const time = z.object({ at: integer.nullable() });
+    // Durable Object SQLite allows at most five SELECT terms per compound query.
     const metadata = time.parse(
       this.#one(`SELECT MIN(at) AS at FROM (
         SELECT MIN(at) AS at FROM cloud_monitor_v1_requests
@@ -3128,17 +3129,17 @@ export class MonitorStore {
         UNION ALL SELECT MIN(last_at) FROM cloud_monitor_v1_chats
         UNION ALL SELECT MIN(last_seen) FROM cloud_monitor_v1_browsers
         UNION ALL SELECT MIN(deleted_at) FROM cloud_monitor_v1_deleted_requests
-        UNION ALL SELECT MIN(created_at) FROM cloud_monitor_v1_sessions
-          WHERE ${sessionWithoutTask}
       )`),
     ).at;
-    const grants = time.parse(
-      this.#one(
-        `SELECT MIN(changed_at) AS at FROM cloud_monitor_v1_browser_grants
-        WHERE browser NOT IN (SELECT id FROM cloud_monitor_v1_browsers)`,
-      ),
+    const unreferenced = time.parse(
+      this.#one(`SELECT MIN(at) AS at FROM (
+        SELECT MIN(created_at) AS at FROM cloud_monitor_v1_sessions
+          WHERE ${sessionWithoutTask}
+        UNION ALL SELECT MIN(changed_at) FROM cloud_monitor_v1_browser_grants
+          WHERE browser NOT IN (SELECT id FROM cloud_monitor_v1_browsers)
+      )`),
     ).at;
-    if (metadata === null) return grants;
-    return grants === null ? metadata : Math.min(metadata, grants);
+    if (metadata === null) return unreferenced;
+    return unreferenced === null ? metadata : Math.min(metadata, unreferenced);
   }
 }

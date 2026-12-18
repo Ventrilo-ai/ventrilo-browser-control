@@ -2692,6 +2692,29 @@ void it('deleting a task forgets the files saved in it and no others', async (co
   assert.deepEqual(files.find(theirs.file_id), theirs);
 });
 
+void it('counts an older grant toward retention only after its browser is gone', (context) => {
+  const { database, store } = fixture();
+  context.after(() => {
+    database.close();
+  });
+  context.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  store.authorizeBrowser(
+    browserA,
+    { id: 'a'.repeat(64), expiresAt: 80_000 },
+    10,
+  );
+  context.mock.timers.tick(500);
+  store.browser(browserA, '1.0.6', false);
+  store.browser(browserB, '1.0.6', false);
+  assert.equal(store.oldest(), 10_500);
+  database
+    .prepare('DELETE FROM cloud_monitor_v1_browsers WHERE id = ?')
+    .run(browserA);
+  assert.equal(store.oldest(), 10_000);
+  store.expire(10_001, [], Date.now());
+  assert.equal(store.oldest(), 10_500);
+});
+
 void it('expires a session ticket that never got a task, and only once it is old enough', (context) => {
   const { database, store } = fixture();
   context.after(() => {
