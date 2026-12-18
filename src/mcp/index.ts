@@ -19,7 +19,12 @@ import {
   agentIdentitySchema,
   stepCaptionSchema,
 } from '../monitor/index.ts';
-import { registerMcpEvents, type McpEventsBackend } from './events.ts';
+import {
+  isMcpDiscoveryBody,
+  registerMcpEvents,
+  withEventsCapabilityResponse,
+  type McpEventsBackend,
+} from './events.ts';
 export type { McpEventsBackend } from './events.ts';
 import {
   allowsMonitorAppRequest,
@@ -1960,11 +1965,11 @@ export async function handleMcpRequest(
       ? null
       : verifiedMonitorAppsHost(fallbackHost, options?.appDomain);
   const peekedBody =
-    verifiedAppsHost === null
+    verifiedAppsHost === null && options?.events === undefined
       ? ({ ok: false } as const)
       : await readMcpRequestBody(request);
   const route = new URL(request.url).pathname === '/mcp/' ? '/mcp/' : '/mcp';
-  return createMcpHandler(
+  const response = await createMcpHandler(
     (ctx) => {
       const activeMonitor =
         verifiedAppsHost !== null &&
@@ -2004,4 +2009,12 @@ export async function handleMcpRequest(
     request,
     peekedBody.ok ? { parsedBody: peekedBody.value } : undefined,
   );
+  if (
+    options?.events !== undefined &&
+    peekedBody.ok &&
+    isMcpDiscoveryBody(peekedBody.value)
+  ) {
+    return await withEventsCapabilityResponse(response);
+  }
+  return response;
 }

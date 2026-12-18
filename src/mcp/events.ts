@@ -35,6 +35,7 @@ const eventArgumentsSchema = z
   .strictObject({
     activity_id: z.uuid().optional(),
   })
+  .nullable()
   .optional();
 
 const listParamsSchema = z.object({}).optional();
@@ -43,7 +44,7 @@ const subscribeParamsSchema = z.object({
   name: z.literal(mcpEventName),
   arguments: eventArgumentsSchema,
   delivery: z.object({
-    mode: z.literal('webhook'),
+    mode: z.literal('webhook').optional(),
     url: z.url().max(2048),
     secret: z.string().min(8).max(256),
     ttlMs: z
@@ -58,11 +59,21 @@ const unsubscribeParamsSchema = z
   .object({
     id: mcpEventSubscriptionIdSchema.optional(),
     subscriptionId: mcpEventSubscriptionIdSchema.optional(),
+    name: z.literal(mcpEventName).optional(),
+    arguments: eventArgumentsSchema,
+    delivery: z
+      .object({
+        mode: z.literal('webhook').optional(),
+        url: z.url().max(2048),
+      })
+      .optional(),
   })
   .refine(
-    ({ id, subscriptionId }) =>
-      id !== undefined || subscriptionId !== undefined,
-    'Provide id or subscriptionId.',
+    ({ id, subscriptionId, name, delivery }) =>
+      id !== undefined ||
+      subscriptionId !== undefined ||
+      (name !== undefined && delivery !== undefined),
+    'Provide id, subscriptionId, or name with delivery.url.',
   );
 
 const pollParamsSchema = z.object({
@@ -79,7 +90,7 @@ const directiveEventDescriptor = {
   name: mcpEventName,
   description:
     'Emitted when the user sends a voice or text steering instruction from Ventrilo Monitor. Includes the user instruction, target agent metadata, and the full active agent roster so the main thread can decide which sub-agents to redirect, fan out changes to, or stop.',
-  modes: ['webhook', 'poll'] as const,
+  delivery: ['webhook'] as const,
   inputSchema: {
     type: 'object',
     properties: {
@@ -237,7 +248,28 @@ export function registerMcpEvents(
     'events/unsubscribe',
     { params: unsubscribeParamsSchema },
     async (params) => {
-      const id = params.subscriptionId ?? params.id;
+      let id = params.subscriptionId ?? params.id;
+      if (
+        id === undefined &&
+        params.name !== undefined &&
+        params.delivery !== undefined
+      ) {
+        const url = assertSafeWebhookUrl(params.delivery.url, ownOrigin);
+        const scopedActivity =
+          params.arguments?.activity_id === undefined
+            ? null
+            : await activityKey(
+                account,
+                params.arguments.activity_id.toLowerCase(),
+              );
+        id = await deterministicSubscriptionId(
+          account,
+          ownerApp,
+          url,
+          params.name,
+          scopedActivity,
+        );
+      }
       if (id !== undefined) await backend.unsubscribe(id, ownerApp);
       return {};
     },
@@ -262,4 +294,127 @@ export function registerMcpEvents(
       });
     },
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isDiscoveryRpcMessage(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    value['method'] === 'initialize' || value['method'] === 'server/discover'
+  );
+}
+
+/** Whether a parsed JSON-RPC body includes an `initialize` or `server/discover` request. */
+export function isMcpDiscoveryBody(body: unknown): boolean {
+  return Array.isArray(body)
+    ? body.some(isDiscoveryRpcMessage)
+    : isDiscoveryRpcMessage(body);
+}
+
+function injectEventsCapabilityValue(value: unknown): {
+  readonly changed: boolean;
+  readonly value: unknown;
+} {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped: unknown[] = [];
+    for (const item of value) {
+      const next = injectEventsCapabilityValue(item);
+      if (next.changed) changed = true;
+      mapped.push(next.value);
+    }
+    return changed
+      ? { changed: true, value: mapped }
+      : { changed: false, value };
+  }
+  if (!isRecord(value)) return { changed: false, value };
+  const result = value['result'];
+  if (!isRecord(result)) return { changed: false, value };
+  const capabilities = result['capabilities'];
+  if (!isRecord(capabilities) || 'events' in capabilities)
+    return { changed: false, value };
+  return {
+    changed: true,
+    value: {
+      ...value,
+      result: {
+        ...result,
+        capabilities: {
+          ...capabilities,
+          events: {},
+        },
+      },
+    },
+  };
+}
+
+function patchSseLine(line: string): {
+  readonly changed: boolean;
+  readonly line: string;
+} {
+  const normalized = line.endsWith('\r') ? line.slice(0, -1) : line;
+  const cr = line.endsWith('\r') ? '\r' : '';
+  if (!normalized.startsWith('data:')) return { changed: false, line };
+  const payload = normalized.slice(5).trimStart();
+  if (payload.length === 0) return { changed: false, line };
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    const next = injectEventsCapabilityValue(parsed);
+    if (!next.changed) return { changed: false, line };
+    return { changed: true, line: `data: ${JSON.stringify(next.value)}${cr}` };
+  } catch {
+    return { changed: false, line };
+  }
+}
+
+/**
+ * Inject top-level `capabilities.events: {}` into `initialize` and
+ * `server/discover` responses alongside `capabilities.extensions["io.modelcontextprotocol/events"]`
+ * because the MCP TypeScript SDK strips unknown top-level capability keys
+ * while ChatGPT MCP Events discovery requires top-level `capabilities.events: {}`.
+ */
+export async function withEventsCapabilityResponse(
+  response: Response,
+): Promise<Response> {
+  if (!response.ok || response.body === null) return response;
+  const contentType = response.headers.get('Content-Type')?.toLowerCase() ?? '';
+  const isJson = contentType.includes('application/json');
+  const isSse = contentType.includes('text/event-stream');
+  if (!isJson && !isSse) return response;
+
+  const raw = await response.text();
+  let updatedBody = raw;
+  let changed = false;
+
+  if (isJson) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const next = injectEventsCapabilityValue(parsed);
+      if (next.changed) {
+        updatedBody = JSON.stringify(next.value);
+        changed = true;
+      }
+    } catch {
+      // Leave non-JSON payloads unchanged.
+    }
+  } else {
+    const patchedLines: string[] = [];
+    for (const line of raw.split('\n')) {
+      const next = patchSseLine(line);
+      if (next.changed) changed = true;
+      patchedLines.push(next.line);
+    }
+    if (changed) updatedBody = patchedLines.join('\n');
+  }
+
+  const headers = new Headers(response.headers);
+  if (changed) headers.delete('Content-Length');
+  return new Response(updatedBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }

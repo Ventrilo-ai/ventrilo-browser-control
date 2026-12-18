@@ -1614,3 +1614,152 @@ void test('security invariants: OAuth app isolation, subscription caps, sub-agen
     close();
   }
 });
+
+void test('ChatGPT MCP Events wire compatibility: capabilities.events, delivery:["webhook"], and delivery.url unsubscribe', async () => {
+  const account = 'acct-chatgpt-events-compat';
+  const { store, close } = createMemoryStore(account);
+  try {
+    async function rpc(
+      method: string,
+      params: Record<string, unknown>,
+      extraHeaders?: Record<string, string>,
+    ) {
+      const request = new Request('https://mcp.example.test/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Host: 'mcp.example.test',
+          ...extraHeaders,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      const response = await handleMcpRequest(
+        request,
+        'mcp.example.test',
+        account,
+        {
+          browsers: () =>
+            Promise.resolve({ browsers: [], browser_updates: [] }),
+          tabs: () => Promise.resolve([]),
+        },
+        () => Promise.resolve(makeOperations({})),
+        'https://mcp.example.test/monitor/',
+        (input: TrackingRequest) => Promise.resolve(store.track(input)),
+        undefined,
+        undefined,
+        false,
+        undefined,
+        'ChatGPT',
+        {
+          ownerApp: 'chatgpt-app',
+          events: {
+            subscribe: (input) => Promise.resolve(store.subscribeEvent(input)),
+            unsubscribe: (id, ownerApp) => {
+              store.unsubscribeEvent(id, ownerApp);
+              return Promise.resolve({});
+            },
+            poll: (input) => Promise.resolve(store.pollEvents(input)),
+          },
+        },
+      );
+      const raw = await response.text();
+      const dataLine = raw
+        .split('\n')
+        .find((line) => line.startsWith('data: '));
+      const parsed: unknown = JSON.parse(dataLine ? dataLine.slice(6) : raw);
+      return z.record(z.string(), z.unknown()).parse(parsed);
+    }
+
+    const capabilitiesSchema = z.object({
+      result: z.object({
+        capabilities: z.object({
+          events: z.object({}),
+          extensions: z.object({
+            'io.modelcontextprotocol/events': z.object({}),
+          }),
+        }),
+      }),
+    });
+
+    // 1. Legacy initialize includes top-level capabilities.events: {} alongside extension.
+    const init = capabilitiesSchema.parse(
+      await rpc('initialize', {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'chatgpt-connector', version: '1.0' },
+      }),
+    );
+    assert.deepEqual(init.result.capabilities.events, {});
+
+    // 2. Modern MCP 2.0 server/discover also includes top-level capabilities.events: {}.
+    const discover = capabilitiesSchema.parse(
+      await rpc(
+        'server/discover',
+        {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': {
+              name: 'chatgpt-connector',
+              version: '2.0',
+            },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+        {
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'server/discover',
+        },
+      ),
+    );
+    assert.deepEqual(discover.result.capabilities.events, {});
+
+    // 3. events/list advertises delivery: ["webhook"] per OpenAI docs.
+    const listed = z
+      .object({
+        result: z.object({
+          events: z.array(
+            z.object({
+              name: z.string(),
+              delivery: z.array(z.string()),
+            }),
+          ),
+        }),
+      })
+      .parse(await rpc('events/list', {}));
+    const firstEvent = listed.result.events[0];
+    assert.ok(firstEvent);
+    assert.equal(firstEvent.name, mcpEventName);
+    assert.deepEqual(firstEvent.delivery, ['webhook']);
+
+    // 4. events/subscribe accepts webhook payload (even if mode is omitted) and
+    //    events/unsubscribe removes the matching subscription by { name, arguments, delivery.url }.
+    const secret = `whsec_${btoa('0123456789abcdef0123456789abcdef')}`;
+    const webhookUrl = 'https://hooks.openai.example/events';
+    const subRes = z
+      .object({
+        result: z.object({
+          id: z.string(),
+          subscriptionId: z.string(),
+        }),
+      })
+      .parse(
+        await rpc('events/subscribe', {
+          name: mcpEventName,
+          arguments: {},
+          delivery: { url: webhookUrl, secret },
+        }),
+      );
+    assert.equal(subRes.result.id, subRes.result.subscriptionId);
+    assert.equal(store.activeEventSubscriptionCount(), 1);
+
+    await rpc('events/unsubscribe', {
+      name: mcpEventName,
+      arguments: {},
+      delivery: { url: webhookUrl },
+    });
+    assert.equal(store.activeEventSubscriptionCount(), 0);
+  } finally {
+    close();
+  }
+});
