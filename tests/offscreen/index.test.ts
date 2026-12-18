@@ -26,7 +26,12 @@ type Operation = (untilMs: number) => Promise<unknown>;
 interface Offscreen {
   withOffscreenDocument: (
     options: { url: string },
-    budget: { untilMs: number; holdMs: number },
+    budget: {
+      untilMs: number;
+      holdMs: number;
+      concurrency?: number;
+      backstopGraceMs?: number;
+    },
     operation: Operation,
   ) => Promise<unknown>;
   OffscreenIntegrityError: new (...args: never[]) => Error;
@@ -627,4 +632,183 @@ void it('admits at most eight operations', async (t) => {
   );
   holding.resolve(undefined);
   await Promise.all(admitted);
+});
+
+void it('runs pooled operations concurrently up to concurrency while opening one document and queueing the rest', async (t) => {
+  const { withOffscreenDocument, calls } = load(t);
+  const gates = Array.from({ length: 5 }, () =>
+    Promise.withResolvers<string>(),
+  );
+  const started: number[] = [];
+  const tasks: Promise<unknown>[] = [];
+  for (const [index, gate] of gates.entries()) {
+    tasks.push(
+      withOffscreenDocument(
+        options,
+        { untilMs: soon(), holdMs: 5 * second, concurrency: 3 },
+        () => {
+          started.push(index);
+          return gate.promise;
+        },
+      ),
+    );
+  }
+  await turn();
+  // Only one offscreen document is created and exactly 3 operations run at once.
+  assert.deepEqual(calls, ['create']);
+  assert.deepEqual(started, [0, 1, 2]);
+
+  gates[1]?.resolve('one');
+  await turn();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+
+  gates[0]?.resolve('zero');
+  gates[2]?.resolve('two');
+  await turn();
+  assert.deepEqual(started, [0, 1, 2, 3, 4]);
+
+  gates[3]?.resolve('three');
+  gates[4]?.resolve('four');
+  assert.deepEqual(await Promise.all(tasks), [
+    'zero',
+    'one',
+    'two',
+    'three',
+    'four',
+  ]);
+  assert.deepEqual(calls, ['create']);
+});
+
+void it('keeps exclusive operations serialized around concurrent pooled operations', async (t) => {
+  const { withOffscreenDocument } = load(t);
+  const gateA = Promise.withResolvers<string>();
+  const gateB = Promise.withResolvers<string>();
+  const gateExclusive = Promise.withResolvers<string>();
+  const started: string[] = [];
+
+  const a = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 3 },
+    () => {
+      started.push('a');
+      return gateA.promise;
+    },
+  );
+  const b = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 3 },
+    () => {
+      started.push('b');
+      return gateB.promise;
+    },
+  );
+  const exclusive = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 1 },
+    () => {
+      started.push('exclusive');
+      return gateExclusive.promise;
+    },
+  );
+  const after = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 3 },
+    () => {
+      started.push('after');
+      return Promise.resolve('after');
+    },
+  );
+
+  await turn();
+  assert.deepEqual(started, ['a', 'b']);
+
+  gateA.resolve('a');
+  await turn();
+  // Exclusive operation waits for all active pooled work to finish.
+  assert.deepEqual(started, ['a', 'b']);
+
+  gateB.resolve('b');
+  await turn();
+  // Exclusive runs alone; pooled work queued behind it waits.
+  assert.deepEqual(started, ['a', 'b', 'exclusive']);
+
+  gateExclusive.resolve('exclusive');
+  assert.deepEqual(await Promise.all([a, b, exclusive, after]), [
+    'a',
+    'b',
+    'exclusive',
+    'after',
+  ]);
+  assert.deepEqual(started, ['a', 'b', 'exclusive', 'after']);
+});
+
+void it('drains active sibling pooled operations before closing on a non-expired failure', async (t) => {
+  const { withOffscreenDocument, calls } = load(t);
+  const siblingGate = Promise.withResolvers<string>();
+  const started: string[] = [];
+
+  const failing = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 2 },
+    () => {
+      started.push('failing');
+      return Promise.reject(new Error('renderer-wide'));
+    },
+  );
+  const sibling = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 2 },
+    () => {
+      started.push('sibling');
+      return siblingGate.promise;
+    },
+  );
+  const next = withOffscreenDocument(
+    options,
+    { untilMs: soon(), holdMs: 5 * second, concurrency: 2 },
+    () => {
+      started.push('next');
+      return Promise.resolve('next');
+    },
+  );
+
+  await assert.rejects(failing, { message: 'renderer-wide' });
+  await turn();
+  // Sibling is still running in the current document; close waits for it and
+  // `next` does not join the draining generation.
+  assert.deepEqual(calls, ['create']);
+  assert.deepEqual(started, ['failing', 'sibling']);
+
+  siblingGate.resolve('sibling');
+  assert.equal(await sibling, 'sibling');
+  assert.equal(await next, 'next');
+  assert.deepEqual(calls, ['create', 'close', 'create']);
+});
+
+void it('honors backstopGraceMs past holdMs before closing the document on hang', async (t) => {
+  const { withOffscreenDocument, OffscreenExpiredError, calls } = load(t);
+  let reportedUntil = 0;
+  const startedAt = Date.now();
+  const hung = withOffscreenDocument(
+    options,
+    {
+      untilMs: soon(),
+      holdMs: 2 * second,
+      concurrency: 2,
+      backstopGraceMs: 250,
+    },
+    (untilMs) => {
+      reportedUntil = untilMs;
+      return new Promise<never>(() => undefined);
+    },
+  );
+  const expired = rejectsWith(hung, OffscreenExpiredError, /time limit/u);
+  await advance(t, 2 * second);
+  assert.equal(reportedUntil, startedAt + 2 * second);
+  assert.deepEqual(calls, ['create']);
+  await advance(t, 249);
+  assert.deepEqual(calls, ['create']);
+  await advance(t, 1);
+  await expired;
+  assert.deepEqual(calls, ['create', 'close']);
 });
