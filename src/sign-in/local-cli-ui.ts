@@ -28,6 +28,10 @@ export interface LocalCliControlsTransport {
     status: LocalCliStatus | null,
     buttons: { readonly enableButton: HTMLButtonElement },
   ) => void;
+  /** Optional status poll interval in ms while waiting for the host or extension reload. */
+  readonly pollIntervalMs?: number;
+  /** Optional finite poll budget before stopping automatic retries. */
+  readonly maxPollAttempts?: number;
 }
 
 // Accessible copy button with Invoker Commands (`command="--copy"` + `commandfor`)
@@ -166,6 +170,43 @@ export function mountLocalCliControls(
   let lastAnnouncement = '';
   let lastErrorAnnouncement = '';
   let refreshSeq = 0;
+  let pollTimer: number | undefined;
+  let pollAttempts = 0;
+  let reconnectNullReplies = 0;
+  let awaitingExtensionReconnect = false;
+  const pollIntervalMs = transport.pollIntervalMs ?? 1_500;
+  const maxPollAttempts = transport.maxPollAttempts ?? 20;
+  const maxReconnectNullReplies = 3;
+
+  function clearPollTimer(): void {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  }
+
+  function shouldPoll(): boolean {
+    if (document.visibilityState === 'hidden') return false;
+    if (pollAttempts >= maxPollAttempts) return false;
+    if (awaitingExtensionReconnect) return true;
+    return (
+      current !== null &&
+      current.granted &&
+      !current.connected &&
+      !current.stopped
+    );
+  }
+
+  function schedulePollIfNeeded(): void {
+    clearPollTimer();
+    if (!shouldPoll()) return;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = undefined;
+      if (!shouldPoll()) return;
+      pollAttempts += 1;
+      void refreshStatus(false, { clearError: true });
+    }, pollIntervalMs);
+  }
 
   function announce(message: string): void {
     if (feedback === null) return;
@@ -234,13 +275,42 @@ export function mountLocalCliControls(
           ? cause.message
           : transport.copy.missingResponseError,
       );
+      schedulePollIfNeeded();
       return;
     }
     if (seq !== refreshSeq) return;
+    if (loaded === null && awaitingExtensionReconnect && current !== null) {
+      reconnectNullReplies += 1;
+      if (
+        reconnectNullReplies <= maxReconnectNullReplies &&
+        pollAttempts < maxPollAttempts
+      ) {
+        schedulePollIfNeeded();
+        return;
+      }
+      awaitingExtensionReconnect = false;
+    } else {
+      reconnectNullReplies = 0;
+    }
+    const hadStatus = current !== null;
+    const wasConnected = current?.connected === true;
     current = loaded;
+    if (current !== null && current.granted && current.connected) {
+      awaitingExtensionReconnect = false;
+      pollAttempts = 0;
+    } else if (current !== null && (!current.granted || current.stopped)) {
+      pollAttempts = 0;
+    }
     if (clearError && current !== null) showError('');
     render();
-    if (announceChange && current !== null) {
+    if (
+      hadStatus &&
+      !wasConnected &&
+      current?.granted === true &&
+      current.connected
+    ) {
+      announce('Local CLI enabled and connected.');
+    } else if (announceChange && current !== null) {
       let text = 'Local CLI access is disabled.';
       if (current.granted) {
         text = current.stopped
@@ -249,6 +319,7 @@ export function mountLocalCliControls(
       }
       announce(text);
     }
+    schedulePollIfNeeded();
   }
 
   function handleOutcome(outcome: LocalCliActionOutcome | null): boolean {
@@ -258,6 +329,9 @@ export function mountLocalCliControls(
     }
     switch (outcome.status) {
       case 'enabled':
+        awaitingExtensionReconnect = !outcome.connected;
+        reconnectNullReplies = 0;
+        pollAttempts = 0;
         announce(
           outcome.connected
             ? 'Local CLI enabled and connected.'
@@ -265,9 +339,14 @@ export function mountLocalCliControls(
         );
         return false;
       case 'disabled':
+        awaitingExtensionReconnect = false;
+        reconnectNullReplies = 0;
+        pollAttempts = 0;
         announce('Local CLI disabled and disconnected.');
         return false;
       case 'denied':
+        awaitingExtensionReconnect = false;
+        reconnectNullReplies = 0;
         announce(
           'Chrome permission prompt was dismissed. Local CLI stays off.',
         );
@@ -278,11 +357,16 @@ export function mountLocalCliControls(
         );
         return false;
       case 'opened-extension-page':
+        awaitingExtensionReconnect = true;
+        reconnectNullReplies = 0;
+        pollAttempts = 0;
         announce(
           'Opened the Ventrilo extension confirmation tab. Click Enable Local CLI there to approve Chrome’s permission prompt, then return here.',
         );
         return false;
       case 'failed':
+        awaitingExtensionReconnect = false;
+        reconnectNullReplies = 0;
         showError(
           outcome.error ?? 'Could not update Local CLI access. Try again.',
         );
@@ -328,10 +412,19 @@ export function mountLocalCliControls(
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void refreshStatus(false);
+    if (document.visibilityState === 'visible') {
+      pollAttempts = 0;
+      void refreshStatus(false);
+    } else {
+      clearPollTimer();
+    }
   });
   window.addEventListener('focus', () => {
+    pollAttempts = 0;
     void refreshStatus(false);
+  });
+  window.addEventListener('pagehide', () => {
+    clearPollTimer();
   });
 
   transport.subscribe?.((announceChange) => {
