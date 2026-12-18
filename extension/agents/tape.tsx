@@ -190,6 +190,8 @@ export interface Playback extends Steps {
   readonly paused: boolean;
   /** Holds at the step, or follows when it is the newest. */
   readonly seek: (index: number) => void;
+  /** Holds playback on a specific history entry by ID. */
+  readonly seekToFrame: (entryId: string) => void;
   /** Only explicit jumps ask a scrolled-back list to resume following. */
   readonly jumpCount: number;
   readonly jumpToCurrent: () => void;
@@ -269,6 +271,9 @@ export function usePlayback(
     paused: position.kind === 'pause',
     seek: (index) => {
       choose(() => seekTo(frames, index));
+    },
+    seekToFrame: (entryId) => {
+      choose(() => ({ kind: 'hold', at: entryId }));
     },
     jumpCount,
     jumpToCurrent: () => {
