@@ -56,6 +56,13 @@ pnpm check:hygiene
 rules (`.dependency-cruiser.mjs`), all unit tests (`node:test`), and the
 production Worker + extension build.
 
+CI also runs `pnpm test:onboarding` after `pnpm check`. To run it locally,
+install Chrome for Testing with
+`pnpm exec playwright install --no-shell chromium`. The suite starts with either
+the extension or the connector and verifies the first tab read against a local
+Worker. It uses disposable profiles and test identities, so no production
+credentials are needed.
+
 Read [ARCHITECTURE.md](ARCHITECTURE.md), [TYPESCRIPT.md](TYPESCRIPT.md), and
 [EXTENDING.md](EXTENDING.md) before modifying code. Never commit secrets,
 cookies, access keys, Monitor screenshots, or real user data.
