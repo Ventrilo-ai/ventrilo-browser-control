@@ -60,6 +60,11 @@ export async function verifyInstallationAnalytics(
     await post('/browser/enroll', { browser, authTime }, sessionHeaders),
     204,
   );
+  assert.notEqual(
+    await state.storage.getAlarm(),
+    null,
+    'First browser enrollment must schedule account maintenance',
+  );
   assert.equal(
     await post(
       '/browser/enroll',
