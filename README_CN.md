@@ -38,8 +38,8 @@
 支持任何兼容 MCP 或 CLI 的本地与远程 AI 客户端：
 
 - **本地 CLI 与 IDE Agent：** Claude
-  Code、Codex、Cursor、Windsurf、Cline、OpenCode、Pi 或任何支持命令行 / stdio
-  MCP 的本地 Agent
+  Code、Antigravity、Codex、Cursor、Windsurf、Cline、OpenCode、Pi 或任何支持命令行 /
+  stdio MCP 的本地 Agent
 - **远程、网页与移动端客户端：**
   Claude、ChatGPT、OpenClaw、Hermes 或任何支持 OAuth 2.1 HTTP
   MCP 的桌面端、网页端、移动端或 VPS 客户端
@@ -48,41 +48,43 @@
 
 ## 三种接入方式
 
-下方的 npm 命令和安装脚本需在 CLI 发布后使用。发布前可在源码目录中使用 Node.js
-24.13.1 和 pnpm 10.33.4，依次运行 `pnpm install --frozen-lockfile` 和
-`pnpm build:cli`，再用 `node dist/npm/bin/ventrilo.js` 替换下方的
-`npx -y @ventrilo-ai/browser-control`。更新 CLI 后，请重新运行 `init`
-并重新加载扩展以启用新版宿主。
-
 ### 方式 1：本地零账号直连（Chrome Native Messaging，零 TCP 监听端口）
 
-无需任何账号、无需 OAuth、不监听本地 TCP 端口，可接入本地 CLI 或 IDE Agent：
+需要 **Node.js `>=22.12.0`** 与 **Chrome**。无需账号、无需 OAuth、不监听本地 TCP
+端口，既支持全新安装，也可与已安装的 Ventrilo
+Cloud 扩展在同一 Chrome 个人资料中并存：
 
-```bash
-# 注册 Chrome Native Messaging 宿主（支持 macOS / Linux / Windows，无需 sudo）
-npx -y @ventrilo-ai/browser-control init
+1. **安装本地 Native Messaging 桥接宿主**（macOS / Linux / Windows，无需
+   `sudo`）：
+   ```bash
+   npx -y @ventrilo-ai/browser-control init
+   ```
+   会自动打开
+   `https://mcp.ventrilo.ai/local-cli`（若使用多个 Chrome 个人资料，可加
+   `--no-open` 后在目标资料中打开该页面）。
+2. **安装（或复用已有的）Chrome 扩展并开启 Local CLI：**
+   在 Chrome Web Store 安装 **Ventrilo Browser
+   Control**（`v1.0.7`+）后会自动回到
+   Local CLI 页面；点击 **Enable Local CLI**
+   并批准 Chrome 权限提示，页面将自动切换为
+   **Enabled & connected**。随时可点标签页中的 **Stop** 暂停，并在同一页面点击
+   **Resume Local CLI** 恢复。
+3. **为本地 AI Agent 安装 Skill**（[`SKILL.md`](SKILL.md)，启动仅约 ~100
+   tokens）：
+   ```bash
+   npx skills add Ventrilo-ai/ventrilo-browser-control
+   ```
+   选择 **Global**（若 `skills` CLI 随后提示安装
+   `find-skills`，选否即可），然后开启新对话。
+4. **终端验证连接**（将 `<tab_id>` 替换为返回的标签页 ID）：
+   ```bash
+   npx -y @ventrilo-ai/browser-control tabs
+   npx -y @ventrilo-ai/browser-control see <tab_id>           # 默认返回图片 + view ID
+   npx -y @ventrilo-ai/browser-control see <tab_id> --mode text
+   ```
 
-```
-
-在需要控制的 Chrome 个人资料中安装或重新加载扩展，打开 `init` 输出的
-[本地 CLI 设置页](https://mcp.ventrilo.ai/local-cli)。如果尚未启用，点击
-**Enable Local CLI** 并批准 Chrome 权限请求。若弹出扩展确认页，请在该页再次点击
-**Enable Local CLI**。以 `--local` 构建的未打包扩展会在安装时请求此权限。
-
-先用 `tabs` 验证连接，再将 `<tab_id>` 替换为返回的标签页 ID。点击标签页中的
-**Stop** 可暂停本地控制，之后可在设置页点击 **Resume Local CLI** 恢复。
-
-```bash
-npx -y @ventrilo-ai/browser-control tabs
-npx -y @ventrilo-ai/browser-control see <tab_id>           # 默认返回图片 + view ID
-npx -y @ventrilo-ai/browser-control see <tab_id> --mode text
-```
-
-安装轻量级 Agent Skill（启动仅约 ~100 tokens）：
-
-```bash
-npx skills add Ventrilo-ai/ventrilo-browser-control
-```
+更新 CLI 后，运行 `npx -y @ventrilo-ai/browser-control@latest init` 并在
+`chrome://extensions` 中开关一次扩展（或重启 Chrome）即可启用新版宿主。
 
 如需离线本地 Monitor 与 OAuth Connected Apps（`http://127.0.0.1:47821`）：
 
