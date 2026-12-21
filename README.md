@@ -103,22 +103,16 @@ with an existing Ventrilo Cloud extension install in the same Chrome profile.
    npx skills add Ventrilo-ai/ventrilo-browser-control
    ```
 
-   Choose **Global** for your agent(s) (and decline `find-skills` if the
-   `skills` CLI offers it afterward), then start a new chat. Or install
-   `SKILL.md` directly without third-party tools:
+   Choose **Global** for your agent(s) (and decline `find-skills` if prompted
+   afterward).
 
-   ```bash
-   mkdir -p ~/.agents/skills/ventrilo-browser-control && \
-   curl -fsSL https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/SKILL.md \
-     -o ~/.agents/skills/ventrilo-browser-control/SKILL.md
-   ```
+That's it — open a new chat in Claude Code, Antigravity, Codex, or Cursor and
+try asking:
 
-4. **Verify from your terminal** (replace `<tab_id>` with a returned ID):
-   ```bash
-   npx -y @ventrilo-ai/browser-control tabs
-   npx -y @ventrilo-ai/browser-control see <tab_id>          # image mode (default) -> PNG + view ID
-   npx -y @ventrilo-ai/browser-control see <tab_id> --mode text
-   ```
+> _"List my open Chrome tabs and summarize the page I'm looking at."_
+
+_(Optional: you can also test directly from your terminal with
+`npx -y @ventrilo-ai/browser-control tabs`.)_
 
 <details>
 <summary>Supported extension IDs &amp; custom builds</summary>

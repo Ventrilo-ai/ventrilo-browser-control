@@ -74,14 +74,14 @@ Cloud 扩展在同一 Chrome 个人资料中并存：
    ```bash
    npx skills add Ventrilo-ai/ventrilo-browser-control
    ```
-   选择 **Global**（若 `skills` CLI 随后提示安装
-   `find-skills`，选否即可），然后开启新对话。
-4. **终端验证连接**（将 `<tab_id>` 替换为返回的标签页 ID）：
-   ```bash
-   npx -y @ventrilo-ai/browser-control tabs
-   npx -y @ventrilo-ai/browser-control see <tab_id>           # 默认返回图片 + view ID
-   npx -y @ventrilo-ai/browser-control see <tab_id> --mode text
-   ```
+   选择 **Global**（若 `skills` CLI 随后提示安装 `find-skills`，选否即可）。
+
+完成！在 Claude Code、Antigravity、Codex 或 Cursor 中开启新对话，试试问它：
+
+> _"列出我打开的 Chrome 标签页，并总结我现在正在看的页面。"_
+
+_（可选：也可以直接在终端运行 `npx -y @ventrilo-ai/browser-control tabs`
+验证连接。）_
 
 更新 CLI 后，运行 `npx -y @ventrilo-ai/browser-control@latest init` 并在
 `chrome://extensions` 中开关一次扩展（或重启 Chrome）即可启用新版宿主。
