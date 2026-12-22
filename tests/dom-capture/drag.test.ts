@@ -58,6 +58,10 @@ function fixture(
     readonly layer?:
       | 'held'
       | 'otherHandle'
+      | 'nested'
+      | 'wrapperMoved'
+      | 'wrapperControl'
+      | 'wrapperReplaced'
       | 'missing'
       | 'moved'
       | 'interactive'
@@ -94,6 +98,11 @@ function fixture(
   const frame = new Frame();
   const source = { name: 'handle', isConnected: true, ownerDocument: document };
   const board = { name: 'board' };
+  const root = { name: 'root' };
+  const outer = { name: 'outer' };
+  const inner = { name: 'inner' };
+  const nested =
+    options.layer === 'nested' || options.layer?.startsWith('wrapper');
   const otherHandle = { name: 'otherHandle' };
   const overlay = { name: 'overlay' };
   const surface = { name: 'surface' };
@@ -114,6 +123,10 @@ function fixture(
     nodes: [
       { node: source, descriptor: { rects: [handleBox] } },
       { node: board, descriptor: { rects: [rect] } },
+      ...[root, outer, inner].map((node) => ({
+        node,
+        descriptor: { rects: [rect] },
+      })),
       { node: otherHandle, descriptor: { rects: [rect] } },
       { node: edge, descriptor: { rects: [edgeBox] } },
       ...(options.surface === 'unpictured'
@@ -178,6 +191,12 @@ function fixture(
       return [source, board];
     },
     parentOf: (node: object) => {
+      if (nested) {
+        if (node === surface || node === outer) return root;
+        if (node === board) return inner;
+        if (node === inner)
+          return changed && options.layer === 'wrapperReplaced' ? root : outer;
+      }
       if (node === surface && options.layer)
         return options.layer === 'reparented' && changed ? overlay : board;
       return node === source && options.surface && options.surface !== 'sibling'
@@ -185,8 +204,10 @@ function fixture(
         : null;
     },
     styleOf: () => ({ pointerEvents: 'auto' }),
-    elementKind: () =>
-      (options.surface === 'control' || options.layer === 'interactive') &&
+    elementKind: (node: object) =>
+      (options.surface === 'control' ||
+        options.layer === 'interactive' ||
+        (node === inner && options.layer === 'wrapperControl')) &&
       changed
         ? 'control'
         : null,
@@ -196,6 +217,8 @@ function fixture(
     isComposedAncestor: () => options.surface !== 'reparented',
     visibleReferenceRects: (node: object) => {
       if (node === source) return [handleBox];
+      if (node === outer && options.layer === 'wrapperMoved' && changed)
+        return [{ ...rect, y: 1 }];
       if (node === surface && options.layer === 'moved' && changed)
         return [{ ...rect, x: 1 }];
       if (node === edge)
@@ -388,8 +411,8 @@ void it('allows the held source to move past a subpixel edge in its original box
   assert.ok(fx.events.every((event) => event.target === 'handle'));
 });
 
-void it('allows a prebound passive layer only while its original parent stays directly underneath', async () => {
-  for (const layer of ['held', 'otherHandle'] as const) {
+void it('keeps the original passive backing hit under a tracking layer, directly or through wrappers', async () => {
+  for (const layer of ['held', 'otherHandle', 'nested'] as const) {
     const fx = fixture({ layer });
     await fx.run();
     assert.equal(fx.events.at(-1)?.target, 'surface');
@@ -405,6 +428,9 @@ void it('refuses unknown, changed or obstructed tracking layers', async () => {
     'obstructed',
     'focus',
     'alreadyEnabled',
+    'wrapperMoved',
+    'wrapperReplaced',
+    'wrapperControl',
     'noBase',
   ] as const) {
     const fx = fixture({ layer });

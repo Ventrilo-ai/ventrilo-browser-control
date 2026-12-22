@@ -4829,8 +4829,28 @@ export async function inspectDocument(
     // surface. Bind both nodes before input, while that layer is transparent
     // to hit testing. A newly created layer can never receive this gesture.
     const focus = focusedElement();
-    const layers = new Map<Element, Element>();
+    const layers = new Map<Element, readonly Element[]>();
     const bases = new Set<Element>();
+    // The passive parent may itself ignore pointer events. Bind the first
+    // underlying hit in its branch, including every intervening wrapper.
+    const originalStack = composedElementsFromPoint(x, y);
+    function backingBranch(parent: Element): Element[] | undefined {
+      for (const base of originalStack) {
+        if (base === source) continue;
+        const branch: Element[] = [];
+        for (
+          let node: Element | null = base;
+          node !== null;
+          node = parentOf(node)
+        ) {
+          withinBudget();
+          if (!passive(node) || !picturedAt(node, x, y)) break;
+          branch.push(node);
+          if (node === parent) return branch;
+        }
+      }
+      return undefined;
+    }
     for (const { node, style } of validated.live) {
       if (
         style.pointerEvents !== 'none' ||
@@ -4839,10 +4859,11 @@ export async function inspectDocument(
       )
         continue;
       const parent = parentOf(node);
-      if (parent === null || !passive(parent) || !picturedAt(parent, x, y))
-        continue;
-      layers.set(node, parent);
-      bases.add(parent);
+      if (parent === null) continue;
+      const branch = backingBranch(parent);
+      if (branch?.[0] === undefined) continue;
+      layers.set(node, branch);
+      bases.add(branch[0]);
     }
     const path = Array.from({ length: steps + 1 }, (_, index) => {
       withinBudget();
@@ -4909,10 +4930,10 @@ export async function inspectDocument(
       hit: Element,
       point: (typeof path)[number],
     ): boolean {
-      const parent = layers.get(hit);
+      const branch = layers.get(hit);
       if (
-        parent === undefined ||
-        !point.covered.includes(parent) ||
+        branch?.[0] === undefined ||
+        !point.covered.includes(branch[0]) ||
         focusedElement() !== focus
       )
         return false;
@@ -4920,13 +4941,18 @@ export async function inspectDocument(
       const [top, below] = composedElementsFromPoint(point.x, point.y);
       return (
         top === hit &&
-        below === parent &&
-        parentOf(hit) === parent &&
+        below === branch[0] &&
+        parentOf(hit) === branch.at(-1) &&
         styleOf(hit).pointerEvents === 'auto' &&
         passive(hit) &&
-        passive(parent) &&
         unchangedBox(hit, point.x, point.y) &&
-        unchangedBox(parent, point.x, point.y)
+        branch.every(
+          (node, index) =>
+            passive(node) &&
+            unchangedBox(node, point.x, point.y) &&
+            (index === branch.length - 1 ||
+              parentOf(node) === branch[index + 1]),
+        )
       );
     }
     function recipient(point: (typeof path)[number], down = false): Element {
