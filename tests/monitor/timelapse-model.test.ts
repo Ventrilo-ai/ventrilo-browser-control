@@ -8,10 +8,12 @@ import {
   exportFrameBudget,
   exportSampleTimestamps,
   formatTimecode,
+  gridDimensions,
   planCameraShot,
   resolveActionPoints,
   resolveCameraFocus,
   sampleActionPointer,
+  sampleGridFrameState,
   samplePointerArc,
   sampleTimelapseFrame,
   stepMidpointSec,
@@ -454,24 +456,65 @@ void it('samples organic pointer arcs that start at origin, settle at target, an
   assert.ok(clicking.rippleProgress !== null && clicking.rippleProgress >= 0);
 });
 
-void it('builds agent attribution with fallback and palette wrapping, and formats filenames cleanly', () => {
-  const makeMember = (id: string, name: string): TimelapseAgentSource => ({
-    chat: { id },
+void it('builds canonical Security Cam agent attribution with 9-color palette wrapping, and formats filenames cleanly', () => {
+  const makeMember = (
+    id: string,
+    name: string,
+    extra?: {
+      readonly firstAt?: number;
+      readonly createdRevision?: number;
+    },
+  ): TimelapseAgentSource => ({
+    chat: { id, ...extra },
     agent: { name },
   });
-  const main = makeMember('main', 'Main');
+  const main = makeMember('main', 'Claude');
   assert.deepEqual(buildTimelapseAgents(main, null), [
     { id: 'main', name: 'Main', role: 'main', accent: '#a78bfa' },
   ]);
-  const seven = Array.from({ length: 7 }, (_, i) =>
-    makeMember(i === 0 ? 'main' : `sub-${String(i)}`, `Agent ${String(i)}`),
+
+  // Canonical Security Cam ordering: Main first, then sub-agents by firstAt, createdRevision, id.
+  const unordered = [
+    makeMember('sub-late', 'Worker', { firstAt: 300, createdRevision: 1 }),
+    makeMember('sub-tie-b', 'Worker', { firstAt: 100, createdRevision: 2 }),
+    main,
+    makeMember('sub-tie-a', 'Worker', { firstAt: 100, createdRevision: 2 }),
+    makeMember('sub-early', 'Worker', { firstAt: 100, createdRevision: 1 }),
+  ];
+  const ordered = buildTimelapseAgents(main, unordered);
+  assert.deepEqual(
+    ordered.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      role: agent.role,
+    })),
+    [
+      { id: 'main', name: 'Main', role: 'main' },
+      { id: 'sub-early', name: 'Agent 1', role: 'sub' },
+      { id: 'sub-tie-a', name: 'Agent 2', role: 'sub' },
+      { id: 'sub-tie-b', name: 'Agent 3', role: 'sub' },
+      { id: 'sub-late', name: 'Agent 4', role: 'sub' },
+    ],
   );
-  const built = buildTimelapseAgents(main, seven);
-  const firstBuilt = built[0];
-  assert.ok(firstBuilt !== undefined);
-  assert.equal(firstBuilt.role, 'main');
-  assert.equal(built[1]?.role, 'sub');
-  assert.equal(built[6]?.accent, firstBuilt.accent);
+
+  // 9-color palette: Main uses violet (#a78bfa), Agents 1..8 get 8 distinct colors, Agent 9 wraps to Agent 1.
+  const ten = [
+    main,
+    ...Array.from({ length: 9 }, (_, i) =>
+      makeMember(`sub-${String(i + 1).padStart(2, '0')}`, 'Worker', {
+        firstAt: (i + 1) * 100,
+      }),
+    ),
+  ];
+  const built = buildTimelapseAgents(main, ten);
+  assert.equal(built.length, 10);
+  assert.equal(built[0]?.accent, '#a78bfa');
+  assert.equal(new Set(built.slice(0, 9).map((agent) => agent.accent)).size, 9);
+  const agentOne = built[1];
+  const agentNine = built[9];
+  assert.ok(agentOne !== undefined && agentNine !== undefined);
+  assert.equal(agentNine.name, 'Agent 9');
+  assert.equal(agentNine.accent, agentOne.accent);
 
   assert.equal(
     timelapseFilename('Compare Flights & Book NYC!', '16:9', 'mp4'),
@@ -485,4 +528,157 @@ void it('builds agent attribution with fallback and palette wrapping, and format
   assert.equal(longName, `${'a'.repeat(44)}-1x1.mp4`);
   assert.equal(formatTimecode(0), '00:00.0');
   assert.equal(formatTimecode(65.49), '01:05.4');
+});
+
+void it('computes responsive gridDimensions for landscape, square, and portrait ratios', () => {
+  const cases: readonly (readonly [
+    number,
+    { readonly cols: number; readonly rows: number },
+    { readonly cols: number; readonly rows: number },
+  ])[] = [
+    [1, { cols: 1, rows: 1 }, { cols: 1, rows: 1 }],
+    [2, { cols: 2, rows: 1 }, { cols: 1, rows: 2 }],
+    [4, { cols: 2, rows: 2 }, { cols: 2, rows: 2 }],
+    [6, { cols: 3, rows: 2 }, { cols: 2, rows: 3 }],
+    [9, { cols: 3, rows: 3 }, { cols: 3, rows: 3 }],
+    [12, { cols: 4, rows: 3 }, { cols: 3, rows: 4 }],
+    [16, { cols: 4, rows: 4 }, { cols: 4, rows: 4 }],
+    [20, { cols: 5, rows: 4 }, { cols: 4, rows: 5 }],
+  ];
+  for (const [count, landscape, portrait] of cases) {
+    assert.deepEqual(gridDimensions(count, '16:9'), landscape);
+    assert.deepEqual(gridDimensions(count, '1:1'), landscape);
+    assert.deepEqual(gridDimensions(count, '9:16'), portrait);
+  }
+});
+
+void it('samples multi-agent grid frame state holding previous frames while another agent advances', () => {
+  const agentTwo: TimelapseAgent = {
+    id: 'sub-2',
+    name: 'Agent 2',
+    role: 'sub',
+    accent: '#fb7185',
+  };
+  const agents: readonly TimelapseAgent[] = [mainAgent, subAgent, agentTwo];
+  const frames = [
+    entry(1, { id: 'm1', thread: 'main' }),
+    entry(2, { id: 's1-a', thread: 'sub-1' }),
+    entry(3, { id: 'm2', thread: 'main' }),
+    entry(4, { id: 's2-a', thread: 'sub-2' }),
+  ];
+  // 4 steps over 12s => 3s each: [0,3), [3,6), [6,9), [9,12)
+  const timeline = buildTimelapseTimeline(
+    frames,
+    agents,
+    'main',
+    defaultTimelapseSettings,
+  );
+
+  // At t=1s: only Main has captured and is active; sub-1 and sub-2 are waiting.
+  const at1 = sampleGridFrameState(timeline, 1, agents);
+  assert.deepEqual(
+    at1.map((tile) => ({
+      id: tile.agent.id,
+      stepId: tile.step?.entry.id ?? null,
+      active: tile.active,
+    })),
+    [
+      { id: 'main', stepId: 'm1', active: true },
+      { id: 'sub-1', stepId: null, active: false },
+      { id: 'sub-2', stepId: null, active: false },
+    ],
+  );
+
+  // At t=4s: Main holds m1 (inactive), sub-1 advances to s1-a (active), sub-2 still waiting.
+  const at4 = sampleGridFrameState(timeline, 4, agents);
+  assert.deepEqual(
+    at4.map((tile) => ({
+      id: tile.agent.id,
+      stepId: tile.step?.entry.id ?? null,
+      active: tile.active,
+    })),
+    [
+      { id: 'main', stepId: 'm1', active: false },
+      { id: 'sub-1', stepId: 's1-a', active: true },
+      { id: 'sub-2', stepId: null, active: false },
+    ],
+  );
+
+  // At t=7s: Main advances to m2 (active), sub-1 holds s1-a (inactive), sub-2 still waiting.
+  const at7 = sampleGridFrameState(timeline, 7, agents);
+  assert.deepEqual(
+    at7.map((tile) => ({
+      id: tile.agent.id,
+      stepId: tile.step?.entry.id ?? null,
+      active: tile.active,
+    })),
+    [
+      { id: 'main', stepId: 'm2', active: true },
+      { id: 'sub-1', stepId: 's1-a', active: false },
+      { id: 'sub-2', stepId: null, active: false },
+    ],
+  );
+
+  // At t=10s (and looped t=22s): Main holds m2, sub-1 holds s1-a, sub-2 is active on s2-a.
+  const at10 = sampleGridFrameState(timeline, 10, agents);
+  const atLooped = sampleGridFrameState(timeline, 22, agents);
+  assert.deepEqual(atLooped, at10);
+  assert.deepEqual(
+    at10.map((tile) => ({
+      id: tile.agent.id,
+      stepId: tile.step?.entry.id ?? null,
+      active: tile.active,
+    })),
+    [
+      { id: 'main', stepId: 'm2', active: false },
+      { id: 'sub-1', stepId: 's1-a', active: false },
+      { id: 'sub-2', stepId: 's2-a', active: true },
+    ],
+  );
+
+  // Empty timeline yields quiet waiting tiles for every agent.
+  const emptyTimeline = buildTimelapseTimeline(
+    [],
+    agents,
+    'main',
+    defaultTimelapseSettings,
+  );
+  assert.deepEqual(
+    sampleGridFrameState(emptyTimeline, 1, agents).map((tile) => ({
+      step: tile.step,
+      active: tile.active,
+    })),
+    [
+      { step: null, active: false },
+      { step: null, active: false },
+      { step: null, active: false },
+    ],
+  );
+
+  // Intro & outro title cards mark no tile as active.
+  const withCards = buildTimelapseTimeline(frames, agents, 'main', {
+    ...defaultTimelapseSettings,
+    titleCards: true,
+  });
+  const introTiles = sampleGridFrameState(withCards, 0.2, agents);
+  assert.equal(
+    introTiles.every((tile) => tile.step === null && !tile.active),
+    true,
+  );
+  const outroTiles = sampleGridFrameState(
+    withCards,
+    withCards.totalDurationSec - 0.1,
+    agents,
+  );
+  assert.deepEqual(
+    outroTiles.map((tile) => ({
+      stepId: tile.step?.entry.id ?? null,
+      active: tile.active,
+    })),
+    [
+      { stepId: 'm2', active: false },
+      { stepId: 's1-a', active: false },
+      { stepId: 's2-a', active: false },
+    ],
+  );
 });

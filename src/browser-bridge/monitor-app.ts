@@ -3,6 +3,7 @@ import {
   browserMetadataQuery,
   activityControlQuery,
   monitorRequestGenerationQuery,
+  steeringQuery,
   MonitorStaleViewerError,
   readMonitorImageProblem,
   readMonitorStaleViewer,
@@ -25,11 +26,13 @@ export async function requestMonitorApp(
     kind,
     browser_metadata,
     activity_control,
+    steering,
     viewer_generation,
     ...parameters
   } = {
     browser_metadata: undefined,
     activity_control: undefined,
+    steering: undefined,
     viewer_generation: undefined,
     ...input,
   };
@@ -38,6 +41,7 @@ export async function requestMonitorApp(
     url.searchParams.set(browserMetadataQuery, browser_metadata);
   if (activity_control !== undefined)
     url.searchParams.set(activityControlQuery, activity_control);
+  if (steering !== undefined) url.searchParams.set(steeringQuery, steering);
   if (viewer_generation !== undefined)
     url.searchParams.set(monitorRequestGenerationQuery, viewer_generation);
   const headers = {

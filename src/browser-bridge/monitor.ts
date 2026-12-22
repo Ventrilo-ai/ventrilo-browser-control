@@ -13,6 +13,8 @@ import {
   pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
+  steeringQuery,
+  steeringVersion,
   visibilitySchema,
   chatLinkSchema,
   pinSchema,
@@ -32,6 +34,8 @@ import {
   PublicMonitorError,
   type CompletedTaskUsage,
   type HistoryEntry,
+  type McpEventOccurrence,
+  type McpEventSubscriptionRecord,
   type MonitorAction,
   type MonitorBrowser,
   type MonitorChat,
@@ -329,6 +333,7 @@ function projectChat(
   chat: MonitorChat,
   level: number,
   includeFocusTarget: boolean,
+  includeSteering: boolean,
 ): object {
   // Preserve historical notes in storage, but only project requests for help.
   const report =
@@ -336,7 +341,7 @@ function projectChat(
     'note' in chat.report
       ? { state: chat.report.state }
       : chat.report;
-  if (level >= 10 && includeFocusTarget)
+  if (level >= 10 && includeFocusTarget && includeSteering)
     return report === chat.report ? chat : { ...chat, report };
   const chat_url =
     level < 7 && chat.chat_url?.startsWith('claude:') ? null : chat.chat_url;
@@ -356,6 +361,10 @@ function projectChat(
     activity,
   };
   if (!includeFocusTarget) delete legacy['focusTarget'];
+  if (!includeSteering) {
+    delete legacy['directive'];
+    delete legacy['mcpEventsSubscribed'];
+  }
   if (level < 8) delete legacy['host'];
   if (level >= 4) return legacy;
   if (level >= 2)
@@ -372,6 +381,7 @@ function snapshotResponse(
   includeBrowserMetadata: boolean,
   activityLevel: number,
   includeFocusTarget: boolean,
+  includeSteering: boolean,
   generation: string | undefined,
 ): Response {
   return Response.json(
@@ -382,7 +392,7 @@ function snapshotResponse(
         ? snapshot.browsers
         : snapshot.browsers.map(legacyBrowser),
       chats: snapshot.chats.map((chat) =>
-        projectChat(chat, activityLevel, includeFocusTarget),
+        projectChat(chat, activityLevel, includeFocusTarget, includeSteering),
       ),
     },
     { headers: monitorHeaders },
@@ -398,6 +408,12 @@ export async function monitorResponse(
   invalidated = (): Response | null => null,
   onTasksCompleted?: (tasks: readonly CompletedTaskUsage[]) => void,
   appConnectionsRevision?: () => string | null,
+  onDirectiveEmitted?: (
+    emitted: {
+      readonly occurrence: McpEventOccurrence;
+      readonly subscriptions: readonly McpEventSubscriptionRecord[];
+    } | null,
+  ) => void,
 ): Promise<Response> {
   const url = new URL(request.url);
   // Already-open Monitor versions validate their browser shape strictly.
@@ -411,6 +427,8 @@ export async function monitorResponse(
   );
   const includeFocusTarget =
     url.searchParams.get(focusTargetQuery) === focusTargetVersion;
+  const includeSteering =
+    url.searchParams.get(steeringQuery) === steeringVersion;
   const generation = activityLevel >= 3 ? store.generation() : undefined;
   try {
     if (request.method === 'GET') {
@@ -455,6 +473,7 @@ export async function monitorResponse(
           includeBrowserMetadata,
           activityLevel,
           includeFocusTarget,
+          includeSteering,
           generation,
         );
       if (url.pathname === '/monitor/chat')
@@ -464,6 +483,7 @@ export async function monitorResponse(
           browser,
           activityLevel,
           includeFocusTarget,
+          includeSteering,
         );
       if (url.pathname === '/monitor/history') {
         const chat = chatKeySchema.parse(url.searchParams.get('chat'));
@@ -501,12 +521,15 @@ export async function monitorResponse(
       if (failure !== null) return failure;
 
       if (url.pathname === activityControlPath) {
-        onTasksCompleted?.(store.changeActivityControl(value));
+        const result = store.changeActivityControlWithEvents(value);
+        onTasksCompleted?.(result.completed);
+        onDirectiveEmitted?.(result.emitted);
         return snapshotResponse(
           store.snapshot(online, undefined, undefined, requiredProtocol),
           includeBrowserMetadata,
           activityLevel,
           includeFocusTarget,
+          includeSteering,
           generation,
         );
       }
@@ -538,6 +561,7 @@ export async function monitorResponse(
           includeBrowserMetadata,
           activityLevel,
           includeFocusTarget,
+          includeSteering,
           generation,
         );
       } else if (url.pathname === '/monitor/pin') {
@@ -577,6 +601,7 @@ function chatResponse(
   browser: string | undefined,
   activityLevel: number,
   includeFocusTarget: boolean,
+  includeSteering: boolean,
 ): Response {
   const chat = store.getChat(
     chatKeySchema.parse(url.searchParams.get('chat')),
@@ -589,7 +614,12 @@ function chatResponse(
     });
   return Response.json(
     {
-      chat: projectChat(chat, activityLevel, includeFocusTarget),
+      chat: projectChat(
+        chat,
+        activityLevel,
+        includeFocusTarget,
+        includeSteering,
+      ),
       tasksEpoch: store.tasksEpoch(),
     },
     { headers: monitorHeaders },
