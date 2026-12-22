@@ -120,6 +120,7 @@ function isPress(value: unknown): value is Press {
 
 const keySource = compilePageFunctions([
   'focusElement',
+  'withFieldFocus',
   'keyOwner',
   'submitImplicitly',
   'blocksImplicitSubmission',
@@ -286,7 +287,8 @@ void it('does not focus again from its own world once the page world answered', 
     page.focusedBy.push(page.focusing);
   };
   const { press } = fixture(field, page);
-  press({ key: 'Enter' });
+  assert.throws(() => press({ key: 'Enter' }), /key was not sent/);
+  assert.deepEqual(page.events, []);
   assert.equal(page.focused, null);
   assert.deepEqual(page.focusedBy, ['page']);
 });

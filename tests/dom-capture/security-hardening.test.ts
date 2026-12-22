@@ -675,6 +675,7 @@ const pressKeySecuritySource = compilePageFunctions([
   'requireOrdinaryInput',
   'requireObservableDocument',
   'focusElement',
+  'withFieldFocus',
   'keyOwner',
   'submitImplicitly',
   'blocksImplicitSubmission',
