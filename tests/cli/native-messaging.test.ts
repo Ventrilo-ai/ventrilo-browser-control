@@ -956,7 +956,8 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
   });
 
   void it('tolerates additive hello/chunk fields, guards POSIX socket unlink by (dev, ino), probes fallback sockets, and diagnoses IPC v>2 mismatches', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ventrilo-compat-ipc-'));
+    // Keep the XDG fixture socket below the 96-byte limit on macOS.
+    const dir = await mkdtemp(join(tmpdir(), 'v-'));
     const token = await ensureNativeToken(dir);
     try {
       // 1. Chunk reassembler accepts additive fields (forward compatibility).
@@ -1175,7 +1176,7 @@ async function assertFallbackSocketEdgeCases(dir: string): Promise<void> {
     'ventrilo-home',
   );
   const longToken = await ensureNativeToken(longHome);
-  const xdgDir = join(dir, 'xdg-probe');
+  const xdgDir = join(dir, 'xdg');
   const candidates = resolveNativeSocketCandidates(longHome, {
     xdgRuntimeDir: xdgDir,
   });

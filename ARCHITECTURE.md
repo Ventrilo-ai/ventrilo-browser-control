@@ -2344,22 +2344,24 @@ runs in MAIN: it temporarily scopes `HTMLElement.click` and
 `HTMLInputElement.showPicker`, and cancels native file-input click defaults,
 only during that synchronous activation. A mounted input sends a scoped DOM
 event from the input itself. A private event on the pictured control carries a
-detached input in `SubmitEvent.submitter`, which preserves the native reference
-across worlds and shadow roots. The isolated capture world listens during the
-checked click and preserves the input's connected state for revalidation. It
-rejects a mounted input removed after activation. The relay carries only the
-activated node. The page markup and file bytes stay outside the relay. Zero or
-multiple distinct activated inputs fail without attaching bytes. Asynchronous
-activation, cached picker methods that produce no observable native input click,
-and custom drop behavior remain unsupported. The relay restores each original
-method in synchronous cleanup, preserving and reporting any page replacement
-instead of overwriting it. Lost activation or cleanup results stop attachment.
-The isolated prepared input is operation-scoped; operation cleanup, trusted
-pagehide or a 15-second expiry releases it and the relay. Ancestor documents are
-revalidated after activation, and the bound input, local hit and pictured layers
-validate again before attachment. Preparatory click failures and failures after
-a successful activation report uncertain input, even when no file was assigned.
-This logic stays in Capture; MCP only describes the upload control contract.
+detached input as the target of one changed touch in a `TouchEvent`. The private
+event preserves the native reference across worlds and shadow roots even on
+Chrome versions that retarget `SubmitEvent.submitter` to the shadow host. The
+isolated capture world listens during the checked click and preserves the
+input's connected state for revalidation. It rejects a mounted input removed
+after activation. The relay carries only the activated node. The page markup and
+file bytes stay outside the relay. Zero or multiple distinct activated inputs
+fail without attaching bytes. Asynchronous activation, cached picker methods
+that produce no observable native input click, and custom drop behavior remain
+unsupported. The relay restores each original method in synchronous cleanup,
+preserving and reporting any page replacement instead of overwriting it. Lost
+activation or cleanup results stop attachment. The isolated prepared input is
+operation-scoped; operation cleanup, trusted pagehide or a 15-second expiry
+releases it and the relay. Ancestor documents are revalidated after activation,
+and the bound input, local hit and pictured layers validate again before
+attachment. Preparatory click failures and failures after a successful
+activation report uncertain input, even when no file was assigned. This logic
+stays in Capture; MCP only describes the upload control contract.
 `.dependency-cruiser.mjs` registers the upload relay beside the other serialized
 capture modules.
 

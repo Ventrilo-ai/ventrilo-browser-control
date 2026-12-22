@@ -23,8 +23,9 @@
 - **真实住宅 IP 与本地登录态：**
   直接复用你日常 Chrome 的会话、2FA 与通行密钥，无需高价住宅代理、无需旅行路由器或 Tailscale 隧道，即可让本机 CLI
   Agent、远程 / VPS Agent 或网页与移动端 MCP 客户端安全操作家里的 Chrome。
-- **云端零截图落盘（IndexedDB 本地存储）：**
-  所有历史截图和任务文件仅保存在本机 Chrome
+- **云端零截图落盘（IndexedDB 本地存储）：** CLI 截图还会保存到
+  `~/.ventrilo/captures/`
+  或指定位置。Monitor 历史截图和任务文件保存在本机 Chrome
   IndexedDB 中（30 天自动清理，可随时一键清空）；Cloudflare
   Worker 仅转发瞬时字节与任务元数据。
 - **实时 Monitor 监控与步骤回放：**
@@ -48,11 +49,13 @@
 
 ## 三种接入方式
 
-### 方式 1：本地零账号直连（Chrome Native Messaging，零 TCP 监听端口）
+在 Windows PowerShell 中，请将下文的 `npx` 换成 `npx.cmd`。
+
+### 方式 1a：本地零账号直连（Chrome Native Messaging，零 TCP 监听端口）
 
 需要 **Node.js `>=22.12.0`** 与 **Chrome**。无需账号、无需 OAuth、不监听本地 TCP
 端口，既支持全新安装，也可与已安装的 Ventrilo
-Cloud 扩展在同一 Chrome 个人资料中并存：
+Cloud 扩展在同一 Chrome 个人资料中并存。以当前用户身份运行的本地程序无需逐个授权即可操作浏览器，建议使用单独的 Chrome 个人资料。
 
 1. **安装本地 Native Messaging 桥接宿主**（macOS / Linux / Windows，无需
    `sudo`）：
@@ -61,7 +64,9 @@ Cloud 扩展在同一 Chrome 个人资料中并存：
    ```
    会自动打开
    `https://mcp.ventrilo.ai/local-cli`（若使用多个 Chrome 个人资料，可加
-   `--no-open` 后在目标资料中打开该页面）。
+   `--no-open`
+   后在目标资料中打开该页面）。多个资料共享同一个本地桥接通道，请只在一个资料中启用 Local
+   CLI，操作前先核对标签页列表。
 2. **安装（或复用已有的）Chrome 扩展并开启 Local CLI：**
    在 Chrome Web Store 安装 **Ventrilo Browser
    Control**（`v1.0.7`+）后会自动回到
@@ -69,34 +74,53 @@ Cloud 扩展在同一 Chrome 个人资料中并存：
    并批准 Chrome 权限提示，页面将自动切换为
    **Enabled & connected**。随时可点标签页中的 **Stop** 暂停，并在同一页面点击
    **Resume Local CLI** 恢复。
-3. **为本地 AI Agent 安装 Skill**（[`SKILL.md`](SKILL.md)，启动仅约 ~100
-   tokens）：
+3. 在该 Chrome 个人资料中打开 [example.com](https://example.com)，运行
+   `npx -y @ventrilo-ai/browser-control tabs`，再用返回的标签页编号替换下方的
+   `123`。
    ```bash
-   npx skills add Ventrilo-ai/ventrilo-browser-control
+   npx -y @ventrilo-ai/browser-control see 123 --mode text
    ```
-   选择 **Global**（若 `skills` CLI 随后提示安装 `find-skills`，选否即可）。
+4. 可选安装
+   [CLI 技能](skills/ventrilo-browser-control/SKILL.md)。以 Codex 为例，使用
+   `--global` 可避免将文件写入当前项目。
+   ```bash
+   npx skills add Ventrilo-ai/ventrilo-browser-control --skill ventrilo-browser-control --global --agent codex
+   ```
 
-完成！在 Claude Code、Antigravity、Codex 或 Cursor 中开启新对话，试试问它：
-
-> _"列出我打开的 Chrome 标签页，并总结我现在正在看的页面。"_
-
-_（可选：也可以直接在终端运行 `npx -y @ventrilo-ai/browser-control tabs`
-验证连接。）_
+[连接故障排查](SELF-HOSTING.md#troubleshooting-local-setup) ·
+[移除本地访问权限](SELF-HOSTING.md#removing-local-access)
 
 更新 CLI 后，运行 `npx -y @ventrilo-ai/browser-control@latest init` 并在
 `chrome://extensions` 中开关一次扩展（或重启 Chrome）即可启用新版宿主。
 
-如需离线本地 Monitor 与 OAuth Connected Apps（`http://127.0.0.1:47821`）：
+### 方式 1b：本地 MCP、Monitor 与回放
 
-```bash
-npx -y @ventrilo-ai/browser-control setup
-# 在 chrome://extensions（开发者模式）加载未打包目录 ~/.ventrilo/extension
-npx -y @ventrilo-ai/browser-control start
-npx -y @ventrilo-ai/browser-control pair
-```
+适用于和 Chrome 在同一台电脑上运行的桌面或终端 MCP 客户端。无需先运行
+`init`。网页端 Claude 和 ChatGPT 无法访问此地址。
 
-随后可通过 `npx -y @ventrilo-ai/browser-control mcp-stdio`（Windows 使用
-`npx.cmd`）或 `http://127.0.0.1:47821/mcp` 接入任意 MCP 客户端。
+1. 运行 `npx -y @ventrilo-ai/browser-control setup`，保存输出的配置。
+2. 运行 `npx -y @ventrilo-ai/browser-control start`，保持该终端开启。
+3. 在 `chrome://extensions`
+   中停用同一资料内的商店版，打开开发者模式，加载已解压的扩展程序
+   `~/.ventrilo/extension`。在 Mac 的文件夹选择框中按
+   **⌘⇧G**，粘贴输出的完整路径并回车。在 Windows 中直接粘贴路径。保留本地桥接宿主时，即使撤销 MCP 客户端的授权，CLI 仍可能直接操作浏览器。若页面提示输入访问密钥，请关闭该标签页，下一步会自动登录。
+4. 在另一个终端运行 `npx -y @ventrilo-ai/browser-control pair`。多资料时加
+   `--no-open`，在目标资料中打开仅 60 秒有效的一次性链接。在 Monitor 中点击
+   **Connect this browser** 并确认。
+5. 使用 `setup` 输出的 stdio 配置，或通过 HTTP 和 OAuth 连接
+   `http://127.0.0.1:47821/mcp`。在已配对的资料中批准授权。stdio 可能在客户端启动时请求授权。使用 Codex 时，运行
+   `codex mcp add ventrilo --url http://127.0.0.1:47821/mcp`，若提示 **Auth
+   required**，运行
+   `codex mcp login ventrilo`。
+6. 请 MCP 客户端列出浏览器和标签页，确认属于目标资料后，再在新标签页打开 example.com、读出页面标题
+   **Example Domain**
+   并关闭该标签页，在 Monitor 中查看回放。`status`
+   和 `tabs`
+   命令只检测方式 1a。重启服务后若列表为空，请等待浏览器重新连接再试。同一 Ventrilo 目录下的 stdio 客户端共享授权，撤销时会同时失效。参见[故障排查](SELF-HOSTING.md#troubleshooting-local-mcp)。
+
+更新本地 MCP 时，停止服务和 stdio 客户端，重新运行 `setup`，在
+`chrome://extensions`
+中点击扩展的**重新加载**按钮。仅重启 Chrome 可能仍会运行旧代码。更新配置后重新启动服务和客户端。
 
 ### 方式 2：Cloudflare 自托管远程 MCP（零 Firebase、零遥测）
 

@@ -75,6 +75,19 @@ export async function verifyFileAttachment(
         input.click();`,
     },
     {
+      activation: `const root = document.createElement('div').attachShadow({ mode: 'open' });
+        root.append(makeInput(), input);
+        input.showPicker();`,
+    },
+    {
+      activation: `const root = document.createElement('div').attachShadow({ mode: 'closed' });
+        const other = makeInput();
+        root.append(input, other);
+        input.click();
+        other.click();`,
+      error: /multiple different file inputs/u,
+    },
+    {
       activation: `const root = document.querySelector('div').attachShadow({ mode: 'open' });
         root.append(input);
         input.click();`,
@@ -127,24 +140,22 @@ export async function verifyFileAttachment(
       y: 30,
       file,
     });
+    const fileCounts = await tab.evaluate(() => {
+      const inputs: unknown = Reflect.get(window, 'fixtureInputs');
+      if (!Array.isArray(inputs))
+        throw new Error('The fixture did not expose its file inputs.');
+      return inputs.map((input: unknown) => {
+        if (!(input instanceof HTMLInputElement) || input.files === null)
+          throw new Error('The fixture did not retain its native file input.');
+        return input.files.length;
+      });
+    });
     if (error !== undefined) {
       assert.ok(attachment.failed, activation);
       const failure = z
         .object({ error: z.string(), input: z.literal('unknown') })
         .parse(attachment.value);
       assert.match(failure.error, error);
-      const fileCounts = await tab.evaluate(() => {
-        const inputs: unknown = Reflect.get(window, 'fixtureInputs');
-        if (!Array.isArray(inputs))
-          throw new Error('The fixture did not expose its file inputs.');
-        return inputs.map((input: unknown) => {
-          if (!(input instanceof HTMLInputElement) || input.files === null)
-            throw new Error(
-              'The fixture did not retain its native file input.',
-            );
-          return input.files.length;
-        });
-      });
       assert.ok(
         fileCounts.length > 0 && fileCounts.every((count) => count === 0),
         JSON.stringify({ activation, fileCounts }),
@@ -159,6 +170,10 @@ export async function verifyFileAttachment(
       attachment.failed,
       false,
       JSON.stringify({ activation, result: attachment.value }),
+    );
+    assert.ok(
+      fileCounts[0] === 1 && fileCounts.slice(1).every((count) => count === 0),
+      JSON.stringify({ activation, fileCounts }),
     );
     const { attached_file: receipt } = z
       .object({

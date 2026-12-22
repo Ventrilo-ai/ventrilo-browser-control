@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, type TestContext } from 'node:test';
 
 import { z } from 'zod';
 
@@ -55,7 +55,7 @@ void describe('CLI package build, setup, extension integrity, and installers', (
     await mkdir(fakeWorkerDir, { recursive: true });
     await writeFile(
       join(fakeWorkerDir, 'main.js'),
-      'export default { fetch() { return new Response("ok"); } };\n//# sourceMappingURL=main.js.map\n',
+      'export class AccountBridge {} export default { fetch() { console.info("worker diagnostic"); return new Response("ok"); } };\n//# sourceMappingURL=main.js.map\n',
       'utf8',
     );
     await writeFile(join(fakeWorkerDir, 'main.js.map'), 'private build path');
@@ -85,6 +85,45 @@ void describe('CLI package build, setup, extension integrity, and installers', (
       throw new Error('Shared CLI package fixture was not initialized.');
     }
     return sharedPkg;
+  }
+
+  void it(
+    'keeps Worker diagnostics off the MCP stdout stream',
+    checkWorkerDiagnostics,
+  );
+
+  async function checkWorkerDiagnostics(t: TestContext): Promise<void> {
+    const { root, pkgDir } = requireSharedPkg();
+    const homeDir = join(root, 'log-home');
+    await runSetup({ homeDir, packageRoot: pkgDir });
+    const info = t.mock.method(console, 'log', () => undefined);
+    const error = t.mock.method(console, 'error', () => undefined);
+    const server = await startLocalServer({
+      homeDir,
+      packageRoot: pkgDir,
+    }).catch((cause: unknown) => {
+      if (
+        cause instanceof Error &&
+        cause.message.startsWith('Port 47821 on 127.0.0.1 is already in use')
+      ) {
+        t.skip('A local Ventrilo server is already running');
+        return;
+      }
+      throw cause;
+    });
+    if (!server) return;
+    try {
+      const response = await server.miniflare.dispatchFetch(server.url);
+      assert.equal(await response.text(), 'ok');
+    } finally {
+      await server.stop();
+    }
+    assert.equal(info.mock.callCount(), 0);
+    assert.ok(
+      error.mock.calls.some(
+        ({ arguments: args }) => args[0] === 'worker diagnostic',
+      ),
+    );
   }
 
   void it('excludes source maps from the staged Worker and its manifest without changing the input', async () => {
@@ -151,6 +190,25 @@ void describe('CLI package build, setup, extension integrity, and installers', (
       const summary = formatSetupSummary(first);
       assert.match(summary, /@ventrilo-ai\/browser-control@1\.2\.3/u);
       assert.doesNotMatch(summary, /@latest/u);
+      assert.match(
+        summary,
+        /second terminal[\s\S]* pair[\s\S]*Connect this browser/u,
+      );
+      assert.match(summary, /list connected browsers/u);
+      assert.match(summary, /Click Reload/u);
+
+      const custom = formatSetupSummary({
+        ...first,
+        extensionDir: join(homeDir, 'other folder'),
+      });
+      const runner = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+      assert.ok(custom.includes(`${runner} -y ${first.packageSpec} start`));
+      assert.ok(custom.includes(`${runner} -y ${first.packageSpec} pair`));
+      assert.ok(
+        custom.includes(`--extension-dir '${join(homeDir, 'other folder')}'`),
+      );
+      assert.match(custom, /"mcp-stdio"[\s\S]*"--extension-dir"/u);
+      assert.doesNotMatch(summary, /--extension-dir/u);
 
       // Second setup preserves existing access key.
       const second = await runSetup({
@@ -540,6 +598,13 @@ void describe('CLI package build, setup, extension integrity, and installers', (
     assert.match(sh, /npx -y/u);
 
     const ps1 = await readFile('install.ps1', 'utf8');
+    const registry = z
+      .object({ packages: z.array(z.object({ version: z.string() })).min(1) })
+      .parse(JSON.parse(await readFile('server.json', 'utf8')));
+    const version = registry.packages[0]?.version;
+    assert.ok(version);
+    assert.ok(sh.includes('VENTRILO_VERSION:-' + version + '}'));
+    assert.ok(ps1.includes("else { '" + version + "' }"));
     assert.match(ps1, /npx\.cmd/u);
     assert.doesNotMatch(
       ps1,

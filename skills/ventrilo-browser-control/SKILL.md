@@ -2,7 +2,8 @@
 name: ventrilo-browser-control
 description:
   Control the user's logged-in Chrome tabs in the background (no debugger
-  banner, no focus theft) via the Ventrilo Browser Control CLI or Remote MCP.
+  banner, no focus theft) via the Ventrilo Browser Control CLI, local MCP or
+  remote MCP.
 ---
 
 # Ventrilo Browser Control
@@ -10,7 +11,10 @@ description:
 Use the user's real Chrome profile (logged-in sessions, background tabs, zero
 focus theft).
 
-## Local Zero-Auth CLI (Chrome Native Messaging — ~0 overhead)
+## Local CLI (Chrome Native Messaging)
+
+In Windows PowerShell, use `npx.cmd` for these commands. Check `tabs` before
+acting. Local CLI shares one bridge across profiles.
 
 ```bash
 npx -y @ventrilo-ai/browser-control tabs
@@ -30,13 +34,17 @@ Each input command (`click`, `write`, `scroll`, `press-key`, `run-steps`)
 returns a fresh `view` ID — pass the latest returned `view` ID to your next
 command, or batch consecutive actions into one `run-steps` call.
 
-For first use, run `npx -y @ventrilo-ai/browser-control init`. Have the user
-open the printed Local CLI URL in the intended Chrome profile with Ventrilo
-installed, click **Enable Local CLI** if prompted and approve Chrome’s
+For first use of the direct CLI, run `npx -y @ventrilo-ai/browser-control init`.
+Have the user open the printed Local CLI URL in the intended Chrome profile with
+Ventrilo installed, click **Enable Local CLI** if prompted and approve Chrome’s
 permission request. Verify with `tabs`. If the user pressed **Stop**, wait for
 them to choose **Resume Local CLI** before sending more commands.
 
-## Remote MCP (Any Web, Mobile, Desktop, or VPS Client)
+## MCP (local or remote)
+
+For local MCP, use the configured MCP tools. The shell commands above require a
+separate Native Messaging setup. Only clients running on the same machine can
+reach the loopback server.
 
 1. Check readiness with `browsers({})` / `tabs({ browser })` (no task required).
 2. Before reading or acting, call `connect` once, reuse `activity_id`, and share
@@ -44,7 +52,10 @@ them to choose **Resume Local CLI** before sending more commands.
 3. Use `see_page` (`mode="image"` default for layout/input; `mode="text"` for
    prose/links), batch short flows with `run_steps`, and close task-created tabs
    with `close_tabs` when done.
-4. **Safety boundary:** Never initiate, prepare, or submit financial transfers,
+4. On success call
+   `update_activity({ activity_id, status: "done", note: "<result>" })` so
+   Monitor records the outcome.
+5. **Safety boundary:** Never initiate, prepare, or submit financial transfers,
    crypto transfers, trades, bill pay, or checkouts — pause, leave useful tabs
    open, call
    `update_activity({ activity_id, status: "needs_help", note: "<what the user needs to do>" })`,

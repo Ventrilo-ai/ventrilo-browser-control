@@ -455,6 +455,10 @@ export async function startLocalServer(
     host: localHost,
     port: localPort,
     resourcePersistencePath: paths.dataDir,
+    // mcp-stdio can own this server. Reserve stdout for JSON-RPC frames.
+    handleStructuredLogs: ({ message }) => {
+      console.error(message);
+    },
     cf: false,
     telemetry: { enabled: false },
     unsafeLocalExplorer: false,

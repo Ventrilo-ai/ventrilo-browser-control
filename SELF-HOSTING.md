@@ -1,8 +1,9 @@
 # Self-Hosting Ventrilo Browser Control
 
 Run your own private remote MCP relay + Monitor on **Cloudflare Workers** (zero
-Ventrilo account, zero Firebase, zero analytics) — or run 100% locally on your
-own machine.
+Ventrilo account, zero Firebase, zero analytics) — or run the relay, Monitor and
+Replay locally. Your AI client and the websites you visit may still use external
+services.
 
 > [!NOTE] **Support boundary:** Self-hosting is officially structured around
 > **one blessed target: Cloudflare Workers** (`AccountBridge` SQLite Durable
@@ -94,15 +95,88 @@ the unpacked extension in `chrome://extensions`.
 
 ## Option B: Local Loopback Server (`http://127.0.0.1:47821`)
 
-If you want the full Monitor UI + OAuth 2.1 Connected Apps completely offline
-with zero Cloudflare account:
+Follow [1b. Local MCP](README.md#1b-local-mcp) for the complete setup. For
+direct terminal commands without a server, follow
+[1a. Local CLI](README.md#1a-local-cli).
+
+### Alternative installers
+
+These run only the `setup` step with a pinned npm release. Continue with the
+printed `start` and `pair` commands in separate terminals. Load the printed
+extension directory in Chrome before pairing.
 
 ```bash
-npx -y @ventrilo-ai/browser-control setup
-# Load unpacked ~/.ventrilo/extension in chrome://extensions
-npx -y @ventrilo-ai/browser-control start
-npx -y @ventrilo-ai/browser-control pair
+# macOS or Linux
+curl -fsSL https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.sh | bash
 ```
+
+```powershell
+# Windows PowerShell
+irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.ps1 | iex
+```
+
+### Troubleshooting local setup
+
+- **CLI disconnected.** Open Chrome in the intended profile. Check that the
+  extension is on in `chrome://extensions`. Visit
+  [Local CLI](https://mcp.ventrilo.ai/local-cli) and choose **Enable Local CLI**
+  or **Resume Local CLI** if prompted. If the site is unreachable, open
+  `chrome-extension://lmpoohfhlmpcnkhajlomnblkdaanncip/local-cli.html` directly
+  in that profile with the Store extension installed. If permission is granted
+  but the host is missing, repeat `init` as the same desktop user, restart
+  Chrome and try `tabs` again.
+- **CLI sees the wrong tabs.** Disable Local CLI in other profiles. `--no-open`
+  only lets you choose where to open the setup page. Run `tabs` to check which
+  profile is connected. On Linux, if using Chromium, launch it once before
+  `init` so the installer finds its profile directory. Repeat `init` if needed.
+- **PowerShell blocks npx.ps1.** Use `npx.cmd` instead of `npx`.
+- **Windows reports `write EOF` at startup.** One possible cause is a missing
+  runtime for the local MCP server. Check that the
+  [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+  for x64 is installed and retry `start`.
+
+### Troubleshooting local MCP
+
+- **Offline use.** Download the npm package and runtime first. The relay, OAuth,
+  Monitor and Replay run locally. An empty npm cache, remote AI provider or
+  external website may still require internet access.
+- **No browser listed.** Check [server health](http://127.0.0.1:47821/health),
+  then open [Monitor](http://127.0.0.1:47821/monitor/) in the paired Chrome
+  profile. Choose **Reconnect** if the extension is offline. If signed out, run
+  `pair` again. A successful sign-in alone does not connect the browser.
+- **No app listed.** Use the client's login command or request a tool. Approve
+  the connection in the paired profile. If approval times out or you cancel,
+  restart the client and use the new approval link.
+- **After restarting.** Keep `start` running for HTTP, multiple clients or
+  short-lived commands. A stdio client can start its own server and stops it on
+  exit. If the first browser list is empty, keep the client open and try again
+  after Chrome reconnects. This can take several seconds.
+- **Revoke access** in Monitor under **Settings → Access → Connected apps**.
+  Local clients supply their own names. The suffix distinguishes grants with the
+  same name and does not verify the app's identity. HTTP registrations have
+  separate grants. Clients using `mcp-stdio` with the same Ventrilo home share
+  one approval. Revoking it affects all of them.
+- **Capture fails after an update.** Even after restarting Chrome, the old
+  extension code can remain active. Go to `chrome://extensions`, click
+  **Reload** on Ventrilo and refresh the affected tabs. Retry the read once the
+  browser is online. This also applies to an “Invalid discriminator” error from
+  older builds.
+- **Changing versions.** Stop the server and stdio clients, rerun `setup`,
+  reload the unpacked extension and update the client configuration from the new
+  output. The CLI package and extension use different version numbers.
+
+### Removing local access
+
+To pause 1a, press **Stop** in the tab. Use
+[Local CLI](https://mcp.ventrilo.ai/local-cli) to resume or disable optional
+access in the Store extension. To disconnect a 1b client, revoke it in Monitor.
+
+For a full cleanup, save any wanted captures first. Stop the server and clients.
+`npx -y @ventrilo-ai/browser-control remove` clears **both local modes** in the
+selected home, including the native host, generated captures, keys, local server
+data and default unpacked extension files. Remove the unpacked entry in
+`chrome://extensions` and any MCP configuration or agent skill separately.
+Custom extension folders and exported images require separate cleanup.
 
 ### Security Notes for Loopback Mode
 

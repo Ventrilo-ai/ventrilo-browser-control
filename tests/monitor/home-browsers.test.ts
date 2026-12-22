@@ -25,6 +25,8 @@ import {
 
 async function loadMonitorUi() {
   return withMonitorTsxHooks(async () => {
+    const { connectionLabel } =
+      await import('../../extension/agents/connected-app-settings.tsx');
     const { ConnectionControl, Monitor } =
       await import('../../extension/agents/monitor.tsx');
     const {
@@ -39,6 +41,7 @@ async function loadMonitorUi() {
       shouldReadConnectedApps,
     } = await import('../../extension/agents/first-task.tsx');
     return {
+      connectionLabel,
       ConnectionControl,
       Monitor,
       beginConnectedAppsRead,
@@ -55,6 +58,7 @@ async function loadMonitorUi() {
 }
 
 const {
+  connectionLabel,
   ConnectionControl,
   Monitor,
   beginConnectedAppsRead,
@@ -614,6 +618,35 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
       }),
     );
     assert.equal(html, '');
+  });
+
+  void it('distinguishes unverified loopback grants without changing web app identity', () => {
+    const codex = {
+      ...connectedApp('127.0.0.1'),
+      name: 'Codex',
+      id: 'client_123456',
+    };
+    assert.equal(connectionLabel(codex), 'Codex (unverified) · #123456');
+    assert.notEqual(
+      connectionLabel(codex),
+      connectionLabel({ ...codex, id: 'client_654321' }),
+    );
+    assert.match(
+      connectionLabel({
+        ...codex,
+        redirectHost: 'localhost',
+        name: 'Ventrilo Local MCP (stdio)',
+      }),
+      /stdio.*unverified/u,
+    );
+    assert.equal(
+      connectionLabel({ ...codex, redirectHost: 'custom.example' }),
+      'custom.example',
+    );
+    assert.equal(
+      connectionLabel({ ...codex, redirectHost: 'chatgpt.com' }),
+      'ChatGPT',
+    );
   });
 
   void it('deduplicates active AI app names and stays fail-safe while connected apps are loading or unavailable', () => {

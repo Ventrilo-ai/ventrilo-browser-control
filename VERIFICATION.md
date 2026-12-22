@@ -26,8 +26,8 @@ Replace `X.Y.Z` below with the version being checked.
   **not** attest the code currently running on the hosted cloud relay at
   `https://mcp.ventrilo.ai`. If you require end-to-end cryptographic control
   over both the extension and the relay, run
-  [Local Zero-Auth Mode](README.md#mode-1-local-zero-auth-chrome-native-messaging--zero-open-tcp-ports)
-  or [Self-Host on Cloudflare](SELF-HOSTING.md).
+  [Local Zero-Auth Mode](README.md#1a-local-cli) or
+  [Self-Host on Cloudflare](SELF-HOSTING.md).
 
 ## Step 1: Verify the GitHub SLSA Build Provenance Attestation
 

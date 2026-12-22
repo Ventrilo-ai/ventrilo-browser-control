@@ -17,7 +17,9 @@ import {
 import {
   extensionVersionFile,
   localOrigin,
+  npxCommand,
   openExternalDirectory,
+  quoteShellPath,
   ownershipMarker,
   readPackagedExtensionManifest,
   readPackageMeta,
@@ -159,16 +161,30 @@ export async function runSetup(
 
 export function formatSetupSummary(result: SetupResult): string {
   const homeArgs = result.customHome === true ? ['--home', result.homeDir] : [];
+  const customExtension =
+    result.extensionDir !== resolveVentriloPaths(result.homeDir).extensionDir;
+  const extensionArgs = customExtension
+    ? ['--extension-dir', result.extensionDir]
+    : [];
+  const extensionFlag = customExtension
+    ? ` --extension-dir ${quoteShellPath(result.extensionDir)}`
+    : '';
   const homeFlag =
     result.customHome === true
-      ? ` --home ${JSON.stringify(result.homeDir)}`
+      ? ` --home ${quoteShellPath(result.homeDir)}`
       : '';
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
         ventrilo: {
-          command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-          args: ['-y', result.packageSpec, 'mcp-stdio', ...homeArgs],
+          command: npxCommand,
+          args: [
+            '-y',
+            result.packageSpec,
+            'mcp-stdio',
+            ...homeArgs,
+            ...extensionArgs,
+          ],
         },
       },
     },
@@ -183,12 +199,18 @@ export function formatSetupSummary(result: SetupResult): string {
     `  Local origin:  ${localOrigin}`,
     '',
     'Next steps:',
-    `  1. Open chrome://extensions, turn on Developer mode, and Load unpacked:`,
+    '  1. Start the local server and leave this terminal open.',
+    `     ${npxCommand} -y ${result.packageSpec} start${homeFlag}${extensionFlag}`,
+    '  2. In chrome://extensions, disable any other Ventrilo build in this profile.',
+    '     Turn on Developer mode, select Load unpacked and choose this folder.',
+    '     Already loaded this folder? Click Reload on the extension, even after restarting Chrome.',
     `     ${result.extensionDir}`,
-    `  2. Start the local server:`,
-    `     npx -y ${result.packageSpec} start${homeFlag}`,
-    `  3. Pair your Chrome profile (opens one-time 60s sign-in link):`,
-    `     npx -y ${result.packageSpec} pair${homeFlag}`,
+    '  3. In a second terminal, pair Chrome (one-time link valid for 60 seconds).',
+    `     ${npxCommand} -y ${result.packageSpec} pair${homeFlag}`,
+    '     For a different Chrome profile, add --no-open and open the link there.',
+    '  4. In Monitor, select Connect this browser and confirm on the next page.',
+    '  5. Configure a local MCP client below and approve its OAuth prompt.',
+    '     Ask the client to list connected browsers. CLI tabs and status use a separate bridge.',
     '',
     'Pinned MCP client config (Claude Desktop / Cursor / Windsurf / stdio hosts):',
     mcpSnippet,

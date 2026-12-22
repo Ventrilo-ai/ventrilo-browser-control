@@ -82,6 +82,7 @@ export {
   type AgentIdentity,
   agentHost,
   agentHostSchema,
+  isLoopbackHost,
   oauthAgentHost,
   refineAgentHost,
   type AgentHost,

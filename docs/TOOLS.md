@@ -13,8 +13,8 @@ links.
 
 For local coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) that prefer
 minimal context overhead (~100 tokens startup), use the zero-auth CLI and
-[`SKILL.md`](../SKILL.md) over Chrome Native Messaging instead of loading the
-full MCP tool catalog.
+[`SKILL.md`](../skills/ventrilo-browser-control/SKILL.md) over Chrome Native
+Messaging instead of loading the full MCP tool catalog.
 
 ---
 
@@ -36,6 +36,10 @@ full MCP tool catalog.
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |
 
+Keep the `activity_id` from `connect`. If your client supplies no conversation
+identity, `recover_activity` returns `activity-unavailable`. Use the saved ID
+with `get_activity` to check the task, including whether it was stopped.
+
 To check a worker across conversations, use
 `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
 top level still describes your task. Read the worker's status,
@@ -52,6 +56,11 @@ conversation identity or this option is unavailable.
 | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `see_page`  | Observe a tab (`mode="image"` default returns PNG + action `view`; `mode="text"` returns filtered top-document text with `max_chars`/`offset` windowing & heading outline) |
 | `find_text` | Find the next case-insensitive text match across top document and reachable iframes, reveal it, and return a fresh image                                                   |
+
+If a tool reports `page-capture-failed` with `input: "sent"`, the browser
+received the input. Check the result before repeating it. For example, scrolling
+through a large blank area can leave no usable image. Use `see_page` in text
+mode or `find_text` with a known phrase to locate content again.
 
 ## Navigation & Tab Management
 

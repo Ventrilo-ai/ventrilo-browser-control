@@ -11,7 +11,12 @@ import { runMcpStdio } from './mcp-stdio.ts';
 import { startNativeHost } from './native-host.ts';
 import { uninstallNativeHostManifests } from './native-messaging.ts';
 import { runPair } from './pair.ts';
-import { readPackageMeta, resolvePackageRoot } from './paths.ts';
+import {
+  npxCommand,
+  quoteShellPath,
+  readPackageMeta,
+  resolvePackageRoot,
+} from './paths.ts';
 import { runRemove } from './remove.ts';
 import { formatSetupSummary, runSetup } from './setup.ts';
 
@@ -340,7 +345,7 @@ async function run(): Promise<void> {
       const homeFlag =
         values.home === undefined
           ? ''
-          : ` --home ${JSON.stringify(values.home)}`;
+          : ` --home ${quoteShellPath(values.home)}`;
       console.log('Ventrilo local Native Messaging host installed.');
       console.log(`  Launcher:  ${result.launcherPath}`);
       console.log(`  IPC:       ${result.socketPath} (zero open TCP ports)`);
@@ -354,10 +359,10 @@ async function run(): Promise<void> {
         `  1. Enable Local CLI in Chrome: ${result.enableUrl}${result.opened ? ' (opened in browser)' : ''}`,
       );
       console.log(
-        `  2. Verify the connection:      npx @ventrilo-ai/browser-control tabs${homeFlag}`,
+        `  2. Verify the connection:      ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
       );
       console.log(
-        `  3. Capture a tab:              npx @ventrilo-ai/browser-control see <tab>${homeFlag}`,
+        `  3. Capture a tab:              ${npxCommand} -y @ventrilo-ai/browser-control see <tab>${homeFlag}`,
       );
       return;
     }

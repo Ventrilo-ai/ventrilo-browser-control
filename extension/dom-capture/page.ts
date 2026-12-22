@@ -3657,15 +3657,17 @@ export async function inspectDocument(
     } = { ready: 0, target: null, ambiguous: false, cause: undefined };
     function onInput(event: Event): void {
       const origin = event.composedPath()[0];
-      const relay = event instanceof SubmitEvent ? event : null;
+      const relay = event instanceof TouchEvent ? event : null;
       const connected = relay === null;
-      const input = relay === null ? origin : relay.submitter;
+      const input =
+        relay === null ? origin : relay.changedTouches.item(0)?.target;
       if (
         !(input instanceof Element) ||
         !isNativeFileInput(input) ||
         ofNode(input, 'ownerDocument') !== document ||
         ofNode(input, 'isConnected') !== connected ||
-        (!connected && origin !== hit)
+        (relay !== null &&
+          (origin !== hit || relay.changedTouches.length !== 1))
       ) {
         activation.cause = new Error(
           'Picker activation did not identify a native file input.',

@@ -28,6 +28,14 @@ import { z } from 'zod';
 
 const execFileAsync = promisify(execFile);
 
+export const npxCommand = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+
+/** Format a pasted path for PowerShell or a POSIX shell. MCP args stay raw. */
+export function quoteShellPath(path: string): string {
+  const escapeQuote = process.platform === 'win32' ? "''" : "'\\''";
+  return `'${path.replaceAll("'", escapeQuote)}'`;
+}
+
 export const localHost = '127.0.0.1';
 export const localPort = 47821;
 export const localOrigin = `http://${localHost}:${String(localPort)}`;

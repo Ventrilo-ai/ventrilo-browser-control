@@ -19,7 +19,7 @@
     {
       "registryType": "npm",
       "identifier": "@ventrilo-ai/browser-control",
-      "version": "1.0.5",
+      "version": "0.1.0",
       "transport": {
         "type": "stdio"
       },
