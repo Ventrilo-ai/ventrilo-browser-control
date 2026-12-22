@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { dragCrossesFrame } from '../../extension/dom-capture/drag.ts';
 import { compilePageFunctions, directMembers } from './page-functions.ts';
 
 void it('intersects the whole drag segment with clipped frames, even between moves', () => {
+  const compiled = compilePageFunctions(
+    ['dragCrossesFrame'],
+    new URL('../../extension/dom-capture/index.ts', import.meta.url),
+  );
+  function isCheck(
+    value: unknown,
+  ): value is (input: object, frame: object) => boolean {
+    return typeof value === 'function';
+  }
+  const dragCrossesFrame: unknown = runInNewContext(
+    compiled + '\ndragCrossesFrame',
+  );
+  if (!isCheck(dragCrossesFrame)) throw new Error('Missing drag constraint.');
   const input = { view: 'view', x: 1, y: 1, to_x: 21, to_y: 21 };
   const frame = {
     rect: { x: 2, y: 2, width: 0.2, height: 6 },
