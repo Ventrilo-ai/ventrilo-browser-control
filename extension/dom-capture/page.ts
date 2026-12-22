@@ -4781,12 +4781,53 @@ export async function inspectDocument(
         pictured.get(node)?.some((rect) => containsPoint(rect, px, py)) === true
       );
     }
+    // Hit testing can round to a neighbouring subpixel. Only accept that
+    // interior hit when the exact captured node's clipped box is unchanged.
+    function unchangedEdge(hit: Element, px: number, py: number): boolean {
+      const rects = pictured.get(hit);
+      if (rects === undefined) return false;
+      const current = visibleReferenceRects(hit);
+      return rects.some(
+        (rect) =>
+          px > rect.x - 1 &&
+          px < rect.x + rect.width + 1 &&
+          py > rect.y - 1 &&
+          py < rect.y + rect.height + 1 &&
+          current.some(
+            (box) =>
+              box.x === rect.x &&
+              box.y === rect.y &&
+              box.width === rect.width &&
+              box.height === rect.height,
+          ),
+      );
+    }
+    // On press an editor may enable pointer events on the handle's
+    // containing surface. Bind those exact non-interactive ancestors now.
+    const surfaces = new Set<Element>();
+    function passive(node: Element): boolean {
+      return (
+        !isTopLayer(node) &&
+        !matchesSelector(
+          node,
+          'html,body,dialog,[role="dialog"],[role="alertdialog"]',
+        ) &&
+        elementKind(node, styleOf(node)) === null
+      );
+    }
+    for (let node = parentOf(source); node !== null; node = parentOf(node)) {
+      if (pictured.has(node) && passive(node)) surfaces.add(node);
+    }
     const path = Array.from({ length: steps + 1 }, (_, index) => {
       withinBudget();
       const px = index === steps ? toX : x + ((toX - x) * index) / steps;
       const py = index === steps ? toY : y + ((toY - y) * index) / steps;
       const hit = interactionTarget(px, py);
-      if (hit instanceof HTMLIFrameElement || !picturedAt(hit, px, py))
+      if (
+        hit instanceof HTMLIFrameElement ||
+        (!picturedAt(hit, px, py) &&
+          (index === 0 || index === steps || !unchangedEdge(hit, px, py)))
+      )
         throw new StaleSourceReferenceError(
           'The drag path is no longer pictured. See the page again.',
         );
@@ -4823,6 +4864,16 @@ export async function inspectDocument(
         ofNode(source, 'ownerDocument') === document
       );
     }
+    function trackingSurface(hit: Element, px: number, py: number): boolean {
+      if (!surfaces.has(hit)) return false;
+      resetMeasurements();
+      return (
+        isComposedAncestor(hit, source) &&
+        passive(hit) &&
+        picturedAt(hit, px, py) &&
+        visibleReferenceRects(hit).some((rect) => containsPoint(rect, px, py))
+      );
+    }
     function recipient(point: (typeof path)[number], down = false): Element {
       requireCurrentCaptureBuild();
       resolveStyle();
@@ -4842,7 +4893,10 @@ export async function inspectDocument(
         );
       if (
         hit instanceof HTMLIFrameElement ||
-        (hit !== source && hit !== point.hit && hit !== point.under)
+        (hit !== source &&
+          hit !== point.hit &&
+          hit !== point.under &&
+          !trackingSurface(hit, point.x, point.y))
       )
         throw new Error(
           'The drag path changed during input. Inspect the page before continuing.',

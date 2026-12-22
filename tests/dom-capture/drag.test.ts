@@ -54,6 +54,15 @@ function fixture(
   options: {
     readonly cancelDown?: boolean;
     readonly follow?: boolean;
+    readonly roundedSource?: boolean;
+    readonly edge?: 'unchanged' | 'moved' | 'far';
+    readonly surface?:
+      | 'ancestor'
+      | 'reparented'
+      | 'control'
+      | 'modal'
+      | 'sibling'
+      | 'unpictured';
     readonly change?:
       | 'overlay'
       | 'hidden'
@@ -75,6 +84,9 @@ function fixture(
   const source = { name: 'handle', isConnected: true, ownerDocument: document };
   const board = { name: 'board' };
   const overlay = { name: 'overlay' };
+  const surface = { name: 'surface' };
+  const edge = { name: 'edge' };
+  const edgeBox = { x: 14, y: 20, width: 2, height: 8 };
   const location = { href: 'https://example.test/' };
   const window = new EventTarget();
   Object.defineProperty(window, 'top', { value: window });
@@ -83,12 +95,17 @@ function fixture(
   let changed = false;
   let retired = false;
   const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const handleBox = { ...rect, x: options.roundedSource ? 6.2 : 5, width: 10 };
   const capture = {
     width: 100,
     height: 100,
     nodes: [
-      { node: source, descriptor: { rects: [{ ...rect, x: 5, width: 10 }] } },
+      { node: source, descriptor: { rects: [handleBox] } },
       { node: board, descriptor: { rects: [rect] } },
+      { node: edge, descriptor: { rects: [edgeBox] } },
+      ...(options.surface === 'unpictured'
+        ? []
+        : [{ node: surface, descriptor: { rects: [rect] } }]),
     ],
   };
   class GestureEvent {
@@ -113,10 +130,28 @@ function fixture(
     targetAtPoint: () => ({ frame: false }),
     interactionTarget: (x: number) => {
       if (options.change === 'frame' && x === 18) return frame;
-      if (changed) return overlay;
+      if (options.edge && x > 12 && x < 14) return edge;
+      if (changed) return options.surface ? surface : overlay;
       return Math.abs(x - center) < 5 ? source : board;
     },
     composedElementsFromPoint: () => [source, board],
+    parentOf: (node: object) =>
+      node === source && options.surface && options.surface !== 'sibling'
+        ? surface
+        : null,
+    styleOf: () => ({}),
+    elementKind: () =>
+      options.surface === 'control' && changed ? 'control' : null,
+    matchesSelector: () => false,
+    isTopLayer: () => options.surface === 'modal' && changed,
+    resetMeasurements: () => undefined,
+    isComposedAncestor: () => options.surface !== 'reparented',
+    visibleReferenceRects: (node: object) =>
+      node === source
+        ? [handleBox]
+        : node === edge
+          ? [{ ...edgeBox, x: options.edge === 'moved' ? 13.9 : 14 }]
+          : [rect],
     inputState: state,
     consumeInputCapture: () => undefined,
     requireEnabled: () => undefined,
@@ -138,7 +173,7 @@ function fixture(
       yield: () => {
         center = pending;
         if (events.some((event) => event.type === 'pointermove')) {
-          if (options.change === 'overlay') changed = true;
+          if (options.change === 'overlay' || options.surface) changed = true;
           if (options.change === 'navigation') location.href += 'new';
           if (options.change === 'hidden')
             window.dispatchEvent(new Event('pagehide'));
@@ -262,4 +297,42 @@ void it('never starts or releases mouse tracking if pointerdown replaced the tar
     fx.events.map((event) => event.type),
     ['pointerdown', 'pointercancel'],
   );
+});
+
+void it('admits an unchanged subpixel interior hit only with matching captured geometry', async () => {
+  const fx = fixture({ edge: 'unchanged' });
+  await fx.run({ toX: 21 });
+  assert.ok(fx.events.some((event) => event.target === 'edge'));
+  for (const edge of ['moved', 'far'] as const) {
+    const rejected = fixture({ edge });
+    await assert.rejects(rejected.run({ toX: edge === 'moved' ? 21 : 18.5 }));
+    assert.equal(rejected.state.invoked, false);
+  }
+});
+void it('follows a pictured passive ancestor when it starts tracking a held handle', async () => {
+  const fx = fixture({ surface: 'ancestor' });
+  await fx.run();
+  assert.equal(fx.events.at(-1)?.target, 'surface');
+  assert.equal(fx.events.at(-1)?.type, 'mouseup');
+});
+void it('refuses unrelated, reparented, unpictured or newly interactive drag layers', async () => {
+  for (const surface of [
+    'sibling',
+    'reparented',
+    'unpictured',
+    'control',
+    'modal',
+  ] as const) {
+    const fx = fixture({ surface });
+    await assert.rejects(fx.run());
+    assert.equal(fx.events.at(-2)?.type, 'pointercancel');
+    assert.ok(fx.events.every((event) => event.target !== 'surface'));
+  }
+});
+
+void it('allows the held source to move past a subpixel edge in its original box', async () => {
+  const fx = fixture({ roundedSource: true, follow: true });
+  await fx.run({ toX: 2, toY: 24 });
+  assert.equal(fx.events.at(-1)?.clientX, 2);
+  assert.ok(fx.events.every((event) => event.target === 'handle'));
 });
