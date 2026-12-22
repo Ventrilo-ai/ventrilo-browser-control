@@ -17,6 +17,7 @@ import {
 } from './usage.ts';
 import type { ActivityTrackingResult } from './contracts.ts';
 export { setupUsage, recordAccountUsage } from './usage.ts';
+import { deliverEventWebhooks, verifyEventWebhook } from './event-webhooks.ts';
 import {
   FileRelay,
   assertFileReceipt,
@@ -50,6 +51,12 @@ import {
   type TrackingRequest,
   trackingRequestSchema,
   trackingResultSchema,
+  mcpEventRequestSchema,
+  mcpEventSubscribeResultSchema,
+  mcpEventPollResultSchema,
+  type McpEventPollResult,
+  type McpEventRequest,
+  type McpEventSubscribeResult,
   activityControlSchema,
   type ActivityControl,
   chatKeySchema,
@@ -978,6 +985,59 @@ export async function listBrowsers(
   return browserDiscoverySchema.parse(await response.json());
 }
 
+const appOwnerHeader = 'X-Ventrilo-App-Owner';
+const originHeader = 'X-Ventrilo-Origin';
+
+export async function requestMcpEvents(
+  namespace: DurableObjectNamespace,
+  userId: string,
+  input: Extract<McpEventRequest, { kind: 'subscribe' }>,
+  ownOrigin?: string,
+): Promise<McpEventSubscribeResult>;
+export async function requestMcpEvents(
+  namespace: DurableObjectNamespace,
+  userId: string,
+  input: Extract<McpEventRequest, { kind: 'unsubscribe' }>,
+  ownOrigin?: string,
+): Promise<Record<string, never>>;
+export async function requestMcpEvents(
+  namespace: DurableObjectNamespace,
+  userId: string,
+  input: Extract<McpEventRequest, { kind: 'poll' }>,
+  ownOrigin?: string,
+): Promise<McpEventPollResult>;
+export async function requestMcpEvents(
+  namespace: DurableObjectNamespace,
+  userId: string,
+  input: McpEventRequest,
+  ownOrigin?: string,
+): Promise<
+  McpEventSubscribeResult | McpEventPollResult | Record<string, never>
+> {
+  const response = await namespace
+    .getByName(userId)
+    .fetch('https://browser/mcp-events', {
+      method: 'POST',
+      headers: {
+        'X-Ventrilo-Owner': userId,
+        'Content-Type': 'application/json',
+        ...(ownOrigin === undefined ? {} : { [originHeader]: ownOrigin }),
+      },
+      body: JSON.stringify(mcpEventRequestSchema.parse(input)),
+    });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(
+      detail.trim() === '' ? 'MCP events request failed.' : detail,
+    );
+  }
+  const value: unknown = await response.json();
+  if (input.kind === 'subscribe')
+    return mcpEventSubscribeResultSchema.parse(value);
+  if (input.kind === 'poll') return mcpEventPollResultSchema.parse(value);
+  return z.strictObject({}).parse(value);
+}
+
 /** Account-owned correlation RPC; timeout never retries or authorizes work. */
 export async function trackSession(
   namespace: DurableObjectNamespace,
@@ -997,6 +1057,9 @@ export async function trackSession(
         ...(optOut ? { DNT: '1' } : {}),
         ...(includeActivityUsage && !optOut
           ? { [activityUsageKeyHeader]: '1' }
+          : {}),
+        ...(app !== undefined
+          ? { [appOwnerHeader]: app.app_connection_key }
           : {}),
         ...(app !== undefined && !optOut
           ? { [appUsageHeader]: encodeURIComponent(JSON.stringify(app)) }
@@ -1860,6 +1923,60 @@ export class AccountBridge {
     return this.#revocationsTableReady;
   }
 
+  async #handleMcpEvents(
+    request: Request,
+    store: MonitorStore,
+  ): Promise<Response> {
+    let input: McpEventRequest;
+    try {
+      input = mcpEventRequestSchema.parse(
+        await readMonitorBody(request, 16384),
+      );
+    } catch {
+      return new Response('Invalid MCP events request.', { status: 400 });
+    }
+    const ownOrigin = request.headers.get(originHeader) ?? undefined;
+    if (input.kind === 'subscribe') {
+      try {
+        await verifyEventWebhook(input.url, input.secret, input.id, ownOrigin);
+      } catch (cause) {
+        console.error(
+          new Error('MCP Event webhook verification failed.', { cause }),
+        );
+        return new Response('Webhook verification failed.', { status: 400 });
+      }
+      if (
+        this.#monitor !== store ||
+        this.#state.storage.kv.get(accountDeletionKey) !== undefined
+      )
+        return new Response('Account monitor state changed.', { status: 409 });
+      return this.#runMcpEventStore(() => {
+        const subscribed = store.subscribeEvent(input);
+        this.#changed();
+        return Response.json(subscribed);
+      });
+    }
+    if (input.kind === 'unsubscribe') {
+      store.unsubscribeEvent(input.id, input.owner_app);
+      this.#changed();
+      return Response.json({});
+    }
+    return this.#runMcpEventStore(() => Response.json(store.pollEvents(input)));
+  }
+
+  #runMcpEventStore(run: () => Response): Response {
+    try {
+      return run();
+    } catch (cause) {
+      if (cause instanceof PublicMonitorError)
+        return new Response(
+          sanitizePublicErrorMessage(cause, 'MCP events request failed.'),
+          { status: 400 },
+        );
+      throw cause;
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const hostedMonitor = url.pathname.startsWith(
@@ -2566,6 +2683,16 @@ export class AccountBridge {
         },
         () =>
           this.#state.storage.kv.get<string>(appConnectionsRevisionKey) ?? null,
+        (emitted) => {
+          if (emitted !== null && emitted.subscriptions.length > 0)
+            this.#state.waitUntil(
+              deliverEventWebhooks(
+                emitted.occurrence,
+                emitted.subscriptions,
+                request.headers.get('Origin') ?? undefined,
+              ),
+            );
+        },
       );
       if (request.method === 'POST' && this.#monitor === store) this.#changed();
       return response;
@@ -2777,12 +2904,19 @@ export class AccountBridge {
         control,
       });
     }
+    if (path === '/mcp-events' && request.method === 'POST')
+      return this.#handleMcpEvents(request, store);
     if (path === '/tracking' && request.method === 'POST') {
       if (optOut) this.#usage.setEnabled(false);
       const input = trackingRequestSchema.parse(
         await readMonitorBody(request, 16384),
       );
       const epoch = store.tasksEpoch();
+      const rawAppOwner = request.headers.get(appOwnerHeader);
+      const appOwner =
+        rawAppOwner !== null && rawAppOwner.length <= 128
+          ? rawAppOwner
+          : undefined;
       const { analyticsRoot, ...binding } = store.track(
         input,
         (completed) => {
@@ -2795,6 +2929,7 @@ export class AccountBridge {
         !optOut && this.#usage.enabled()
           ? readAppUsage(request.headers.get(appUsageHeader))
           : undefined,
+        appOwner,
       );
       const result = trackingResultSchema.parse(binding);
       if (

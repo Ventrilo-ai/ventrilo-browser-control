@@ -584,6 +584,264 @@ export const browserUninstallPageHeaders: HeadersInit = {
   'Referrer-Policy': 'same-origin',
 };
 
+const localCliHostedStyle = `body.local-cli-hosted{
+  margin:0;
+  min-block-size:100dvh;
+  font:400 var(--text-base)/1.5 Inter,var(--font-ui);
+  color:#0f172a;
+  background:#ffffff;
+  color-scheme:light;
+  -webkit-font-smoothing:antialiased;
+}
+body.local-cli-hosted *,body.local-cli-hosted *::before,body.local-cli-hosted *::after{box-sizing:border-box}
+.lc-shell{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-block-size:100dvh;background:#ffffff}
+.lc-showcase{position:relative;overflow:hidden;min-inline-size:0;background:#eef0ff;border-inline-end:1px solid rgba(15,23,42,.06)}
+.lc-backdrop{
+  position:absolute;
+  inset:0;
+  background:
+    linear-gradient(155deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.16) 50%,rgba(245,243,255,.42) 100%),
+    url(/assets/hero-bg.jpg) center/cover no-repeat;
+}
+.lc-mockup{
+  position:relative;
+  z-index:1;
+  block-size:100%;
+  min-block-size:640px;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  padding-block:clamp(24px,4vh,56px);
+  padding-inline-start:clamp(28px,4vw,56px);
+  user-select:none;
+  pointer-events:none;
+}
+.lc-monitor{
+  inline-size:max(880px,132%);
+  background:#ffffff;
+  border:1px solid rgba(15,23,42,.08);
+  border-radius:14px;
+  box-shadow:0 24px 56px -8px rgba(49,46,129,.22);
+  overflow:hidden;
+}
+.lc-monitor-bar{display:flex;align-items:center;justify-content:space-between;padding:12px 20px;background:#ffffff;border-block-end:1px solid #f1f5f9}
+.lc-monitor-logo{display:block;inline-size:86px;block-size:16px;background:#0f172a;forced-color-adjust:none;mask:url(/assets/wordmark.svg) no-repeat left center/contain}
+.lc-monitor-meta{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:500;color:#475569;white-space:nowrap}
+.lc-online-dot{inline-size:6px;block-size:6px;border-radius:50%;background:#22c55e}
+.lc-monitor-body{padding:14px 16px 20px;display:flex;flex-direction:column;gap:11px;max-inline-size:732px}
+.lc-player{position:relative;aspect-ratio:16/9;border-radius:11px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a}
+.lc-player img{display:block;inline-size:100%;block-size:100%;object-fit:cover;object-position:top center}
+.lc-player-fade{position:absolute;inset-inline:0;inset-block-end:0;block-size:52%;background:linear-gradient(180deg,rgba(15,23,42,0) 0%,rgba(15,23,42,.72) 56%,rgba(15,23,42,.96) 100%)}
+.lc-subtitle{position:absolute;inset-inline:28px;inset-block-end:50px;max-inline-size:500px;padding:6px 10px;border-radius:6px;background:rgba(15,23,42,.92);color:#fff;font-size:12px;font-weight:500;line-height:1.45;border:1px solid rgba(255,255,255,.08)}
+.lc-player-controls{position:absolute;inset-inline:12px;inset-block-end:10px;display:flex;flex-direction:column;gap:7px}
+.lc-progress{position:relative;block-size:10px;display:flex;align-items:center}
+.lc-progress-played{inline-size:100%;block-size:3px;border-radius:999px;background:#7c3aed}
+.lc-progress-ticks{position:absolute;inset-inline:12%;inset-block-start:3.5px;display:flex;justify-content:space-between}
+.lc-progress-ticks i{display:block;inline-size:2px;block-size:3px;background:rgba(15,23,42,.65)}
+.lc-playhead{position:absolute;inset-inline-end:0;inline-size:10px;block-size:10px;border-radius:50%;background:#a78bfa;box-shadow:0 0 0 2px rgba(124,58,237,.45)}
+.lc-controls-row{display:flex;align-items:center;gap:12px;font-size:10.5px;font-weight:500;color:#94a3b8;white-space:nowrap}
+.lc-pause-icon{display:inline-flex;gap:3px;padding-inline:4px}
+.lc-pause-icon i{display:block;inline-size:3px;block-size:11px;border-radius:1px;background:#fff}
+.lc-live-tag{display:inline-flex;align-items:center;gap:5px;color:#fff;font-size:9.5px}
+.lc-live-dot{display:inline-block;inline-size:6px;block-size:6px;border-radius:50%;background:#7c3aed}
+.lc-chapter-pill{padding:3px 9px;border-radius:999px;background:rgba(15,23,42,.68);color:#cbd5e1;font-size:10px;border:1px solid rgba(148,163,184,.18)}
+.lc-task-head{display:flex;flex-direction:column;gap:10px;padding-inline:2px}
+.lc-task-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;max-inline-size:620px}
+.lc-task-title{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#0f172a}
+.lc-task-title svg{inline-size:16px;block-size:16px;color:#64748b;flex:none}
+.lc-stop-pill{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;background:#0f172a;color:#fff;font-size:10.5px;font-weight:600;white-space:nowrap}
+.lc-stop-pill svg{inline-size:12px;block-size:12px}
+.lc-identity-row{display:flex;align-items:center;gap:20px}
+.lc-identity-item{display:inline-flex;align-items:center;gap:8px}
+.lc-identity-item>div{display:flex;flex-direction:column}
+.lc-identity-item strong{font-size:10.5px;font-weight:600;color:#0f172a;line-height:1.3}
+.lc-identity-item span{font-size:9px;color:#64748b;line-height:1.3}
+.lc-avatar-agent,.lc-avatar-profile{position:relative;display:inline-grid;place-items:center;inline-size:24px;block-size:24px;border-radius:50%;flex:none}
+.lc-avatar-agent{background:#f1f5f9;color:#0f172a;border:1px solid #e2e8f0}
+.lc-avatar-agent svg{inline-size:14px;block-size:14px}
+.lc-avatar-profile{background:#ede9fe;color:#6d28d9;font-size:11px;font-weight:600}
+.lc-avatar-profile i{position:absolute;inset-inline-end:-1px;inset-block-end:-1px;inline-size:7px;block-size:7px;border-radius:50%;background:#22c55e;border:1.5px solid #ffffff}
+.lc-stats-row{display:flex;align-items:center;gap:32px;padding-block-start:8px;border-block-start:1px solid #f1f5f9;max-inline-size:320px}
+.lc-stats-row>div{display:flex;flex-direction:column;gap:4px}
+.lc-stats-row span{font-size:9.5px;color:#64748b}
+.lc-stats-row b{font-size:10.5px;font-weight:600;color:#0f172a}
+.lc-stat-live{display:inline-flex;align-items:center;gap:5px;font-style:normal;font-size:9.5px;font-weight:600;color:#6d28d9;background:#f3e8ff;padding:2px 8px;border-radius:999px}
+.lc-stat-live i{inline-size:5px;block-size:5px;border-radius:50%;background:#7c3aed}
+.lc-activity{
+  position:relative;
+  margin-block-start:-118px;
+  margin-inline-start:clamp(196px,22vw,310px);
+  inline-size:min(312px,calc(100% - 48px));
+  background:#ffffff;
+  border:1px solid rgba(15,23,42,.08);
+  border-radius:13px;
+  box-shadow:0 20px 44px -6px rgba(15,23,42,.18);
+  overflow:hidden;
+}
+.lc-activity-head{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-block-end:1.5px solid #7c3aed;font-size:11.5px}
+.lc-activity-title{display:inline-flex;align-items:center;gap:7px;font-weight:600;color:#0f172a}
+.lc-activity-title svg{inline-size:14px;block-size:14px;color:#475569}
+.lc-activity-count{font-size:10.5px;color:#64748b}
+.lc-activity-list{display:flex;flex-direction:column;gap:4px;padding:8px}
+.lc-step{display:flex;align-items:center;gap:10px;padding:6px;border-radius:9px}
+.lc-step-active{background:#f5f3ff}
+.lc-thumb{inline-size:58px;block-size:42px;border-radius:7px;overflow:hidden;border:1px solid #e2e8f0;flex:none;background:#f8fafc}
+.lc-step-active .lc-thumb{border-color:#c4b5fd}
+.lc-thumb img{display:block;inline-size:100%;block-size:100%;object-fit:cover}
+.lc-thumb-1 img{object-position:left center}
+.lc-thumb-2 img{object-position:center 20%}
+.lc-thumb-3 img{object-position:right center}
+.lc-step-text{min-inline-size:0;display:flex;flex-direction:column;gap:3px}
+.lc-step-text b{font-size:11px;font-weight:500;color:#0f172a;line-height:1.2}
+.lc-step-active .lc-step-text b{color:#7c3aed}
+.lc-time-pill{align-self:flex-start;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:500;background:#f1f5f9;color:#64748b}
+.lc-step-active .lc-time-pill{background:#ede9fe;color:#6d28d9}
+.lc-domain{display:inline-flex;align-items:center;gap:5px;font-size:9.5px;color:#64748b}
+.lc-domain i{display:inline-block;inline-size:7px;block-size:7px;border-radius:50%;background:#f43f5e}
+.lc-main{
+  position:relative;
+  min-inline-size:0;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding-block:clamp(32px,5vh,56px);
+  padding-inline:clamp(24px,4.5vw,56px);
+  background:linear-gradient(180deg,#ffffff 0%,#ffffff 68%,#f5f3ff 100%);
+}
+.lc-content{inline-size:min(100%,400px);min-inline-size:0;display:flex;flex-direction:column;gap:24px}
+.lc-header{display:flex;flex-direction:column;gap:10px}
+.lc-brand{display:block;inline-size:126px;block-size:23px;margin-block-end:2px;background:#0f172a;forced-color-adjust:none;mask:url(/assets/wordmark.svg) no-repeat left center/contain}
+.lc-header h1{margin:0;font-size:clamp(28px,2.8vw,32px);font-weight:500;line-height:1.2;letter-spacing:-.02em;color:#0f172a}
+.lc-lead{margin:0;font-size:15px;line-height:1.5;color:#64748b}
+.lc-features{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.lc-features li{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.4;color:#334155}
+.lc-feature-icon{display:inline-grid;place-items:center;inline-size:18px;block-size:18px;color:#7c3aed;flex:none}
+.lc-feature-icon svg{inline-size:16px;block-size:16px}
+.lc-panel{display:flex;flex-direction:column}
+.lc-checking,.lc-panel-copy,.lc-summary,.lc-noscript{margin:0 0 16px;font-size:14px;line-height:1.5;color:#475569}
+.lc-checking:last-child,.lc-noscript{margin-block-end:0}
+body.local-cli-hosted .cli-status{margin:0 0 8px}
+body.local-cli-hosted .cli-badge{background:#f1f5f9;color:#334155;font-size:12.5px;padding:3px 10px}
+body.local-cli-hosted .cli-badge[data-tone="on"]{background:#ecfdf5;color:#047857}
+body.local-cli-hosted .cli-badge[data-tone="warn"]{background:#fffbeb;color:#b45309}
+body.local-cli-hosted .lc-actions{display:grid;gap:10px;margin:0}
+body.local-cli-hosted button,body.local-cli-hosted a.button{
+  font:500 15px/1.4 Inter,var(--font-ui);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  inline-size:100%;
+  min-block-size:48px;
+  padding:10px 16px;
+  border-radius:8px;
+  border:1px solid transparent;
+  background:#7c3aed;
+  color:#ffffff;
+  text-decoration:none;
+  cursor:pointer;
+  transition:background-color .15s,border-color .15s,color .15s;
+}
+body.local-cli-hosted button:hover:not(:disabled),body.local-cli-hosted a.button:hover{background:#6d28d9}
+body.local-cli-hosted button.secondary,body.local-cli-hosted a.button.secondary{background:#ffffff;color:#334155;border-color:#e2e8f0;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+body.local-cli-hosted button.secondary:hover:not(:disabled),body.local-cli-hosted a.button.secondary:hover{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+body.local-cli-hosted button:disabled{opacity:.6;cursor:default}
+body.local-cli-hosted button[hidden]{display:none}
+body.local-cli-hosted button:focus-visible,body.local-cli-hosted a:focus-visible{outline:2px solid #7c3aed;outline-offset:2px}
+body.local-cli-hosted .cli-cmd-wrap{margin-block-start:20px;padding-block-start:16px;border-block-start:1px solid #e2e8f0}
+body.local-cli-hosted .cli-cmd-wrap h2{font-size:12.5px;font-weight:500;color:#64748b;margin:0 0 8px}
+body.local-cli-hosted .copy{display:flex;align-items:center;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 6px 6px 12px;margin:0}
+body.local-cli-hosted .copy code{flex:1;min-inline-size:0;font:12.5px/1.5 var(--font-code);color:#0f172a;background:none;padding:0;overflow-wrap:anywhere}
+body.local-cli-hosted .copy-wrap button{inline-size:auto;min-inline-size:56px;min-block-size:34px;padding:6px 12px;font-size:13px}
+body.local-cli-hosted .copy-tip{background:#0f172a;color:#ffffff}
+body.local-cli-hosted .cli-feedback{color:#334155}
+body.local-cli-hosted .cli-error{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+body.local-cli-hosted .cli-error:empty{border-color:transparent}
+.lc-panel-copy code{font:12px/1.4 var(--font-code);padding:1px 5px;border-radius:4px;background:#f1f5f9;color:#0f172a}
+.lc-footer{font-size:12px;line-height:1.5;color:#64748b}
+.lc-footer a{color:#7c3aed;text-decoration:underline;text-underline-offset:2px}
+.lc-footer a:hover{color:#5b21b6}
+@media (max-width:960px){
+  .lc-shell{grid-template-columns:minmax(0,1fr)}
+  .lc-showcase{display:none}
+  .lc-main{justify-content:flex-start;padding-block:40px 56px}
+}
+@media (prefers-reduced-motion:reduce){
+  body.local-cli-hosted button,body.local-cli-hosted a.button{transition:none}
+}`;
+
+const localCliPageStyles =
+  `${tokens}\n${interFonts}\n${localCliCss}\n${localCliHostedStyle}`.replace(
+    /<\/style/giu,
+    (match) => `<\\/${match.slice(2)}`,
+  );
+
+const localCliPreload = [
+  '<link rel="preload" href="/assets/hero-bg.jpg" as="image">',
+  '<link rel="preload" href="/assets/local-cli-monitor-preview.jpg" as="image">',
+  '<link rel="preload" href="/assets/wordmark.svg" as="image">',
+  ...['Regular', 'Medium', 'SemiBold'].map(
+    (weight) =>
+      `<link rel="preload" href="/assets/Inter-${weight}.woff2" as="font" type="font/woff2" crossorigin>`,
+  ),
+].join('');
+
+// Decorative Monitor preview matching the dark onboarding design; strictly non-interactive.
+const localCliShowcase = `<aside class="lc-showcase" aria-hidden="true">
+<div class="lc-backdrop"></div>
+<div class="lc-mockup">
+<div class="lc-monitor">
+<div class="lc-monitor-bar">
+<span class="lc-monitor-logo"></span>
+<div class="lc-monitor-meta"><span class="lc-online-dot"></span><span>2 of 3 browsers online</span></div>
+</div>
+<div class="lc-monitor-body">
+<div class="lc-player">
+<img src="/assets/local-cli-monitor-preview.jpg" alt="" width="960" height="495" decoding="async">
+<div class="lc-player-fade"></div>
+<div class="lc-subtitle">On airbnb.com/rooms/7284… reading the Oceanfront Private Beach Access listing in Santa Barbara: $8,218 a night, sleeps 12</div>
+<div class="lc-player-controls">
+<div class="lc-progress"><span class="lc-progress-played"></span><span class="lc-progress-ticks"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="lc-playhead"></span></div>
+<div class="lc-controls-row">
+<span class="lc-pause-icon"><i></i><i></i></span>
+<span class="lc-live-tag"><i class="lc-live-dot"></i>Live</span>
+<span class="lc-runtime">Running 4:15 &middot; 1:45:17 PM</span>
+<span class="lc-chapter-pill">Looking at page &#8250;</span>
+</div>
+</div>
+</div>
+<div class="lc-task-head">
+<div class="lc-task-title-row">
+<div class="lc-task-title"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5 1.5 5l3.5 2.5L8 3.5l3 4 3.5-2.5-1 6.5h-11Z"/></svg><span>Find California&#39;s most expensive Airbnbs</span></div>
+<span class="lc-stop-pill"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><rect x="6" y="6" width="4" height="4" rx=".6" fill="currentColor" stroke="none"/></svg>Stop task</span>
+</div>
+<div class="lc-identity-row">
+<div class="lc-identity-item"><span class="lc-avatar-agent"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="5"/><path d="M5.5 6.5 8 5l2.5 1.5v3L8 11 5.5 9.5v-3Z"/></svg></span><div><strong>Codex</strong><span>Running 2 other tasks</span></div></div>
+<div class="lc-identity-item"><span class="lc-avatar-profile">W<i></i></span><div><strong>Work profile</strong><span>Active on this browser</span></div></div>
+</div>
+<div class="lc-stats-row">
+<div><span>Status</span><em class="lc-stat-live"><i></i>Live</em></div>
+<div><span>Started</span><b>1:41 PM</b></div>
+<div><span>Running for</span><b>4m 15s</b></div>
+</div>
+</div>
+</div>
+</div>
+<div class="lc-activity">
+<div class="lc-activity-head">
+<span class="lc-activity-title"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/></svg>Activity</span>
+<span class="lc-activity-count">Step 8 of 8 &#8964;</span>
+</div>
+<div class="lc-activity-list">
+<div class="lc-step"><div class="lc-thumb lc-thumb-1"><img src="/assets/local-cli-monitor-preview.jpg" alt="" width="64" height="48" decoding="async"></div><div class="lc-step-text"><b>Filtered results</b><span class="lc-time-pill">1:43:20 PM</span><span class="lc-domain"><i></i>airbnb.com</span></div></div>
+<div class="lc-step"><div class="lc-thumb lc-thumb-2"><img src="/assets/local-cli-monitor-preview.jpg" alt="" width="64" height="48" decoding="async"></div><div class="lc-step-text"><b>Opened listing</b><span class="lc-time-pill">1:44:12 PM</span><span class="lc-domain"><i></i>airbnb.com</span></div></div>
+<div class="lc-step"><div class="lc-thumb lc-thumb-3"><img src="/assets/local-cli-monitor-preview.jpg" alt="" width="64" height="48" decoding="async"></div><div class="lc-step-text"><b>Checking prices</b><span class="lc-time-pill">1:44:58 PM</span><span class="lc-domain"><i></i>airbnb.com</span></div></div>
+<div class="lc-step lc-step-active"><div class="lc-thumb"><img src="/assets/local-cli-monitor-preview.jpg" alt="" width="64" height="48" decoding="async"></div><div class="lc-step-text"><b>Looking at page</b><span class="lc-time-pill">1:45:17 PM</span><span class="lc-domain"><i></i>airbnb.com</span></div></div>
+</div>
+</div>
+</div>
+</aside>`;
+
 /**
  * No-login Local CLI opt-in page. Communicates solely with the installed
  * Ventrilo extension via `externally_connectable` without requiring a Ventrilo
@@ -595,40 +853,45 @@ export function localCliPage(
 ): string {
   const installAction =
     'store' in install
-      ? `<div class="actions"><a class="button" href="${escape(install.store)}" target="_blank" rel="noopener">Add to Chrome</a><button id="local-cli-check-again" type="button" class="secondary">Check again</button></div>`
-      : `<p>Load the unpacked extension from <code>${escape(install.unpacked)}</code> in <code>chrome://extensions</code>, then select Check again.</p><div class="actions"><button id="local-cli-check-again" type="button" class="secondary">Check again</button></div>`;
-  return page(
-    'Local CLI access | Ventrilo',
-    `<section class="card"><span class="brand" role="img" aria-label="Ventrilo"></span><h1>Local CLI access</h1>
-<p class="lead">Let local terminal commands control this Chrome profile through Chrome Native Messaging with no account sign-in or open network ports.</p>
-<p id="local-cli-checking">Checking for the Ventrilo Chrome extension…</p>
+      ? `<div class="actions lc-actions"><a class="button" href="${escape(install.store)}" target="_blank" rel="noopener">Add to Chrome</a><button id="local-cli-check-again" type="button" class="secondary">Check again</button></div>`
+      : `<p class="lc-panel-copy">Load the unpacked extension from <code>${escape(install.unpacked)}</code> in <code>chrome://extensions</code>, then select Check again.</p><div class="actions lc-actions"><button id="local-cli-check-again" type="button" class="secondary">Check again</button></div>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local CLI access | Ventrilo</title>${localCliPreload}<style>${localCliPageStyles}</style>${extensionMeta}<script type="module" src="${localCliPath}/page.js"></script></head><body class="local-cli-hosted"><div class="lc-shell">${localCliShowcase}<main class="lc-main"><div class="lc-content">
+<header class="lc-header">
+<span class="lc-brand" role="img" aria-label="Ventrilo"></span>
+<h1>Local CLI access</h1>
+<p class="lc-lead">Allow programs running as you to control this Chrome profile. No sign-in required.</p>
+</header>
+<ul class="lc-features">
+<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>No debugger notice or focus theft</span></li>
+<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Use Stop in a tab to pause control</span></li>
+<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Enable in one Chrome profile, no open ports</span></li>
+</ul>
+<section class="lc-panel" aria-label="Local CLI setup">
+<p id="local-cli-checking" class="lc-checking">Checking for the Ventrilo Chrome extension…</p>
 <div id="local-cli-install" hidden>
-<p>Install or enable the Ventrilo Browser Control extension in this Chrome profile to manage Local CLI access.</p>
+<p class="lc-panel-copy">Install the Ventrilo extension in this Chrome profile to enable Local CLI access.</p>
 ${installAction}
 </div>
 <div id="local-cli-controls" hidden>
 <div class="cli-status"><span id="local-cli-badge" class="cli-badge" data-tone="off">Disabled</span></div>
-<p id="local-cli-summary"></p>
-<div class="actions">
+<p id="local-cli-summary" class="lc-summary"></p>
+<div class="actions lc-actions">
 <button id="local-cli-enable" type="button" hidden>Enable Local CLI</button>
 <button id="local-cli-resume" type="button" hidden>Resume Local CLI</button>
 <button id="local-cli-disable" type="button" class="secondary" hidden>Disable Local CLI</button>
 </div>
-<div class="cli-cmd-wrap">
-<div id="local-cli-next" hidden>
+<div class="cli-cmd-wrap" id="local-cli-next" hidden>
 <h2 id="local-cli-next-title"></h2>
-<p id="local-cli-check-profile">Run this in your terminal and look for a familiar tab before asking your agent to act.</p>
+<p id="local-cli-check-profile" class="lc-panel-copy">Look for a familiar tab before asking your agent to act.</p>
 <div class="copy"><code id="local-cli-command"></code><span class="copy-wrap"><button type="button" class="secondary" command="--copy" commandfor="local-cli-command">Copy</button><span class="copy-tip" role="status"></span></span></div>
-</div>
-<p>Keep Local CLI enabled in just one profile. Your site blocks still apply. Use <strong>Stop</strong> in the tab to pause control.</p>
 </div>
 </div>
 <p id="local-cli-feedback" class="cli-feedback" role="status"></p>
 <p id="local-cli-error" class="cli-error" role="alert"></p>
-<noscript><p>Enable JavaScript in Chrome to toggle Local CLI access for the Ventrilo extension.</p></noscript></section>`,
-    `${extensionMeta}<style>${localCliCss}</style><link rel="preload" as="image" href="/assets/wordmark.svg"><script type="module" src="${localCliPath}/page.js"></script>`,
-    'auth',
-  );
+<noscript><p class="lc-noscript">Enable JavaScript in Chrome to manage Local CLI access.</p></noscript>
+</section>
+<footer class="lc-footer">Open-source (Apache-2.0) &middot; <a href="https://github.com/Ventrilo-ai/ventrilo-browser-control" target="_blank" rel="noopener">GitHub</a> &middot; <a href="/signin">Cloud sign in</a></footer>
+</div></main></div></body></html>`;
 }
 
 export const localCliPageHeaders: HeadersInit = {

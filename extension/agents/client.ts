@@ -5,6 +5,8 @@ import {
   pageStatusQuery,
   focusTargetQuery,
   focusTargetVersion,
+  steeringQuery,
+  steeringVersion,
   monitorAcknowledgementSchema,
   browserDataDeletePath,
   browserDataDeletedSchema,
@@ -217,8 +219,11 @@ function snapshotQuery(): URLSearchParams {
   const query = new URLSearchParams({
     [browserMetadataQuery]: browserMetadataVersion,
     [activityControlQuery]: activityControlVersion,
+    [steeringQuery]: steeringVersion,
   });
-  if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);
+  if (host === undefined) {
+    query.set(focusTargetQuery, focusTargetVersion);
+  }
   return query;
 }
 
@@ -848,8 +853,11 @@ export function createMonitorClient(callbacks: {
       const query = new URLSearchParams({
         chat: id,
         [activityControlQuery]: activityControlVersion,
+        [steeringQuery]: steeringVersion,
       });
-      if (host === undefined) query.set(focusTargetQuery, focusTargetVersion);
+      if (host === undefined) {
+        query.set(focusTargetQuery, focusTargetVersion);
+      }
       return monitorChatDetailSchema.parse(
         await json(`/monitor/chat?${query.toString()}`),
       );

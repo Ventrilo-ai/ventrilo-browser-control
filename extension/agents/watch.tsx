@@ -35,7 +35,13 @@ import { ActivityStatusAnnouncement } from './member.tsx';
 import { openingAgent, stepsOf } from './player.ts';
 import { SecurityCamGrid } from './security-cam.tsx';
 import type { MonitorState, MonitorStore } from './state.ts';
-import { StreamChatPanel } from './stream-chat.tsx';
+import {
+  SteerComposer,
+  StreamChatPanel,
+  VoiceActivityIsland,
+  type VoiceActivityBanner,
+} from './stream-chat.tsx';
+import type { SteerTarget } from './voice-steer.ts';
 import { focusableTabTarget, type MonitorSurface } from './surface.ts';
 import { Player, usePlayback, useSteps } from './tape.tsx';
 import { TaskActions, pinFailure } from './task-actions.tsx';
@@ -332,6 +338,22 @@ export function WatchView({
   const [studioSettings, setStudioSettings] = useState<TimelapseSettings>(
     defaultTimelapseSettings,
   );
+  const [voiceBanner, setVoiceBanner] = useState<VoiceActivityBanner | null>(
+    null,
+  );
+  useEffect(() => {
+    if (
+      voiceBanner === null ||
+      (voiceBanner.phase !== 'sent' && voiceBanner.phase !== 'error')
+    )
+      return undefined;
+    const timer = window.setTimeout(() => {
+      setVoiceBanner(null);
+    }, 4_000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [voiceBanner]);
   const hasSubAgents = family !== null && family.agents.length > 1;
   const [viewModeChoice, setViewModeChoice] = useState<
     'auto' | 'grid' | 'single'
@@ -345,6 +367,10 @@ export function WatchView({
   );
   const viewed =
     family?.agents.find((agent) => agent.chat.id === picked) ?? member;
+  const singleAgents = useMemo(() => numberFamilyAgents([viewed]), [viewed]);
+  const defaultSteerTarget: SteerTarget = showingGrid
+    ? { kind: 'main' }
+    : { kind: 'agent', chatId: viewed.chat.id };
   const headerMember = showingGrid ? member : viewed;
   const playback = usePlayback(steps, viewed, subAgents);
   const { reviewedHistory } = playback;
@@ -483,6 +509,9 @@ export function WatchView({
         key={headerMember.chat.id}
         member={headerMember}
       />
+      {voiceBanner === null ? null : (
+        <VoiceActivityIsland banner={voiceBanner} />
+      )}
       <div className="watch-layout" data-mode={showingGrid ? 'grid' : 'single'}>
         <div className="watch-topbar">
           <div className="watch-nav-left">
@@ -672,10 +701,21 @@ export function WatchView({
             <StreamChatPanel
               agents={numbered}
               frames={steps.frames}
+              viewing={viewed.chat.id}
+              defaultTarget={defaultSteerTarget}
+              online={online}
+              surface={surface}
+              store={store}
+              onBannerChange={setVoiceBanner}
               onSelectFrame={(id, entryId) => {
                 setPicked(id);
                 setViewModeChoice('single');
                 playback.seekToFrame(entryId);
+              }}
+              onSelectAgent={(id) => {
+                setPicked(id);
+                setViewModeChoice('single');
+                playback.jumpToCurrent();
               }}
             />
           ) : (
@@ -693,6 +733,17 @@ export function WatchView({
                     : () => {
                         setActivityOpen(!activityOpen);
                       }
+                }
+                footer={
+                  <SteerComposer
+                    numbered={hasSubAgents ? numbered : singleAgents}
+                    defaultTarget={defaultSteerTarget}
+                    online={online}
+                    surface={surface}
+                    store={store}
+                    onBannerChange={setVoiceBanner}
+                    allowMentions={hasSubAgents}
+                  />
                 }
               />
               {family === null ? null : (

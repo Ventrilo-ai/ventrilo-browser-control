@@ -67,6 +67,7 @@ import {
   isMonitorProducerPath,
   routeMonitorRequest,
   requestMonitorApp,
+  requestMcpEvents,
   accountIsDeleted,
   accountCleanupCheckpoint,
   eraseAccountData,
@@ -650,6 +651,40 @@ ${extensionStoreMeta(env.EXTENSION_INSTALL)}${accountDeletionMeta(env)}${usageAn
     {
       appDomain,
       attachmentAllowedHosts: env.CHAT_ATTACHMENT_ALLOWED_HOSTS,
+      ownerApp: app?.app_connection_key,
+      events: {
+        subscribe: (input) =>
+          requestMcpEvents(
+            env.BROWSER_BRIDGES,
+            account,
+            {
+              kind: 'subscribe',
+              ...input,
+            },
+            origin.origin,
+          ),
+        unsubscribe: (id, ownerApp) =>
+          requestMcpEvents(
+            env.BROWSER_BRIDGES,
+            account,
+            {
+              kind: 'unsubscribe',
+              id,
+              owner_app: ownerApp,
+            },
+            origin.origin,
+          ),
+        poll: (input) =>
+          requestMcpEvents(
+            env.BROWSER_BRIDGES,
+            account,
+            {
+              kind: 'poll',
+              ...input,
+            },
+            origin.origin,
+          ),
+      },
     },
   );
 }

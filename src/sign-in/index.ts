@@ -50,6 +50,7 @@ import heroBg from './assets/hero-bg.jpg';
 import interMedium from './assets/Inter-Medium.woff2';
 import interRegular from './assets/Inter-Regular.woff2';
 import interSemiBold from './assets/Inter-SemiBold.woff2';
+import localCliMonitorPreview from './assets/local-cli-monitor-preview.jpg';
 import setupChatgptAddMenu from './assets/setup-chatgpt-add-menu.jpg';
 import setupChatgptApprove from './assets/setup-chatgpt-approve.jpg';
 import setupChatgptContinue from './assets/setup-chatgpt-continue.jpg';
@@ -409,6 +410,10 @@ const assets: Readonly<
   Record<string, { readonly body: ArrayBuffer | string; readonly type: string }>
 > = {
   '/assets/hero-bg.jpg': { body: heroBg, type: 'image/jpeg' },
+  '/assets/local-cli-monitor-preview.jpg': {
+    body: localCliMonitorPreview,
+    type: 'image/jpeg',
+  },
   '/assets/Inter-LICENSE.txt': {
     body: interLicense,
     type: 'text/plain; charset=utf-8',
