@@ -71,7 +71,6 @@ import {
   pageExclusionsPath,
   pageExclusionPolicySchema,
   monitorActivityInteractionPath,
-  monitorTranscribeAuthorizePath,
   usageAnalyticsPath,
   type PageExclusionPolicy,
   type MonitorBrowser,
@@ -344,17 +343,6 @@ export interface MonitorInvitationClaim {
 
 export type OnMonitorInvitation = (claim: MonitorInvitationClaim) => void;
 
-function asciiHeaderJson(value: unknown): string {
-  return JSON.stringify(value).replace(/[^\x20-\x7e]/gu, (segment) => {
-    let escaped = '';
-    for (let index = 0; index < segment.length; index++) {
-      escaped +=
-        '\\u' + segment.charCodeAt(index).toString(16).padStart(4, '0');
-    }
-    return escaped;
-  });
-}
-
 function parseInvitationHeaders(
   headers: WorkersResponse['headers'],
 ): MonitorInvitationClaim | null {
@@ -600,22 +588,6 @@ export async function authorizeBrowserSession(
   if (response.status !== 204)
     throw new Error('The browser session could not be checked.');
   return true;
-}
-
-export async function authorizeMonitorTranscribe(
-  namespace: DurableObjectNamespace,
-  session: BrowserConnectorSession,
-): Promise<'ok' | 'unauthorized' | 'rate_limited'> {
-  const response = await namespace
-    .getByName(session.account)
-    .fetch(`https://browser${monitorTranscribeAuthorizePath}`, {
-      method: 'POST',
-      headers: sessionHeaders(session),
-    });
-  if (response.status === 204) return 'ok';
-  if (response.status === 429) return 'rate_limited';
-  if (response.status === 401 || response.status === 410) return 'unauthorized';
-  throw new Error('The transcription request could not be authorized.');
 }
 
 export async function retireBrowserSession(
@@ -1015,8 +987,6 @@ export async function listBrowsers(
 
 const appOwnerHeader = 'X-Ventrilo-App-Owner';
 const originHeader = 'X-Ventrilo-Origin';
-const transcribeRateLimitCount = 20;
-const transcribeRateLimitWindowMs = 60_000;
 
 export async function requestMcpEvents(
   namespace: DurableObjectNamespace,
@@ -1871,7 +1841,6 @@ export class AccountBridge {
   readonly #activeKeyFingerprint: string | null | undefined;
   readonly #routingKeys: BridgeRoutingKeyring | null;
   #revocationsTableReady: boolean | undefined;
-  #transcribeWindow: number[] = [];
   constructor(
     state: DurableObjectState,
     env: {
@@ -2023,7 +1992,6 @@ export class AccountBridge {
     if (
       url.pathname === appGrantPath ||
       url.pathname === sessionStatusPath ||
-      url.pathname === monitorTranscribeAuthorizePath ||
       url.pathname === bridgeHealthPath ||
       url.pathname === accountDeletionStatusPath ||
       url.pathname === fileUploadReceivePath ||
@@ -2419,21 +2387,6 @@ export class AccountBridge {
       if (!this.#sessionIsCurrent(readSessionBinding(request.headers)))
         return sessionRequired();
       if (request.method === 'POST') this.#usage.setEnabled(false);
-      return new Response(null, { status: 204 });
-    }
-    if (path === monitorTranscribeAuthorizePath) {
-      if (request.method !== 'POST') return new Response(null, { status: 405 });
-      if (!this.#sessionIsCurrent(readSessionBinding(request.headers)))
-        return sessionRequired();
-      const now = Date.now();
-      this.#transcribeWindow = this.#transcribeWindow.filter(
-        (at) => now - at < transcribeRateLimitWindowMs,
-      );
-      if (this.#transcribeWindow.length >= transcribeRateLimitCount)
-        return new Response('Too many transcription requests.', {
-          status: 429,
-        });
-      this.#transcribeWindow.push(now);
       return new Response(null, { status: 204 });
     }
 
@@ -4203,7 +4156,7 @@ export class AccountBridge {
         control?.state !== 'stopped' && this.#monitor.claimInvitation(thread);
       const headers = new Headers(response.headers);
       headers.set(invitationOfferedHeader, offered ? '1' : '0');
-      headers.set(activityControlHeader, asciiHeaderJson(control));
+      headers.set(activityControlHeader, JSON.stringify(control));
       return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,

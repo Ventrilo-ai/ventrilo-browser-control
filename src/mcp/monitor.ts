@@ -188,7 +188,7 @@ async function result(
   }
 }
 
-const monitorResourceUri = 'ui://ventrilo/monitor-v28.html';
+const monitorResourceUri = 'ui://ventrilo/monitor-v29.html';
 
 function registerResource(server: McpServer, monitor: MonitorApp): void {
   registerAppResource(

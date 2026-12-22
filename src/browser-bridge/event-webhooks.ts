@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import {
   assertSafeWebhookUrl,
+  decodeWebhookSecret,
   type McpEventOccurrence,
   type McpEventSubscriptionRecord,
 } from '../monitor/index.ts';
+
+export { decodeWebhookSecret };
 
 const webhookTimeoutMs = 8_000;
 const maxVerificationResponseBytes = 4_096;
@@ -49,25 +52,6 @@ async function readBoundedText(
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(combined);
-}
-
-export function decodeWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
-  if (!secret.startsWith('whsec_'))
-    throw new Error('Webhook secret must start with whsec_.');
-  const encoded = secret.slice('whsec_'.length);
-  let binary: string;
-  try {
-    binary = atob(encoded);
-  } catch (cause) {
-    throw new Error('Webhook secret must contain valid base64 after whsec_.', {
-      cause,
-    });
-  }
-  if (binary.length < 24 || binary.length > 64)
-    throw new Error('Webhook secret must decode to 24–64 bytes.');
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
 }
 
 export async function signStandardWebhook(

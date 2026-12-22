@@ -180,9 +180,9 @@ export const activityControlVersion = String(latestActivityControlLevel);
 // rolls back to a build whose activity_control ceiling is 8.
 export const focusTargetQuery = 'focus_target';
 export const focusTargetVersion = '1';
-// Additive hosted-Monitor opt-in for per-stream steering directives and
-// eventSubscribers. Kept separate from activity_control so an open candidate
-// Monitor stays compatible if the Worker rolls back to a build at level 10.
+// Additive Monitor opt-in for per-stream steering directives and MCP Events
+// subscription status. Kept separate from activity_control so open pre-steering
+// Monitor clients stay compatible across Worker rollouts and rollbacks.
 export const steeringQuery = 'steering';
 export const steeringVersion = '1';
 export function activityControlLevel(version: string | null): number {
@@ -208,7 +208,7 @@ export const activityDirectiveReplySchema = z.string().trim().min(1).max(300);
 export const activityDirectiveSchema = z.strictObject({
   id: z.uuid(),
   instruction: activityDirectiveInstructionSchema,
-  state: z.enum(['pending', 'delivered', 'acknowledged']),
+  state: z.enum(['pending', 'acknowledged']),
   updatedAt: timestamp,
   reply: activityDirectiveReplySchema.optional(),
 });
@@ -234,14 +234,11 @@ export function hostSupportsMcpEvents(
 export function formatUnsupportedSteeringMessage(clientName: string): string {
   return `${clientName} doesn’t yet support messaging from our Monitor. Once they do, we’ll add this in! In the meantime, use ChatGPT to message from here.`;
 }
-export const activityStopScopeSchema = z.enum(['family', 'agent']);
-export type ActivityStopScope = z.infer<typeof activityStopScopeSchema>;
 export const activityControlMutationSchema = z.discriminatedUnion('action', [
   z.strictObject({
     chat: chatKeySchema,
     createdRevision: timestamp,
     action: z.literal('stop'),
-    scope: activityStopScopeSchema.optional(),
   }),
   z.strictObject({
     chat: chatKeySchema,
@@ -802,18 +799,28 @@ export const monitorSnapshotSchema = z.strictObject({
   before: z.string().max(256).nullable(),
   browsers: z.array(monitorBrowserSchema).max(128),
   usage: monitorUsageSchema,
-  eventSubscribers: timestamp.optional(),
 });
 export type MonitorSnapshot = z.infer<typeof monitorSnapshotSchema>;
-export const monitorTranscribePath = '/monitor/transcribe';
-export const monitorTranscribeAuthorizePath = '/monitor/transcribe-authorize';
-export const monitorTranscribeResultSchema = z.strictObject({
-  text: z.string().max(2000),
-  provider: z.enum(['cloudflare-whisper']),
-});
-export type MonitorTranscribeResult = z.infer<
-  typeof monitorTranscribeResultSchema
->;
+
+/** Validates and decodes a Standard Webhooks `whsec_` base64 signing secret. */
+export function decodeWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
+  if (!secret.startsWith('whsec_'))
+    throw new Error('Webhook secret must start with whsec_.');
+  const encoded = secret.slice('whsec_'.length);
+  let binary: string;
+  try {
+    binary = atob(encoded);
+  } catch (cause) {
+    throw new Error('Webhook secret must contain valid base64 after whsec_.', {
+      cause,
+    });
+  }
+  if (binary.length < 24 || binary.length > 64)
+    throw new Error('Webhook secret must decode to 24–64 bytes.');
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 function isBlockedIpv4(
   octets: readonly [number, number, number, number],
@@ -992,7 +999,7 @@ const safeWebhookUrlSchema = z
       return false;
     }
   }, 'Webhook URL must target a public https: endpoint.');
-export const mcpEventOwnerAppSchema = z.string().max(128);
+const mcpEventOwnerAppSchema = z.string().max(128);
 export const mcpEventRosterMemberSchema = z.strictObject({
   index: z.int().nonnegative(),
   label: z.string().min(1).max(32).optional(),
@@ -1082,11 +1089,6 @@ export const mcpEventPollResultSchema = z.strictObject({
   truncated: z.boolean(),
 });
 export type McpEventPollResult = z.infer<typeof mcpEventPollResultSchema>;
-export const forwardDirectiveSchema = z.strictObject({
-  thread: chatKeySchema,
-  instruction: activityDirectiveInstructionSchema,
-});
-export type ForwardDirective = z.infer<typeof forwardDirectiveSchema>;
 export const visibilitySchema = z.strictObject({
   chat: chatKeySchema,
   hidden: z.boolean(),
@@ -1155,39 +1157,24 @@ export const trackingRequestSchema = z.discriminatedUnion('kind', [
       stop_id: z.uuid().optional(),
       directive_id: z.uuid().optional(),
       directive_reply: activityDirectiveReplySchema.optional(),
-      forward_directives: z
-        .array(forwardDirectiveSchema)
-        .min(1)
-        .max(16)
-        .optional(),
       usage_client: agentHostSchema.optional(),
     })
     .refine(
-      ({ task, report, chat_url, directive_id, forward_directives }) =>
+      ({ task, report, chat_url, directive_id }) =>
         task !== undefined ||
         report !== undefined ||
         chat_url !== undefined ||
-        directive_id !== undefined ||
-        forward_directives !== undefined,
-      'Provide a task, report, chat_url, directive_id, or forward_directives to update.',
+        directive_id !== undefined,
+      'Provide a task, report, chat_url, or directive_id to update.',
     )
     .refine(
-      ({
-        task,
-        report,
-        chat_url,
-        stop_id,
-        directive_id,
-        directive_reply,
-        forward_directives,
-      }) =>
+      ({ task, report, chat_url, stop_id, directive_id, directive_reply }) =>
         report?.state === 'stopped'
           ? stop_id !== undefined &&
             task === undefined &&
             chat_url === undefined &&
             directive_id === undefined &&
-            directive_reply === undefined &&
-            forward_directives === undefined
+            directive_reply === undefined
           : stop_id === undefined,
       'A Stop acknowledgment requires the exact stop_id and cannot edit the task or chat_url.',
     )
@@ -1257,7 +1244,6 @@ export const trackingResultSchema = z.discriminatedUnion('state', [
     activity_id: z.uuid().optional(),
     agent_index: z.int().nonnegative().optional(),
     agent_label: z.string().min(1).max(32).optional(),
-    roster: z.array(mcpEventRosterMemberSchema).max(64).optional(),
   }),
   z.strictObject({
     state: z.literal('rejected'),

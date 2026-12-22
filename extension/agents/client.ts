@@ -219,10 +219,10 @@ function snapshotQuery(): URLSearchParams {
   const query = new URLSearchParams({
     [browserMetadataQuery]: browserMetadataVersion,
     [activityControlQuery]: activityControlVersion,
+    [steeringQuery]: steeringVersion,
   });
   if (host === undefined) {
     query.set(focusTargetQuery, focusTargetVersion);
-    query.set(steeringQuery, steeringVersion);
   }
   return query;
 }
@@ -853,10 +853,10 @@ export function createMonitorClient(callbacks: {
       const query = new URLSearchParams({
         chat: id,
         [activityControlQuery]: activityControlVersion,
+        [steeringQuery]: steeringVersion,
       });
       if (host === undefined) {
         query.set(focusTargetQuery, focusTargetVersion);
-        query.set(steeringQuery, steeringVersion);
       }
       return monitorChatDetailSchema.parse(
         await json(`/monitor/chat?${query.toString()}`),

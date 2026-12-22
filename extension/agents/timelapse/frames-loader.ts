@@ -188,14 +188,12 @@ export function summarizeUnavailableSteps(
 
 /**
  * Picks a bounded neighborhood of step IDs around the active preview step,
- * always reserving `previousEntryId` (for single-agent camera transitions) and
- * every currently visible `requiredEntryIds` tile (for multi-agent grid walls).
+ * always reserving `previousEntryId` so camera transitions never flash missing.
  */
 export function previewWindowEntries(
   entries: readonly HistoryEntry[],
   activeEntryId: string | null,
   previousEntryId: string | null,
-  requiredEntryIds: readonly string[] = [],
 ): readonly HistoryEntry[] {
   if (entries.length === 0) return [];
   const activeIdx =
@@ -216,20 +214,12 @@ export function previewWindowEntries(
   if (previousEntryId !== null) {
     addEntry(entries.find((entry) => entry.id === previousEntryId));
   }
-  if (requiredEntryIds.length > 0) {
-    const byId = new Map(entries.map((entry) => [entry.id, entry]));
-    for (const id of requiredEntryIds) addEntry(byId.get(id));
-  }
-  const windowLimit =
-    requiredEntryIds.length > 0
-      ? Math.max(maxDecodedWindow, picked.length + 6)
-      : maxDecodedWindow;
-  for (let delta = 1; picked.length < windowLimit; delta++) {
+  for (let delta = 1; picked.length < maxDecodedWindow; delta++) {
     const before = activeIdx - delta;
     const after = activeIdx + delta;
     if (before < 0 && after >= entries.length) break;
     addEntry(entries[after]);
-    if (picked.length < windowLimit) addEntry(entries[before]);
+    if (picked.length < maxDecodedWindow) addEntry(entries[before]);
   }
   return picked;
 }
@@ -494,7 +484,6 @@ export function useTimelapseVisuals(
       includedEntries,
       activeEntryId,
       previousEntryId,
-      required,
     );
   }, [
     isGridMode,

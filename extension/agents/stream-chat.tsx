@@ -26,20 +26,14 @@ import { agentColorSlot, isMainAgent, type NumberedAgent } from './team.ts';
 import {
   parseVoiceSteering,
   resolveSteerTargets,
-  startMediaCapture,
   startWebSpeech,
-  supportsCloudflareStt,
-  supportsMediaRecording,
   supportsWebSpeech,
-  transcribeAudioBlob,
-  type MediaCaptureSession,
   type SteerTarget,
   type WebSpeechSession,
 } from './voice-steer.ts';
 
 export type VoiceActivityBanner =
   | { readonly phase: 'listening'; readonly spoken: string }
-  | { readonly phase: 'transcribing'; readonly spoken: string }
   | {
       readonly phase: 'sending';
       readonly spoken: string;
@@ -179,7 +173,6 @@ function formatDirectiveMessage(directive: ActivityDirective): string {
       const instruction = directive.instruction.trim();
       return instruction === '' ? '' : `Steered → “${instruction}”`;
     }
-    case 'delivered':
     case 'acknowledged': {
       return (directive.reply ?? directive.instruction).trim();
     }
@@ -402,9 +395,6 @@ export function VoiceActivityIsland({
     case 'listening':
       label = banner.spoken === '' ? 'Listening…' : banner.spoken;
       break;
-    case 'transcribing':
-      label = 'Transcribing…';
-      break;
     case 'sending':
       label = `Sending to ${banner.targetLabel}…`;
       break;
@@ -441,17 +431,13 @@ function StreamChatRow({
   readonly onSelectFrame: (chatId: string, entryId: string) => void;
   readonly onSelectAgent?: ((chatId: string) => void) | undefined;
 }): ReactElement {
-  const className =
-    item.kind === 'directive'
-      ? 'stream-chat-row stream-chat-callout'
-      : 'stream-chat-row';
   const directiveState = item.kind === 'directive' ? item.state : undefined;
 
   return (
     <li>
       <button
         type="button"
-        className={className}
+        className="stream-chat-row"
         data-kind={item.kind}
         data-state={directiveState}
         data-active={active ? '' : undefined}
@@ -480,9 +466,6 @@ function MentionBadge({
   readonly candidate: MentionCandidate;
 }): ReactElement {
   if (candidate.isMain) return <CrownIcon />;
-  if (candidate.colorSlot === null) {
-    return <span className="stream-chat-dot stream-chat-dot-all" />;
-  }
   return <span className="stream-chat-dot" />;
 }
 
@@ -515,31 +498,21 @@ export function SteerComposer({
   const [draft, setDraft] = useState('');
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
-  const [phase, setPhase] = useState<
-    'idle' | 'listening' | 'transcribing' | 'sending'
-  >('idle');
+  const [phase, setPhase] = useState<'idle' | 'listening' | 'sending'>('idle');
 
   const speechRef = useRef<WebSpeechSession | null>(null);
-  const mediaRef = useRef<MediaCaptureSession | null>(null);
-  const captureSeqRef = useRef(0);
   const latestTranscriptRef = useRef('');
   const spokenPrefixRef = useRef('');
 
   const support = steeringSupportFor(numbered);
 
-  const useCloudflare =
-    surface.kind === 'web' &&
-    supportsCloudflareStt() &&
-    supportsMediaRecording();
   const useWebSpeech = surface.kind === 'web' && supportsWebSpeech();
-  const canDictate = support.supported && (useCloudflare || useWebSpeech);
-  const busy = phase === 'transcribing' || phase === 'sending';
+  const canDictate = support.supported && useWebSpeech;
+  const busy = phase === 'sending';
 
   useEffect(() => {
     return () => {
-      captureSeqRef.current += 1;
       speechRef.current?.abort();
-      mediaRef.current?.cancel();
     };
   }, []);
 
@@ -563,11 +536,7 @@ export function SteerComposer({
           data-disabled=""
           data-unsupported=""
         >
-          <p
-            id={inputId}
-            className="stream-chat-input-unsupported"
-            aria-disabled="true"
-          >
+          <p className="stream-chat-input-unsupported" aria-disabled="true">
             {support.message}
           </p>
           <div className="stream-chat-card-bar">
@@ -819,72 +788,8 @@ export function SteerComposer({
     }
   }
 
-  async function finishRecorded(recorder: MediaCaptureSession): Promise<void> {
-    setPhase('transcribing');
-    const interim = combineSpoken(latestTranscriptRef.current);
-    onBannerChange({ phase: 'transcribing', spoken: interim });
-    try {
-      const blob = await recorder.stop();
-      const result = await transcribeAudioBlob(blob);
-      const text = result.text.trim();
-      const transcript =
-        text === '' ? latestTranscriptRef.current.trim() : text;
-      const combined = combineSpoken(transcript);
-      setDraft(combined);
-      await sendInstruction(combined, 'voice');
-    } catch (cause) {
-      console.error(new Error('Cloudflare Whisper STT failed.', { cause }));
-      const fallback = combineSpoken(latestTranscriptRef.current);
-      if (fallback !== '') {
-        setDraft(fallback);
-        await sendInstruction(fallback, 'voice');
-        return;
-      }
-      setPhase('idle');
-      onBannerChange({
-        phase: 'error',
-        spoken: '',
-        detail: 'Transcription failed. Try speaking again.',
-      });
-    }
-  }
-
-  async function startCaptureIfSupported(seq: number): Promise<boolean> {
-    if (!useCloudflare) return false;
-    try {
-      const session = await startMediaCapture(() => {
-        if (captureSeqRef.current !== seq) return;
-        captureSeqRef.current += 1;
-        speechRef.current?.stop();
-        speechRef.current = null;
-        const active = mediaRef.current;
-        mediaRef.current = null;
-        if (active !== null) void finishRecorded(active);
-      });
-      if (captureSeqRef.current !== seq) {
-        session.cancel();
-        return false;
-      }
-      mediaRef.current = session;
-      return true;
-    } catch (cause) {
-      if (captureSeqRef.current !== seq) return false;
-      console.error(new Error('Microphone capture unavailable.', { cause }));
-      if (!useWebSpeech) {
-        setPhase('idle');
-        onBannerChange({
-          phase: 'error',
-          spoken: '',
-          detail: 'Microphone access was denied.',
-        });
-      }
-      return false;
-    }
-  }
-
   function handleSpeechEnd(): void {
     speechRef.current = null;
-    if (mediaRef.current !== null) return;
     setPhase((current) => (current === 'listening' ? 'idle' : current));
   }
 
@@ -899,7 +804,6 @@ export function SteerComposer({
       },
       onError: (code) => {
         if (code === 'no-speech' || code === 'aborted') return;
-        if (mediaRef.current !== null) return;
         setPhase('idle');
         onBannerChange({
           phase: 'error',
@@ -914,40 +818,26 @@ export function SteerComposer({
   async function toggleMic(): Promise<void> {
     if (!online) return;
     if (phase === 'listening') {
-      captureSeqRef.current += 1;
       speechRef.current?.stop();
       speechRef.current = null;
-      const recorder = mediaRef.current;
-      mediaRef.current = null;
-      if (recorder !== null) {
-        await finishRecorded(recorder);
-        return;
-      }
       const combined = combineSpoken(latestTranscriptRef.current);
       setDraft(combined);
       await sendInstruction(combined, 'voice');
       return;
     }
-    if (phase !== 'idle') return;
-    const seq = ++captureSeqRef.current;
+    if (phase !== 'idle' || !useWebSpeech) return;
     latestTranscriptRef.current = '';
     spokenPrefixRef.current = draft.trim();
     setPhase('listening');
     onBannerChange({ phase: 'listening', spoken: '' });
-    const mediaOk = await startCaptureIfSupported(seq);
-    if (captureSeqRef.current !== seq) return;
-    if (!mediaOk && !useWebSpeech) return;
     startSpeechIfSupported();
   }
 
   async function handleSubmit(): Promise<void> {
     if (!online || busy) return;
     if (phase === 'listening') {
-      captureSeqRef.current += 1;
       speechRef.current?.abort();
       speechRef.current = null;
-      mediaRef.current?.cancel();
-      mediaRef.current = null;
     }
     if (draft.trim() === '') return;
     await sendInstruction(draft, 'chat');

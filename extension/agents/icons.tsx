@@ -319,28 +319,6 @@ export function MicIcon(): ReactElement {
   );
 }
 
-/** Four camera tiles: switches to the multi-agent Security Cam grid. */
-export function GridCamIcon(): ReactElement {
-  return (
-    <Icon>
-      <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-      <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-      <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
-    </Icon>
-  );
-}
-
-/** A circle with a checkmark: confirms an agent received steering guidance. */
-export function CheckCircleIcon(): ReactElement {
-  return (
-    <Icon>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M8.5 12.2l2.3 2.3 4.8-5" />
-    </Icon>
-  );
-}
-
 export function EyeIcon(): ReactElement {
   return (
     <Icon>

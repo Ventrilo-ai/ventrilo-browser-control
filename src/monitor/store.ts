@@ -149,50 +149,11 @@ const sessionWithoutTask = `NOT EXISTS (
   WHERE activity.session_id = cloud_monitor_v1_sessions.session_id
 )`;
 const integer = z.int().nonnegative();
-interface TaskStopState {
-  readonly id: string | null;
-  readonly revision: number | null;
-  readonly pending_id: string | null;
-}
 const chatStopRow = z.object({
-  family_id: z.uuid().nullable(),
-  family_revision: integer.nullable(),
+  id: z.uuid().nullable(),
+  revision: integer.nullable(),
   pending_id: z.uuid().nullable(),
-  agent_stop_id: z.uuid().nullable(),
-  agent_stop_revision: integer.nullable(),
 });
-function effectiveStop(
-  row: z.infer<typeof chatStopRow> | undefined,
-): TaskStopState | undefined {
-  if (row === undefined) return undefined;
-  const hasFamily = row.family_id !== null || row.family_revision !== null;
-  const hasAgent =
-    row.agent_stop_id !== null || row.agent_stop_revision !== null;
-  if (!hasFamily && !hasAgent && row.pending_id === null) return undefined;
-  if (!hasAgent)
-    return {
-      id: row.family_id,
-      revision: row.family_revision,
-      pending_id: row.pending_id,
-    };
-  if (!hasFamily)
-    return {
-      id: row.agent_stop_id,
-      revision: row.agent_stop_revision,
-      pending_id: row.pending_id,
-    };
-  const familyRev = row.family_revision ?? -1;
-  const agentRev = row.agent_stop_revision ?? -1;
-  const revision = Math.max(familyRev, agentRev);
-  return {
-    id:
-      agentRev >= familyRev
-        ? (row.agent_stop_id ?? row.family_id)
-        : (row.family_id ?? row.agent_stop_id),
-    revision: revision >= 0 ? revision : null,
-    pending_id: row.pending_id,
-  };
-}
 // A legacy agent pause reads as a stopped report that keeps the agent's note.
 const savedReportSchema = z.union([
   activityReportSchema,
@@ -216,9 +177,8 @@ interface ActivityControlState {
   readonly root: string;
   readonly rootRevision: number;
   readonly createdRevision: number;
-  readonly stop: TaskStopState | undefined;
+  readonly stop: z.infer<typeof chatStopRow> | undefined;
   readonly report: ActivityReport | null;
-  readonly directive: ActivityDirective | undefined;
 }
 type ActivityRejection = Extract<TrackingResult, { state: 'rejected' }>;
 const nullableText = z.string().nullable();
@@ -226,7 +186,7 @@ const steerRowFields = {
   steer_id: z.uuid().nullable().optional().default(null),
   steer_text: nullableText.optional().default(null),
   steer_state: z
-    .enum(['pending', 'delivered', 'acknowledged'])
+    .enum(['pending', 'acknowledged'])
     .nullable()
     .optional()
     .default(null),
@@ -237,7 +197,7 @@ const steerRowFields = {
 function storedDirective(row: {
   readonly steer_id: string | null;
   readonly steer_text: string | null;
-  readonly steer_state: 'pending' | 'delivered' | 'acknowledged' | null;
+  readonly steer_state: 'pending' | 'acknowledged' | null;
   readonly steer_at: number | null;
   readonly steer_reply: string | null;
 }): ActivityDirective | undefined {
@@ -371,21 +331,11 @@ const savedActivityRowSchema = chatRowSchema.pick({
   done_note: true,
   agent_name: true,
   created_revision: true,
-  steer_id: true,
-  steer_text: true,
-  steer_state: true,
-  steer_at: true,
-  steer_reply: true,
 });
 const activityControlRowSchema = savedActivityRowSchema.pick({
   activity_report: true,
   done_note: true,
   created_revision: true,
-  steer_id: true,
-  steer_text: true,
-  steer_state: true,
-  steer_at: true,
-  steer_reply: true,
 });
 const browserRowSchema = z.object({
   id: z.uuid(),
@@ -650,8 +600,6 @@ export class MonitorStore {
         activity_report: 'TEXT',
         done_note: 'TEXT',
         activity_stop_id: 'TEXT',
-        agent_stop_id: 'TEXT',
-        agent_stop_revision: 'INTEGER',
         recovery_activity_id: 'TEXT',
         usage_client: 'TEXT',
         usage_app: 'TEXT',
@@ -708,16 +656,6 @@ export class MonitorStore {
         refresh_before INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       )`);
-      const eventSubColumns = new Set(
-        this.#sql
-          .exec('PRAGMA table_info(cloud_monitor_v1_event_subscriptions)')
-          .toArray()
-          .map((row) => z.object({ name: z.string() }).parse(row).name),
-      );
-      if (!eventSubColumns.has('owner_app'))
-        this.#sql.exec(
-          "ALTER TABLE cloud_monitor_v1_event_subscriptions ADD COLUMN owner_app TEXT NOT NULL DEFAULT ''",
-        );
       this.#sql.exec(`CREATE TABLE IF NOT EXISTS cloud_monitor_v1_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id TEXT NOT NULL,
@@ -729,20 +667,6 @@ export class MonitorStore {
         timestamp TEXT NOT NULL,
         data TEXT NOT NULL
       )`);
-      const eventLogColumns = new Set(
-        this.#sql
-          .exec('PRAGMA table_info(cloud_monitor_v1_events)')
-          .toArray()
-          .map((row) => z.object({ name: z.string() }).parse(row).name),
-      );
-      if (!eventLogColumns.has('owner_app'))
-        this.#sql.exec(
-          "ALTER TABLE cloud_monitor_v1_events ADD COLUMN owner_app TEXT NOT NULL DEFAULT ''",
-        );
-      if (!eventLogColumns.has('created_at'))
-        this.#sql.exec(
-          'ALTER TABLE cloud_monitor_v1_events ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
-        );
       const stopColumns = this.#sql
         .exec('PRAGMA table_info(cloud_monitor_v1_task_stops)')
         .toArray();
@@ -1394,20 +1318,15 @@ export class MonitorStore {
   ): ActivityControlState {
     const root = worker?.root ?? thread;
     const rootRevision = worker?.root_revision ?? chat.created_revision;
-    const stop = effectiveStop(
-      chatStopRow.optional().parse(
-        this.#one(
-          `SELECT stop.id AS family_id, stop.revision AS family_revision,
-              chat.activity_stop_id AS pending_id,
-              chat.agent_stop_id, chat.agent_stop_revision
-            FROM cloud_monitor_v1_chats AS chat
-            LEFT JOIN cloud_monitor_v1_task_stops AS stop
-              ON stop.root = ? AND stop.root_revision = ?
-            WHERE chat.id = ?`,
-          root,
-          rootRevision,
-          thread,
-        ),
+    const stop = chatStopRow.optional().parse(
+      this.#one(
+        `SELECT stop.id, stop.revision, chat.activity_stop_id AS pending_id
+          FROM cloud_monitor_v1_task_stops AS stop
+          LEFT JOIN cloud_monitor_v1_chats AS chat ON chat.id = ?
+          WHERE stop.root = ? AND stop.root_revision = ?`,
+        thread,
+        root,
+        rootRevision,
       ),
     );
     return {
@@ -1416,14 +1335,12 @@ export class MonitorStore {
       createdRevision: chat.created_revision,
       stop,
       report: storedReport(chat),
-      directive: storedDirective(chat),
     };
   }
 
   #findActivityControlState(thread: string): ActivityControlState | null {
     const row = this.#one(
-      `SELECT created_revision, activity_report, done_note,
-        steer_id, steer_text, steer_state, steer_at, steer_reply
+      `SELECT created_revision, activity_report, done_note
       FROM cloud_monitor_v1_chats WHERE id = ? AND agent_name IS NOT NULL`,
       chatKeySchema.parse(thread),
     );
@@ -1534,53 +1451,6 @@ export class MonitorStore {
       )
       .filter((item): item is CompletedTaskUsage => item !== null);
     this.#markStoppedTasks(state);
-    this.#tasksChanged();
-    return stopped;
-  }
-
-  #stopAgent(
-    thread: string,
-    state: ActivityControlState,
-  ): readonly CompletedTaskUsage[] {
-    const control = projectActivityControl(state);
-    if (control.stop_id !== undefined || control.state === 'stopped') return [];
-    const stopId = crypto.randomUUID();
-    const stopRevision = this.tasksEpoch() + 1;
-    const now = Date.now();
-    const stopped = this.#sql
-      .exec(
-        `SELECT agent_name, activity_report, usage_client, run_started_at, usage_app
-        FROM cloud_monitor_v1_chats
-        WHERE id = ? AND created_revision = ?
-          AND activity_stop_id IS NULL
-          AND (activity_report IS NULL
-            OR json_extract(activity_report, '$.state') = 'working')`,
-        thread,
-        state.createdRevision,
-      )
-      .toArray()
-      .map((row) =>
-        completedTaskUsage(taskUsageRowSchema.parse(row), 'stopped', now),
-      )
-      .filter((item): item is CompletedTaskUsage => item !== null);
-    const updated = this.#one(
-      `UPDATE cloud_monitor_v1_chats
-      SET activity_stop_id = ?,
-        agent_stop_id = ?,
-        agent_stop_revision = ?,
-        activity_report = '{"state":"stopped"}'
-      WHERE id = ? AND created_revision = ?
-        AND activity_stop_id IS NULL
-        AND (activity_report IS NULL
-          OR json_extract(activity_report, '$.state') = 'working')
-      RETURNING id`,
-      stopId,
-      stopId,
-      stopRevision,
-      thread,
-      state.createdRevision,
-    );
-    if (updated === undefined) return [];
     this.#tasksChanged();
     return stopped;
   }
@@ -1990,10 +1860,7 @@ export class MonitorStore {
         };
       }
       return {
-        completed:
-          input.scope === 'agent'
-            ? this.#stopAgent(input.chat, state)
-            : this.#stopActivity(state),
+        completed: this.#stopActivity(state),
         emitted: null,
       };
     });
@@ -2070,8 +1937,7 @@ export class MonitorStore {
       this.#sameCreation(worker.root, worker.root_revision);
     const row = this.#one(
       `SELECT ${savedTaskExpression} AS saved_task, activity_report, done_note,
-      agent_name, created_revision,
-      steer_id, steer_text, steer_state, steer_at, steer_reply
+      agent_name, created_revision
       FROM cloud_monitor_v1_chats WHERE id = ?`,
       thread,
     );
@@ -2516,7 +2382,7 @@ export class MonitorStore {
           steer_reply = COALESCE(?, steer_reply),
           steer_at = ?
         WHERE id = ? AND steer_id = ?
-          AND (steer_state IN ('pending', 'delivered')
+          AND (steer_state = 'pending'
             OR (? IS NOT NULL AND steer_reply IS NOT ?))
         RETURNING id`,
         nextReply,
@@ -2533,41 +2399,13 @@ export class MonitorStore {
         SET steer_state = 'acknowledged',
           steer_reply = COALESCE(?, steer_reply),
           steer_at = ?
-        WHERE id = ? AND steer_state IN ('pending', 'delivered')
+        WHERE id = ? AND steer_state = 'pending'
         RETURNING id`,
         nextReply,
         now,
         thread,
       );
       if (acked !== undefined) directiveChanged = true;
-    }
-    if (input.forward_directives !== undefined) {
-      if (thread !== state.root)
-        return {
-          state: 'rejected',
-          message: 'Only the main agent can forward directives to sub-agents.',
-        };
-      const familyThreads = new Set(
-        this.#streams(state.root, state.rootRevision),
-      );
-      for (const forwarded of input.forward_directives) {
-        if (forwarded.thread === thread || !familyThreads.has(forwarded.thread))
-          continue;
-        const updatedChild = this.#one(
-          `UPDATE cloud_monitor_v1_chats
-          SET steer_id = ?, steer_text = ?, steer_state = 'pending',
-            steer_at = ?, steer_reply = NULL
-          WHERE id = ?
-            AND activity_stop_id IS NULL
-            AND (activity_report IS NULL OR json_extract(activity_report, '$.state') = 'working')
-          RETURNING id`,
-          crypto.randomUUID(),
-          forwarded.instruction,
-          now,
-          forwarded.thread,
-        );
-        if (updatedChild !== undefined) directiveChanged = true;
-      }
     }
     if (changed || directiveChanged) this.#tasksChanged();
     else if (nextHost !== rawHost) {
@@ -3715,7 +3553,6 @@ export class MonitorStore {
         bytes,
         chats: this.#count('cloud_monitor_v1_chats'),
       },
-      eventSubscribers: this.activeEventSubscriptionCount(),
     });
   }
 
@@ -3905,12 +3742,10 @@ export class MonitorStore {
       );
       this.#sql.exec(
         `DELETE FROM cloud_monitor_v1_events
-        WHERE (created_at > 0 AND created_at < ?)
-           OR (created_at = 0 AND timestamp < ?)
+        WHERE created_at < ?
            OR root_thread IN (${stale})
            OR target_thread IN (${stale})`,
         cutoff,
-        new Date(cutoff).toISOString(),
         cutoff,
         cutoff,
       );
@@ -4008,7 +3843,7 @@ export class MonitorStore {
       'SELECT MIN(last_at) AS at FROM cloud_monitor_v1_chats',
       'SELECT MIN(last_seen) AS at FROM cloud_monitor_v1_browsers',
       'SELECT MIN(deleted_at) AS at FROM cloud_monitor_v1_deleted_requests',
-      'SELECT MIN(created_at) AS at FROM cloud_monitor_v1_events WHERE created_at > 0',
+      'SELECT MIN(created_at) AS at FROM cloud_monitor_v1_events',
       'SELECT MIN(created_at) AS at FROM cloud_monitor_v1_event_subscriptions',
       `SELECT MIN(created_at) AS at FROM cloud_monitor_v1_sessions WHERE ${sessionWithoutTask}`,
       `SELECT MIN(changed_at) AS at FROM cloud_monitor_v1_browser_grants

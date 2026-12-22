@@ -321,7 +321,7 @@ function typing(target: EventTarget | null): boolean {
 function layerOpen(): boolean {
   return (
     document.querySelector(
-      'dialog[open], [popover]:popover-open:not(.player, .steer-island)',
+      'dialog[open], [popover]:popover-open:not(.player)',
     ) !== null
   );
 }

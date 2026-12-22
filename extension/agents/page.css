@@ -6408,7 +6408,7 @@ input.stream-chat-input:disabled {
     visibility: hidden;
   }
   input.stream-chat-input,
-  textarea.stream-chat-input-unsupported {
+  .stream-chat-input-unsupported {
     color: CanvasText;
   }
 }

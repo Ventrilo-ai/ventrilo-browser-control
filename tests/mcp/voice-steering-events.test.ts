@@ -3,11 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { SqlStorageValue } from '@cloudflare/workers-types/index.ts';
 import { z } from 'zod';
+import { parseVoiceSteering } from '../../extension/agents/voice-steer.ts';
 import {
   numberFamilyAgents,
-  parseVoiceSteering,
-} from '../../extension/agents/voice-steer.ts';
-import type { Member } from '../../extension/agents/team.ts';
+  type Member,
+} from '../../extension/agents/team.ts';
 import {
   decodeWebhookSecret,
   signStandardWebhook,
@@ -23,6 +23,7 @@ import {
   formatUnsupportedSteeringMessage,
   mcpEventName,
   monitorChatSchema,
+  monitorReadSchema,
   monitorUpdateSchema,
   type TrackingRequest,
 } from '../../src/monitor/index.ts';
@@ -556,19 +557,13 @@ void test('MonitorStore steering directives isolate workers, emit MCP Events wit
     const directiveId = polled.events[0]?.data.directive_id;
     assert.ok(directiveId);
 
-    // Main thread acknowledges AND fans out directly to Agent 2 (leaving Agent 1 untouched)
+    // Main thread acknowledges its directive without disturbing sub-agents
     const acked = store.track({
       kind: 'update',
       session_id: rootConnect.session_id,
       activity: rootKey,
       directive_id: directiveId,
       directive_reply: 'Redirected Agent 2 from pharma to fintech jobs',
-      forward_directives: [
-        {
-          thread: w2Connect.thread,
-          instruction: 'Stop researching pharma and search fintech PM jobs',
-        },
-      ],
     });
     assert.equal(acked.state, 'linked');
 
@@ -581,14 +576,10 @@ void test('MonitorStore steering directives isolate workers, emit MCP Events wit
       'Redirected Agent 2 from pharma to fintech jobs',
     );
 
-    // Agent 1 untouched; Agent 2 has pending directive and is NOT stopped
-    const w1After = store.getChat(w1Connect.thread);
-    assert.equal(w1After?.directive, undefined);
-    const w2After = store.getChat(w2Connect.thread);
-    assert.ok(w2After);
-    assert.ok(w2After.directive);
-    assert.equal(w2After.directive.state, 'pending');
-    assert.equal(w2After.control?.state, 'working');
+    // Sub-agents remain working and untouched
+    assert.equal(store.getChat(w1Connect.thread)?.directive, undefined);
+    assert.equal(store.getChat(w2Connect.thread)?.directive, undefined);
+    assert.equal(store.getChat(w2Connect.thread)?.control?.state, 'working');
   } finally {
     close();
   }
@@ -1076,20 +1067,19 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
     assert.equal(mainLookup.payload['agent_label'], 'Main');
     assert.equal(mainLookup.payload['user_directive'], undefined);
 
-    // Main acknowledges and forwards to Agent 2 using the exact thread ID from the MCP Event roster.
+    // Main acknowledges its steering directive cleanly via update_activity.
     await callTool('update_activity', {
       activity_id: mainRes.activity_id,
       directive_id: steered.emitted.occurrence.data.directive_id,
-      directive_reply: 'Forwarded car detailing to Agent 2',
-      forward_directives: [
-        { thread: sub2Thread, instruction: 'Switch to car detailing' },
-      ],
+      directive_reply: 'Directing Agent 2 to focus on car detailing',
     });
-
-    const sub2Directive = store.getChat(sub2Thread)?.directive;
-    assert.ok(sub2Directive);
-    assert.equal(sub2Directive.state, 'pending');
-    assert.equal(sub2Directive.instruction, 'Switch to car detailing');
+    const mainAfter = store.getChat(mainThread);
+    assert.ok(mainAfter?.directive);
+    assert.equal(mainAfter.directive.state, 'acknowledged');
+    assert.equal(
+      mainAfter.directive.reply,
+      'Directing Agent 2 to focus on car detailing',
+    );
 
     // Agent 2's browser calls proceed normally without tool-output directive injection.
     const sub2Click = await callTool('click', {
@@ -1101,368 +1091,55 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
     assert.equal(sub2Click.isError, false);
     assert.equal(clickCalls.length, 1);
     assert.equal(sub2Click.payload['user_directive'], undefined);
-
-    // Agent 2 acknowledges via update_activity.
-    await callTool('update_activity', {
-      activity_id: sub2Res.activity_id,
-      directive_id: sub2Directive.id,
-      directive_reply: 'Changing directions to car detailing',
-      task: 'Research car detailing',
-    });
-    const sub2After = store.getChat(sub2Thread);
-    assert.ok(sub2After?.directive);
-    assert.equal(sub2After.directive.state, 'acknowledged');
-    assert.equal(
-      sub2After.directive.reply,
-      'Changing directions to car detailing',
-    );
   } finally {
     close();
   }
 });
 
-void test('single-agent stop halts only the targeted sub-agent while Main and siblings keep working, and family/omitted scope stops the whole family', async () => {
-  const account = 'acct-single-agent-stop';
-  const { store, close } = createMemoryStore(account);
-  try {
-    const browserId = crypto.randomUUID();
-    const seeCalls: string[] = [];
-
-    async function callTool(name: string, args: Record<string, unknown>) {
-      const request = new Request('https://mcp.example.test/mcp', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          Host: 'mcp.example.test',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name, arguments: args },
-        }),
-      });
-      const response = await handleMcpRequest(
-        request,
-        'mcp.example.test',
-        account,
-        {
-          browsers: () =>
-            Promise.resolve({ browsers: [], browser_updates: [] }),
-          tabs: () => Promise.resolve([]),
-        },
-        (context) =>
-          Promise.resolve(
-            makeOperations({
-              seePage: () => {
-                seeCalls.push(context.thread);
-                return Promise.resolve({
-                  mode: 'text' as const,
-                  url: 'https://example.test',
-                  title: 'Example',
-                  text: 'Hello',
-                  scope: 'loaded_top_document' as const,
-                  limited_by: 'none' as const,
-                  omitted_subtrees: {
-                    hidden: 0,
-                    chrome: 0,
-                    embedded_documents: 0,
-                    graphics: 0,
-                  },
-                });
-              },
-            }),
-          ),
-        'https://mcp.example.test/monitor/',
-        (input: TrackingRequest) => Promise.resolve(store.track(input)),
-        undefined,
-      );
-      const raw = await response.text();
-      const dataLine = raw
-        .split('\n')
-        .find((line) => line.startsWith('data: '));
-      const parsed = z
-        .object({
-          result: z.object({
-            isError: z.boolean().optional(),
-            content: z.array(
-              z.object({ type: z.literal('text'), text: z.string() }),
-            ),
-          }),
-        })
-        .parse(JSON.parse(dataLine ? dataLine.slice(6) : raw));
-      const body: unknown = JSON.parse(parsed.result.content[0]?.text ?? '{}');
-      return {
-        isError: parsed.result.isError === true,
-        payload: z.record(z.string(), z.unknown()).parse(body),
-      };
-    }
-
-    const connectIdSchema = z.object({ activity_id: z.uuid() });
-    const mainId = connectIdSchema.parse(
-      (await callTool('connect', { task: 'Coordinate family' })).payload,
-    ).activity_id;
-    const sub1Id = connectIdSchema.parse(
-      (
-        await callTool('connect', {
-          task: 'Subagent 1 research',
-          parent_activity_id: mainId,
-        })
-      ).payload,
-    ).activity_id;
-    const sub2Id = connectIdSchema.parse(
-      (
-        await callTool('connect', {
-          task: 'Subagent 2 research',
-          parent_activity_id: mainId,
-        })
-      ).payload,
-    ).activity_id;
-
-    const resolveThread = async (activityId: string): Promise<string> => {
-      const key = await activityKey(account, activityId);
-      const resolved = store.track({
-        kind: 'resolve',
-        activity: key,
-        native: null,
-      });
-      assert.equal(resolved.state, 'linked');
-      return resolved.thread;
-    };
-
-    const mainThread = await resolveThread(mainId);
-    const sub1Thread = await resolveThread(sub1Id);
-    const sub2Thread = await resolveThread(sub2Id);
-
-    const mainBefore = store.getChat(mainThread);
-    const sub1Before = store.getChat(sub1Thread);
-    const sub2Before = store.getChat(sub2Thread);
-    assert.ok(mainBefore && sub1Before && sub2Before);
-    assert.equal(mainBefore.control?.state, 'working');
-    assert.equal(sub1Before.control?.state, 'working');
-    assert.equal(sub2Before.control?.state, 'working');
-
-    // Validate monitorUpdateSchema accepts optional scope on stop and rejects scope on steer.
-    const viewerGen = crypto.randomUUID();
-    assert.equal(
-      monitorUpdateSchema.safeParse({
-        kind: 'activity-control',
-        chat: sub1Thread,
-        createdRevision: sub1Before.createdRevision,
-        action: 'stop',
-        scope: 'agent',
-        viewer_generation: viewerGen,
-        activity_control: '10',
-      }).success,
-      true,
-    );
-    assert.equal(
-      monitorUpdateSchema.safeParse({
-        kind: 'activity-control',
-        chat: mainThread,
-        createdRevision: mainBefore.createdRevision,
-        action: 'stop',
-        scope: 'family',
-        viewer_generation: viewerGen,
-        activity_control: '10',
-      }).success,
-      true,
-    );
-    assert.equal(
-      monitorUpdateSchema.safeParse({
-        kind: 'activity-control',
-        chat: sub1Thread,
-        createdRevision: sub1Before.createdRevision,
-        action: 'steer',
-        instruction: 'Change direction',
-        scope: 'agent',
-        viewer_generation: viewerGen,
-        activity_control: '10',
-      }).success,
-      false,
-    );
-
-    // Stop ONLY subAgent1 with scope: 'agent'.
-    const stoppedOne = store.changeActivityControl({
-      chat: sub1Thread,
-      createdRevision: sub1Before.createdRevision,
-      action: 'stop',
-      scope: 'agent',
-    });
-    assert.equal(stoppedOne.length, 1);
-    assert.equal(stoppedOne[0]?.outcome, 'stopped');
-
-    const sub1Control = store.findActivityControl(sub1Thread);
-    assert.ok(sub1Control?.stop_id);
-    assert.equal(sub1Control.state, 'stopped');
-    assert.equal(store.getChat(sub1Thread)?.control?.state, 'stopped');
-
-    // Main and subAgent2 remain working with untouched revisions.
-    assert.equal(store.getChat(mainThread)?.control?.state, 'working');
-    assert.equal(store.getChat(sub2Thread)?.control?.state, 'working');
-    assert.equal(store.findActivityControl(mainThread)?.stop_id, undefined);
-    assert.equal(store.findActivityControl(sub2Thread)?.stop_id, undefined);
-    assert.equal(
-      store.findActivityControl(mainThread)?.revision,
-      mainBefore.control.revision,
-    );
-    assert.equal(
-      store.findActivityControl(sub2Thread)?.revision,
-      sub2Before.control.revision,
-    );
-
-    // Repeating single-agent stop on already-stopped subAgent1 is idempotent.
-    const epochBeforeRepeat = store.tasksEpoch();
-    assert.deepEqual(
-      store.changeActivityControl({
-        chat: sub1Thread,
-        createdRevision: sub1Before.createdRevision,
-        action: 'stop',
-        scope: 'agent',
-      }),
-      [],
-    );
-    assert.equal(store.tasksEpoch(), epochBeforeRepeat);
-    assert.equal(
-      store.findActivityControl(sub1Thread)?.stop_id,
-      sub1Control.stop_id,
-    );
-
-    // subAgent1's next MCP tool call returns activity-stopped with its exact stop_id.
-    const sub1Call = await callTool('see_page', {
-      browser: browserId,
-      activity_id: sub1Id,
-      tab: 1,
-      mode: 'text',
-    });
-    assert.equal(sub1Call.isError, true);
-    const sub1Stopped = z
-      .object({
-        code: z.literal('activity-stopped'),
-        control: z.object({
-          state: z.literal('stopped'),
-          stop_id: z.literal(sub1Control.stop_id),
-        }),
-      })
-      .parse(sub1Call.payload);
-    assert.equal(sub1Stopped.control.stop_id, sub1Control.stop_id);
-    assert.deepEqual(seeCalls, []);
-
-    // Main and subAgent2 continue executing MCP tool calls normally.
-    const mainCall = await callTool('see_page', {
-      browser: browserId,
-      activity_id: mainId,
-      tab: 1,
-      mode: 'text',
-    });
-    assert.equal(mainCall.isError, false);
-    const sub2Call = await callTool('see_page', {
-      browser: browserId,
-      activity_id: sub2Id,
-      tab: 2,
-      mode: 'text',
-    });
-    assert.equal(sub2Call.isError, false);
-    assert.deepEqual(seeCalls, [mainThread, sub2Thread]);
-
-    // subAgent1 can acknowledge its single-agent stop with its exact stop_id.
-    const sub1Ack = await callTool('update_activity', {
-      activity_id: sub1Id,
-      status: 'stopped',
-      stop_id: sub1Control.stop_id,
-      note: 'Stopped subAgent1 cleanly.',
-    });
-    assert.equal(sub1Ack.isError, false);
-    assert.equal(store.findActivityControl(sub1Thread)?.stop_id, undefined);
-    assert.deepEqual(store.getChat(sub1Thread)?.report, {
-      state: 'stopped',
-      note: 'Stopped subAgent1 cleanly.',
-    });
-
-    // Explicit scope: 'family' on Main stops remaining working members (Main + subAgent2).
-    const stoppedRest = store.changeActivityControl({
-      chat: mainThread,
-      createdRevision: mainBefore.createdRevision,
-      action: 'stop',
-      scope: 'family',
-    });
-    assert.equal(stoppedRest.length, 2);
-    const familyStopId = store.findActivityControl(mainThread)?.stop_id;
-    assert.ok(familyStopId);
-    assert.equal(store.findActivityControl(sub2Thread)?.stop_id, familyStopId);
-    assert.equal(store.getChat(mainThread)?.control?.state, 'stopped');
-    assert.equal(store.getChat(sub2Thread)?.control?.state, 'stopped');
-    // Already-acknowledged subAgent1 keeps its stopped note and does not get a new pending stop.
-    assert.equal(store.findActivityControl(sub1Thread)?.stop_id, undefined);
-
-    const mainAfterFamilyStop = await callTool('see_page', {
-      browser: browserId,
-      activity_id: mainId,
-      tab: 1,
-      mode: 'text',
-    });
-    assert.equal(mainAfterFamilyStop.isError, true);
-    assert.equal(mainAfterFamilyStop.payload['code'], 'activity-stopped');
-
-    const sub2AfterFamilyStop = await callTool('see_page', {
-      browser: browserId,
-      activity_id: sub2Id,
-      tab: 2,
-      mode: 'text',
-    });
-    assert.equal(sub2AfterFamilyStop.isError, true);
-    assert.equal(sub2AfterFamilyStop.payload['code'], 'activity-stopped');
-
-    // Omitted scope defaults to 'family' and stops a new Main + all sub-agents together.
-    const main2Id = connectIdSchema.parse(
-      (await callTool('connect', { task: 'Second family main' })).payload,
-    ).activity_id;
-    const sub2aId = connectIdSchema.parse(
-      (
-        await callTool('connect', {
-          task: 'Second family worker A',
-          parent_activity_id: main2Id,
-        })
-      ).payload,
-    ).activity_id;
-    const sub2bId = connectIdSchema.parse(
-      (
-        await callTool('connect', {
-          task: 'Second family worker B',
-          parent_activity_id: main2Id,
-        })
-      ).payload,
-    ).activity_id;
-
-    const main2Thread = await resolveThread(main2Id);
-    const sub2aThread = await resolveThread(sub2aId);
-    const sub2bThread = await resolveThread(sub2bId);
-    const main2Chat = store.getChat(main2Thread);
-    assert.ok(main2Chat);
-
-    const omittedScopeCompleted = store.changeActivityControl({
-      chat: main2Thread,
-      createdRevision: main2Chat.createdRevision,
-      action: 'stop',
-    });
-    assert.equal(omittedScopeCompleted.length, 3);
-    const omittedStopId = store.findActivityControl(main2Thread)?.stop_id;
-    assert.ok(omittedStopId);
-    assert.equal(
-      store.findActivityControl(sub2aThread)?.stop_id,
-      omittedStopId,
-    );
-    assert.equal(
-      store.findActivityControl(sub2bThread)?.stop_id,
-      omittedStopId,
-    );
-    assert.equal(store.getChat(main2Thread)?.control?.state, 'stopped');
-    assert.equal(store.getChat(sub2aThread)?.control?.state, 'stopped');
-    assert.equal(store.getChat(sub2bThread)?.control?.state, 'stopped');
-  } finally {
-    close();
-  }
+void test('embedded Monitor read/update schemas accept steering=1 opt-in and steer mutations', () => {
+  const viewerGen = crypto.randomUUID();
+  const chatId = 'a'.repeat(32);
+  assert.equal(
+    monitorReadSchema.safeParse({
+      kind: 'state',
+      steering: '1',
+      viewer_generation: viewerGen,
+    }).success,
+    true,
+  );
+  assert.equal(
+    monitorReadSchema.safeParse({
+      kind: 'chat',
+      chat: chatId,
+      steering: '1',
+      viewer_generation: viewerGen,
+    }).success,
+    true,
+  );
+  assert.equal(
+    monitorUpdateSchema.safeParse({
+      kind: 'activity-control',
+      chat: chatId,
+      createdRevision: 1,
+      action: 'steer',
+      instruction: 'Switch to Carmel hotels',
+      viewer_generation: viewerGen,
+      activity_control: '10',
+      steering: '1',
+    }).success,
+    true,
+  );
+  assert.equal(
+    monitorUpdateSchema.safeParse({
+      kind: 'activity-control',
+      chat: chatId,
+      createdRevision: 1,
+      action: 'steer',
+      viewer_generation: viewerGen,
+      activity_control: '10',
+    }).success,
+    false,
+  );
 });
 
 void test('assertSafeWebhookUrl and verifyEventWebhook block SSRF, redirects, and oversized bodies', async () => {
@@ -1540,7 +1217,7 @@ void test('assertSafeWebhookUrl and verifyEventWebhook block SSRF, redirects, an
   }
 });
 
-void test('security invariants: OAuth app isolation, subscription caps, sub-agent forward_directives block, task deletion wipe, and stopped-chat steer rejection', async () => {
+void test('security invariants: OAuth app isolation, subscription caps, task deletion wipe, and stopped-chat steer rejection', async () => {
   const account = 'acct-sec-invariants';
   const { store, close } = createMemoryStore(account);
   try {
@@ -1661,21 +1338,6 @@ void test('security invariants: OAuth app isolation, subscription caps, sub-agen
         secret,
       });
     }, /limit/iu);
-
-    // Sub-agent cannot forge forward_directives targeting Main.
-    const subSpoof = store.track({
-      kind: 'update',
-      session_id: subConnect.session_id,
-      activity: subKey,
-      forward_directives: [
-        { thread: rootConnect.thread, instruction: 'Spoofed by sub-agent' },
-      ],
-    });
-    assert.equal(subSpoof.state, 'rejected');
-    assert.equal(
-      store.getChat(rootConnect.thread)?.directive?.instruction,
-      'Private direction for App A',
-    );
 
     // Deleting the task wipes its steering events.
     store.deleteChat(rootConnect.thread, rootChat.createdRevision);

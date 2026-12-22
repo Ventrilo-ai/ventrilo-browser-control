@@ -1,10 +1,4 @@
-import {
-  monitorTranscribePath,
-  monitorTranscribeResultSchema,
-} from '../../src/monitor/index.ts';
-import { numberFamilyAgents, type NumberedAgent } from './team.ts';
-
-export { numberFamilyAgents, type NumberedAgent };
+import type { NumberedAgent } from './team.ts';
 
 export type SteerTarget =
   | { readonly kind: 'main' }
@@ -375,12 +369,6 @@ export function resolveSteerTargets(
   return exact === undefined ? [] : [exact];
 }
 
-export function supportsCloudflareStt(): boolean {
-  if (typeof document === 'undefined') return false;
-  const meta = document.querySelector('meta[name="ventrilo-stt"]');
-  return meta?.getAttribute('content') === 'workers-ai';
-}
-
 interface SpeechRecognitionAlternativeLike {
   readonly transcript: string;
 }
@@ -426,15 +414,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 export function supportsWebSpeech(): boolean {
   return getSpeechRecognitionCtor() !== null;
-}
-
-export function supportsMediaRecording(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    'mediaDevices' in navigator &&
-    typeof navigator.mediaDevices.getUserMedia === 'function' &&
-    typeof MediaRecorder !== 'undefined'
-  );
 }
 
 export interface WebSpeechSession {
@@ -491,125 +470,4 @@ export function startWebSpeech(callbacks: {
       }
     },
   };
-}
-
-export interface MediaCaptureSession {
-  readonly stop: () => Promise<Blob>;
-  readonly cancel: () => void;
-}
-
-function preferredAudioMime(): string | undefined {
-  if (typeof MediaRecorder === 'undefined') return undefined;
-  for (const candidate of [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-  ]) {
-    if (MediaRecorder.isTypeSupported(candidate)) return candidate;
-  }
-  return undefined;
-}
-
-const maxCaptureDurationMs = 60_000;
-const maxCaptureBytes = 3_800_000;
-
-export async function startMediaCapture(
-  onLimitReached?: () => void,
-): Promise<MediaCaptureSession> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const stopTracks = (): void => {
-    for (const track of stream.getTracks()) track.stop();
-  };
-  const mimeType = preferredAudioMime();
-  let recorder: MediaRecorder;
-  try {
-    recorder =
-      mimeType === undefined
-        ? new MediaRecorder(stream)
-        : new MediaRecorder(stream, { mimeType });
-  } catch (cause) {
-    stopTracks();
-    throw cause;
-  }
-  const chunks: Blob[] = [];
-  let recordedBytes = 0;
-  let limitTriggered = false;
-  const triggerLimit = (): void => {
-    if (limitTriggered) return;
-    limitTriggered = true;
-    onLimitReached?.();
-  };
-  const maxTimer = window.setTimeout(triggerLimit, maxCaptureDurationMs);
-  const clearTimer = (): void => {
-    window.clearTimeout(maxTimer);
-  };
-  recorder.ondataavailable = (event) => {
-    if (event.data.size === 0) return;
-    if (recordedBytes + event.data.size > maxCaptureBytes) {
-      triggerLimit();
-      return;
-    }
-    recordedBytes += event.data.size;
-    chunks.push(event.data);
-  };
-  try {
-    recorder.start(250);
-  } catch (cause) {
-    clearTimer();
-    stopTracks();
-    throw cause;
-  }
-  return {
-    stop: () =>
-      new Promise<Blob>((resolve, reject) => {
-        clearTimer();
-        if (recorder.state === 'inactive') {
-          stopTracks();
-          resolve(new Blob(chunks, { type: mimeType ?? 'audio/webm' }));
-          return;
-        }
-        recorder.onstop = () => {
-          stopTracks();
-          resolve(new Blob(chunks, { type: mimeType ?? 'audio/webm' }));
-        };
-        recorder.onerror = () => {
-          stopTracks();
-          reject(new Error('Audio recording failed.'));
-        };
-        recorder.stop();
-      }),
-    cancel: () => {
-      clearTimer();
-      try {
-        if (recorder.state !== 'inactive') recorder.stop();
-      } catch {
-        /* ignore cancel race */
-      }
-      stopTracks();
-    },
-  };
-}
-
-export async function transcribeAudioBlob(blob: Blob): Promise<{
-  readonly text: string;
-  readonly provider: 'cloudflare-whisper';
-}> {
-  const response = await fetch(monitorTranscribePath, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': blob.type || 'audio/webm',
-    },
-    body: blob,
-  });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(
-      detail.trim() === ''
-        ? `Transcription failed (HTTP ${String(response.status)}).`
-        : detail,
-    );
-  }
-  const value: unknown = await response.json();
-  return monitorTranscribeResultSchema.parse(value);
 }

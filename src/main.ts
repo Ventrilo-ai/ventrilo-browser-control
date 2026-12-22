@@ -56,7 +56,6 @@ import {
   routeBrowserUninstall,
   enrollBrowser,
   authorizeBrowserSession,
-  authorizeMonitorTranscribe,
   retireBrowserSession,
   readAppGrantStates,
   recordAppGrantExchange,
@@ -104,8 +103,6 @@ import {
   browserSetupMonitorUrl,
   browserUninstallPath,
   monitorAccountStampQuery,
-  monitorTranscribePath,
-  monitorTranscribeResultSchema,
   parseExtensionOriginId,
 } from './monitor/index.ts';
 
@@ -132,16 +129,10 @@ const assetTypes: Readonly<Record<string, string>> = {
 
 const hstsHeaderValue = 'max-age=31536000';
 
-interface WorkersAiBinding {
-  run(model: string, input: Record<string, unknown>): Promise<unknown>;
-}
-
 interface WorkerEnvironment extends SignInEnvironment {
   readonly OAUTH_KV: SignInEnvironment['OAUTH_KV'] & {
     get(keys: string[]): Promise<Map<string, string | null>>;
   };
-  /** Optional Cloudflare Workers AI binding for Monitor voice transcription. */
-  readonly AI?: WorkersAiBinding;
   /** This Worker's own public origin, such as `https://mcp.ventrilo.ai`. */
   readonly MCP_ORIGIN: string;
   readonly POSTHOG_PROJECT_TOKEN?: unknown;
@@ -310,162 +301,6 @@ function accountDeletionMeta(env: WorkerEnvironment): string {
     : `<meta name="ventrilo-account-deletion" content="${escapeHtml(target.href)}">`;
 }
 
-function sttMeta(env: WorkerEnvironment): string {
-  return env.AI === undefined
-    ? ''
-    : '<meta name="ventrilo-stt" content="workers-ai">';
-}
-
-const maxTranscribeBytes = 4 * 1024 * 1024;
-
-const allowedTranscribeMimeTypes = new Set([
-  'audio/webm',
-  'audio/mp4',
-  'audio/ogg',
-  'audio/wav',
-  'audio/mpeg',
-  'audio/x-m4a',
-]);
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  const chunkSize = 0x4000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const chunk = bytes.subarray(offset, offset + chunkSize);
-    parts.push(String.fromCharCode(...chunk));
-  }
-  return btoa(parts.join(''));
-}
-
-async function readBoundedBytes(
-  request: Request,
-  maxBytes: number,
-): Promise<Uint8Array | 'too_large'> {
-  const reader = request.body?.getReader();
-  if (reader === undefined) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        return 'too_large';
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return combined;
-}
-
-async function transcribeMonitorAudio(
-  request: Request,
-  env: WorkerEnvironment,
-  origin: URL,
-  monitorSession: Parameters<typeof authorizeMonitorTranscribe>[1],
-): Promise<Response> {
-  const headers = {
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  };
-  if (request.method !== 'POST')
-    return new Response('POST required.', { status: 405, headers });
-  if (
-    request.headers.get('Origin') !== origin.origin ||
-    request.headers.get('Sec-Fetch-Site') === 'cross-site'
-  )
-    return new Response('Origin not allowed.', { status: 403, headers });
-  if (env.AI === undefined)
-    return Response.json(
-      { error: 'Cloudflare Workers AI transcription is not enabled.' },
-      { status: 501, headers },
-    );
-  const mimeType =
-    request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() ??
-    '';
-  if (!allowedTranscribeMimeTypes.has(mimeType))
-    return Response.json(
-      { error: 'Unsupported audio media type.' },
-      { status: 415, headers },
-    );
-  const rawLength = request.headers.get('Content-Length');
-  if (rawLength !== null) {
-    const declaredLength = Number(rawLength);
-    if (!Number.isFinite(declaredLength) || declaredLength < 0)
-      return Response.json(
-        { error: 'Invalid Content-Length.' },
-        { status: 400, headers },
-      );
-    if (declaredLength > maxTranscribeBytes)
-      return Response.json(
-        { error: 'Audio clip exceeds the 4 MiB limit.' },
-        { status: 413, headers },
-      );
-  }
-  const auth = await authorizeMonitorTranscribe(
-    env.BROWSER_BRIDGES,
-    monitorSession,
-  );
-  if (auth === 'unauthorized')
-    return new Response('Sign in to Ventrilo first.', { status: 401, headers });
-  if (auth === 'rate_limited')
-    return Response.json(
-      {
-        error: 'Too many transcription requests. Wait a moment and try again.',
-      },
-      { status: 429, headers },
-    );
-  const bytes = await readBoundedBytes(request, maxTranscribeBytes);
-  if (bytes === 'too_large')
-    return Response.json(
-      { error: 'Audio clip exceeds the 4 MiB limit.' },
-      { status: 413, headers },
-    );
-  if (bytes.byteLength === 0)
-    return Response.json(
-      { error: 'Audio clip is empty.' },
-      { status: 400, headers },
-    );
-  try {
-    const base64Audio = bytesToBase64(bytes);
-    const raw = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
-      audio: base64Audio,
-      task: 'transcribe',
-      vad_filter: true,
-    });
-    const text =
-      typeof raw === 'object' &&
-      raw !== null &&
-      'text' in raw &&
-      typeof raw.text === 'string'
-        ? raw.text.trim()
-        : '';
-    return Response.json(
-      monitorTranscribeResultSchema.parse({
-        text: text.slice(0, 2000),
-        provider: 'cloudflare-whisper',
-      }),
-      { headers },
-    );
-  } catch (cause) {
-    console.error(new Error('Monitor audio transcription failed.', { cause }));
-    return Response.json(
-      { error: 'Transcription failed. Try speaking again or typing.' },
-      { status: 502, headers },
-    );
-  }
-}
-
 function hostedMonitorHtml(
   env: WorkerEnvironment,
   email: string | null,
@@ -473,7 +308,7 @@ function hostedMonitorHtml(
   return monitorHtml.replace(
     '</head>',
     () => `<link rel="icon" href="/monitor/icon.svg" type="image/svg+xml">
-${monitorProfileHead(email)}${extensionIdentityMeta(env.EXTENSION_ORIGIN)}${extensionStoreMeta(env.EXTENSION_INSTALL)}${accountDeletionMeta(env)}${usageAnalyticsMeta(env)}${sttMeta(env)}\n</head>`,
+${monitorProfileHead(email)}${extensionIdentityMeta(env.EXTENSION_ORIGIN)}${extensionStoreMeta(env.EXTENSION_INSTALL)}${accountDeletionMeta(env)}${usageAnalyticsMeta(env)}\n</head>`,
   );
 }
 
@@ -703,12 +538,6 @@ async function appResponse(
           'Cross-Origin-Resource-Policy': 'same-origin',
         },
       });
-    }
-    if (path === monitorTranscribePath) {
-      const boundSession = await bindBrowserSession(env.OAUTH_KV, session);
-      if (boundSession === null)
-        return new Response('Sign in to Ventrilo first.', { status: 401 });
-      return transcribeMonitorAudio(request, env, origin, boundSession);
     }
     const monitorSession = isMonitorProducerPath(path)
       ? session

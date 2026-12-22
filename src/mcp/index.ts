@@ -9,7 +9,6 @@ import {
   activityReportSchema,
   activityStatusSchema,
   activityDirectiveReplySchema,
-  forwardDirectiveSchema,
   activityKey,
   type AgentHost,
   browserConnectPath,
@@ -850,7 +849,7 @@ function createServer(
     'update_activity',
     {
       description:
-        'Report a change to the task, its status, or its originating chat_url, or acknowledge a ventrilo.monitor.directive MCP Event. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop, then end this turn. When acknowledging a ventrilo.monitor.directive event, confirm its directive_id with a short first-person directive_reply (for example, "Changing directions to …"), and main agents can forward targeted directives using forward_directives with exact thread IDs from the event roster. On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
+        'Report a change to the task, its status, or its originating chat_url, or acknowledge a ventrilo.monitor.directive MCP Event. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop, then end this turn. When acknowledging a ventrilo.monitor.directive event, confirm its directive_id with a short first-person directive_reply (for example, "Changing directions to …"). On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
       inputSchema: z
         .strictObject({
           activity_id: activityIdSchema,
@@ -874,14 +873,6 @@ function createServer(
             .describe(
               'With directive_id, a short first-person confirmation of the new direction you are taking, such as "Changing directions to …" (shown with a green check on Monitor).',
             ),
-          forward_directives: z
-            .array(forwardDirectiveSchema)
-            .min(1)
-            .max(16)
-            .optional()
-            .describe(
-              'Optional fan-out from a main agent: send targeted steering instructions to specific sub-agents using their exact thread IDs from the ventrilo.monitor.directive event roster.',
-            ),
           note: activityNoteSchema
             .optional()
             .describe(
@@ -889,15 +880,13 @@ function createServer(
             ),
         })
         .refine(
-          ({ task, status, chat_url, directive_id, forward_directives }) =>
+          ({ task, status, chat_url, directive_id }) =>
             task !== undefined ||
             status !== undefined ||
             chat_url !== undefined ||
-            directive_id !== undefined ||
-            forward_directives !== undefined,
+            directive_id !== undefined,
           {
-            error:
-              'Supply a changed task, status, chat_url, directive_id, or forward_directives.',
+            error: 'Supply a changed task, status, chat_url, or directive_id.',
           },
         )
         .refine(
@@ -908,15 +897,13 @@ function createServer(
             chat_url,
             directive_id,
             directive_reply,
-            forward_directives,
           }) =>
             status === 'stopped'
               ? stop_id !== undefined &&
                 task === undefined &&
                 chat_url === undefined &&
                 directive_id === undefined &&
-                directive_reply === undefined &&
-                forward_directives === undefined
+                directive_reply === undefined
               : stop_id === undefined,
           {
             error:
@@ -993,8 +980,7 @@ function createServer(
         args.task === undefined &&
         report === undefined &&
         chatLink.url === null &&
-        args.directive_id === undefined &&
-        args.forward_directives === undefined
+        args.directive_id === undefined
       )
         return withActivity(
           { content: [] },
@@ -1018,9 +1004,6 @@ function createServer(
           ...(args.directive_reply === undefined
             ? {}
             : { directive_reply: args.directive_reply }),
-          ...(args.forward_directives === undefined
-            ? {}
-            : { forward_directives: args.forward_directives }),
         });
       } catch (cause) {
         const error = new Error(

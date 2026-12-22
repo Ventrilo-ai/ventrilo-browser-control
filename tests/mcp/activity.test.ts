@@ -691,7 +691,6 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
     'chat_url',
     'directive_id',
     'directive_reply',
-    'forward_directives',
     'note',
     'status',
     'stop_id',

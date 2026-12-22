@@ -7,7 +7,6 @@ import {
   activityControlQuery,
   activityControlVersions,
   activityDirectiveInstructionSchema,
-  activityStopScopeSchema,
   browserRenameSchema,
   browserMetadataQuery,
   browserMetadataVersion,
@@ -17,6 +16,8 @@ import {
   monitorRequestGenerationQuery,
   pageStatusQuery,
   pinSchema,
+  steeringQuery,
+  steeringVersion,
   visibilitySchema,
 } from './contracts.ts';
 
@@ -24,6 +25,7 @@ const browserMetadataOptIn = z
   .literal(['1', browserMetadataVersion])
   .optional();
 const activityControlOptIn = z.enum(activityControlVersions(1)).optional();
+const steeringOptIn = z.literal(steeringVersion).optional();
 const optionalViewerGeneration = z.uuid().optional();
 
 export const usageAnalyticsPath = '/monitor/usage-analytics';
@@ -55,12 +57,14 @@ export const monitorReadSchema = z.discriminatedUnion('kind', [
     before: z.string().max(256).optional(),
     [browserMetadataQuery]: browserMetadataOptIn,
     [activityControlQuery]: activityControlOptIn,
+    [steeringQuery]: steeringOptIn,
     [monitorRequestGenerationQuery]: optionalViewerGeneration,
   }),
   z.object({
     kind: z.literal('chat'),
     chat: chatKeySchema,
     [activityControlQuery]: activityControlOptIn,
+    [steeringQuery]: steeringOptIn,
     [monitorRequestGenerationQuery]: optionalViewerGeneration,
   }),
   z.object({
@@ -89,19 +93,19 @@ export const monitorUpdateSchema = z.discriminatedUnion('kind', [
       chat: chatKeySchema,
       createdRevision: z.int().nonnegative(),
       action: z.enum(['stop', 'steer']),
-      scope: activityStopScopeSchema.optional(),
       instruction: activityDirectiveInstructionSchema.optional(),
       kind: z.literal('activity-control'),
       [monitorRequestGenerationQuery]: z.uuid(),
       [browserMetadataQuery]: browserMetadataOptIn,
       [activityControlQuery]: z.enum(activityControlVersions(3)),
+      [steeringQuery]: steeringOptIn,
     })
     .refine(
-      ({ action, instruction, scope }) =>
+      ({ action, instruction }) =>
         action === 'steer'
-          ? instruction !== undefined && scope === undefined
+          ? instruction !== undefined
           : instruction === undefined,
-      'A steer mutation requires instruction and must omit scope; stop must omit instruction.',
+      'A steer mutation requires instruction; stop must omit instruction.',
     ),
   z.object({
     ...visibilitySchema.shape,
@@ -145,6 +149,7 @@ export const monitorUpdateSchema = z.discriminatedUnion('kind', [
     [monitorRequestGenerationQuery]: z.uuid(),
     [browserMetadataQuery]: browserMetadataOptIn,
     [activityControlQuery]: activityControlOptIn,
+    [steeringQuery]: steeringOptIn,
   }),
 ]);
 export type MonitorRead = z.infer<typeof monitorReadSchema>;

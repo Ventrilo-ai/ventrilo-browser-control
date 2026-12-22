@@ -384,13 +384,9 @@ function snapshotResponse(
   includeSteering: boolean,
   generation: string | undefined,
 ): Response {
-  const { eventSubscribers, ...rest } = snapshot;
   return Response.json(
     {
-      ...rest,
-      ...(includeSteering && eventSubscribers !== undefined
-        ? { eventSubscribers }
-        : {}),
+      ...snapshot,
       ...(generation === undefined ? {} : { generation }),
       browsers: includeBrowserMetadata
         ? snapshot.browsers

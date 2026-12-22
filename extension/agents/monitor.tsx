@@ -1033,9 +1033,8 @@ export function Monitor({
         event.key !== 'Escape' ||
         event.repeat ||
         current.current === null ||
-        document.querySelector(
-          'dialog[open], [popover]:popover-open:not(.steer-island)',
-        ) !== null ||
+        document.querySelector('dialog[open], [popover]:popover-open') !==
+          null ||
         typing(event.target)
       )
         return;

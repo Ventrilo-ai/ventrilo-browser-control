@@ -48,8 +48,6 @@ export interface FrameRenderParams {
   readonly agents?: readonly TimelapseAgent[] | undefined;
 }
 
-export type RenderTimelapseFrameParams = FrameRenderParams;
-
 const ventriloIconPath =
   'M0.0170898 0.00976562V10.8983L6.54699 17.4527V6.56418L0.0170898 0.00976562ZM13.0769 10.8983L6.54699 17.4527L13.0769 24.0072L19.6068 17.4527V6.56418L13.0769 0.00976562V10.8983Z';
 const cachedPaths = new Map<string, Path2D>();

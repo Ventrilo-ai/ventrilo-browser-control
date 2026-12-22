@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   activityKey,
   assertSafeWebhookUrl,
+  decodeWebhookSecret,
   mcpEventName,
   mcpEventSubscriptionIdSchema,
   type McpEventPollResult,
@@ -146,20 +147,6 @@ const directiveEventDescriptor = {
   },
 };
 
-function validateWebhookSecret(secret: string): string {
-  if (!secret.startsWith('whsec_'))
-    throw new Error('Webhook delivery.secret must start with whsec_.');
-  let decoded: string;
-  try {
-    decoded = atob(secret.slice('whsec_'.length));
-  } catch (cause) {
-    throw new Error('Webhook delivery.secret must be valid base64.', { cause });
-  }
-  if (decoded.length < 24 || decoded.length > 64)
-    throw new Error('Webhook delivery.secret must decode to 24–64 bytes.');
-  return secret;
-}
-
 async function deterministicSubscriptionId(
   account: string,
   ownerApp: string,
@@ -215,7 +202,8 @@ export function registerMcpEvents(
     { params: subscribeParamsSchema },
     async (params) => {
       const url = assertSafeWebhookUrl(params.delivery.url, ownOrigin);
-      const secret = validateWebhookSecret(params.delivery.secret);
+      decodeWebhookSecret(params.delivery.secret);
+      const secret = params.delivery.secret;
       const scopedActivity =
         params.arguments?.activity_id === undefined
           ? null

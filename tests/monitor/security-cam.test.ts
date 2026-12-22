@@ -288,7 +288,7 @@ void it('renders read-only Security Cam tiles and Live Chat rows without steerin
   assert.match(chatHtml, /Agent 1/);
   assert.match(chatHtml, /Sorted hotels by rating/);
   assert.doesNotMatch(chatHtml, /stream-chat-composer/);
-  assert.doesNotMatch(chatHtml, /stream-chat-callout/);
+  assert.doesNotMatch(chatHtml, /data-kind="directive"/);
   assert.doesNotMatch(chatHtml, /data-state=/);
 });
 
