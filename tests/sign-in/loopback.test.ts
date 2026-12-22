@@ -26,6 +26,10 @@ import {
   type LocalCliStatus,
 } from '../../src/sign-in/local-cli-contracts.ts';
 import {
+  createHostedAutoEnable,
+  hostedAutoEnableStorageKey,
+} from '../../src/sign-in/local-cli-page.ts';
+import {
   mountLocalCliControls,
   wireCopyCommands,
 } from '../../src/sign-in/local-cli-ui.ts';
@@ -984,6 +988,10 @@ void it('serves the no-login /local-cli enablement page and script without cooki
   );
   const html = await htmlRes.text();
   assert.match(html, /Local CLI access/u);
+  assert.match(html, /No debugger notice/u);
+  assert.match(html, /Replay steps with Monitor/u);
+  assert.match(html, /\/assets\/local-cli-monitor-preview\.jpg/u);
+  assert.doesNotMatch(html, /Continue with Google|Continue with ChatGPT/u);
   assert.match(
     html,
     new RegExp(
@@ -1781,6 +1789,127 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   ]);
   assert.equal(fbButton.hasAttribute('data-copied'), true);
   assert.equal(fbTip.textContent, 'Copied');
+});
+
+void it('auto-opens the extension confirmation tab once per hosted /local-cli session and suppresses after grant, disable, or hidden tab', async (t) => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+  };
+  const disabledOptional: LocalCliStatus = {
+    installed: true,
+    granted: false,
+    optional: true,
+    connected: false,
+    stopped: false,
+    extensionVersion: '1.0.7',
+  };
+
+  // 1. Starts uninstalled (null) -> post-install focus loads disabled optional -> triggers enable once.
+  const dom = installLocalCliDom(t, { hosted: true });
+  const loadQueue: (() => Promise<LocalCliStatus | null>)[] = [
+    () => Promise.resolve(null),
+    () => Promise.resolve(disabledOptional),
+    () => Promise.resolve(disabledOptional),
+  ];
+  let enableCalls = 0;
+  const autoEnable = createHostedAutoEnable({ storage, isVisible: () => true });
+  mountLocalCliControls({
+    loadStatus: () => {
+      const next = loadQueue.shift();
+      return next !== undefined ? next() : Promise.resolve(disabledOptional);
+    },
+    onEnable: () => {
+      enableCalls += 1;
+      autoEnable.suppress();
+      return Promise.resolve({ status: 'opened-extension-page' });
+    },
+    onResume: () => Promise.resolve({ status: 'enabled', connected: true }),
+    onDisable: () => {
+      autoEnable.suppress();
+      return Promise.resolve({ status: 'disabled' });
+    },
+    onStatus: (status, { triggerEnable }) => {
+      autoEnable.maybeEnable(status, triggerEnable);
+    },
+    copy: fixtureLocalCliCopy,
+    maxPollAttempts: 0,
+  });
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 0);
+  assert.equal(store.get(hostedAutoEnableStorageKey), undefined);
+
+  // Returning focus after install detects disabled optional status and auto-triggers enable once.
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 1);
+  assert.equal(store.get(hostedAutoEnableStorageKey), '1');
+
+  // A subsequent focus refresh or fresh mount in the same sessionStorage tab does not auto-open again.
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 1);
+
+  const reloaded = createHostedAutoEnable({ storage, isVisible: () => true });
+  let reloadedTriggers = 0;
+  assert.equal(
+    reloaded.maybeEnable(disabledOptional, () => {
+      reloadedTriggers += 1;
+    }),
+    false,
+  );
+  assert.equal(reloadedTriggers, 0);
+
+  // 2. Hidden tabs wait until visible, built-in non-optional extensions never auto-open,
+  //    and already-granted or explicitly disabled sessions suppress future auto-open.
+  const freshStore = new Map<string, string>();
+  const freshStorage = {
+    getItem: (key: string) => freshStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      freshStore.set(key, value);
+    },
+  };
+  let visible = false;
+  const gated = createHostedAutoEnable({
+    storage: freshStorage,
+    isVisible: () => visible,
+  });
+  let gatedCalls = 0;
+  assert.equal(
+    gated.maybeEnable({ ...disabledOptional, optional: false }, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(
+    gated.maybeEnable(disabledOptional, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(gatedCalls, 0);
+  visible = true;
+  assert.equal(
+    gated.maybeEnable(
+      { ...disabledOptional, granted: true, connected: true },
+      () => {
+        gatedCalls += 1;
+      },
+    ),
+    false,
+  );
+  // Once granted was observed, later disabling does not auto-reopen.
+  assert.equal(
+    gated.maybeEnable(disabledOptional, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(gatedCalls, 0);
+  assert.equal(freshStore.get(hostedAutoEnableStorageKey), '1');
 });
 
 void it('consolidates same-account replacement in handleAccessKeySignIn into one KV index write and restores prior session on retirement failure', async (t) => {

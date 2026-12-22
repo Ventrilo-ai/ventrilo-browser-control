@@ -941,48 +941,14 @@ void it(
       state: 'visible',
     });
 
-    // 2. Install the optional-permission onboarding extension -> returns to /local-cli without opening /signin.
+    // 2. Install the optional-permission onboarding extension -> reloads /local-cli without
+    //    opening /signin, and /local-cli automatically opens local-cli.html#enable (1-click handoff).
     const workerPromise = context.waitForEvent('serviceworker');
+    const extensionPageOpened = context.waitForEvent('page');
     await cdp.send('Extensions.loadUnpacked', {
       path: path.resolve('dist/onboarding/extension'),
     });
     const extension = await workerPromise;
-    await delay(500);
-    assert.equal(
-      context.pages().some((page) => page.url().startsWith(`${origin}/signin`)),
-      false,
-      'Installing with /local-cli open must not redirect to /signin',
-    );
-
-    // 3. Hosted /local-cli detects the extension and shows Disabled; worker starts without connectNative.
-    await localCliPage.bringToFront();
-    await localCliPage.evaluate(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await localCliPage.locator('#local-cli-controls').waitFor({
-      state: 'visible',
-    });
-    assert.equal(
-      await localCliPage.locator('#local-cli-badge').textContent(),
-      'Disabled',
-    );
-    const workerState = await extension.evaluate(() => ({
-      optional:
-        chrome.runtime
-          .getManifest()
-          .optional_permissions?.includes('nativeMessaging') === true,
-      connectNativeType: typeof chrome.runtime.connectNative,
-    }));
-    assert.deepEqual(workerState, {
-      optional: true,
-      connectNativeType: 'undefined',
-    });
-
-    // 4. Clicking Enable Local CLI on /local-cli opens chrome-extension://<id>/local-cli.html#enable.
-    const extensionPageOpened = context.waitForEvent('page');
-    await localCliPage
-      .getByRole('button', { name: 'Enable Local CLI', exact: true })
-      .click();
     const extensionPage = await extensionPageOpened;
     await extensionPage.waitForURL(
       (url) =>
@@ -990,6 +956,13 @@ void it(
         url.pathname === '/local-cli.html' &&
         url.hash === '#enable',
     );
+    assert.equal(
+      context.pages().some((page) => page.url().startsWith(`${origin}/signin`)),
+      false,
+      'Installing with /local-cli open must not redirect to /signin',
+    );
+
+    // 3. Extension confirmation tab focuses Enable Local CLI; worker starts without connectNative.
     await extensionPage.locator('#local-cli-controls').waitFor({
       state: 'visible',
     });
@@ -1003,6 +976,48 @@ void it(
       ),
       true,
       'Fallback page focuses Enable Local CLI on #enable',
+    );
+    const workerState = await extension.evaluate(() => ({
+      optional:
+        chrome.runtime
+          .getManifest()
+          .optional_permissions?.includes('nativeMessaging') === true,
+      connectNativeType: typeof chrome.runtime.connectNative,
+    }));
+    assert.deepEqual(workerState, {
+      optional: true,
+      connectNativeType: 'undefined',
+    });
+
+    // 4. Returning to /local-cli and reloading in the same tab session shows Disabled controls
+    //    without auto-opening a second confirmation tab, while clicking Enable manually still works.
+    const pagesBeforeReload = context.pages().length;
+    await localCliPage.bringToFront();
+    await localCliPage.locator('#local-cli-controls').waitFor({
+      state: 'visible',
+    });
+    assert.equal(
+      await localCliPage.locator('#local-cli-badge').textContent(),
+      'Disabled',
+    );
+    await localCliPage.reload();
+    await localCliPage.locator('#local-cli-controls').waitFor({
+      state: 'visible',
+    });
+    await delay(400);
+    assert.equal(
+      context.pages().length,
+      pagesBeforeReload,
+      'Reloading /local-cli must not auto-open a second confirmation tab',
+    );
+    await localCliPage
+      .getByRole('button', { name: 'Enable Local CLI', exact: true })
+      .click();
+    await delay(300);
+    assert.equal(
+      extensionPage.isClosed(),
+      false,
+      'Existing confirmation tab remains open after manual Enable click',
     );
 
     // 5. Reloading the extension (the recovery path used when connectNative is unbound after grant)

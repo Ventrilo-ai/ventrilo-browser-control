@@ -2141,6 +2141,7 @@ void it('serves constant public sign-in assets without checking the account fenc
   const checks = server.deletionChecks();
   for (const path of [
     '/assets/hero-bg.jpg',
+    '/assets/local-cli-monitor-preview.jpg',
     '/assets/Inter-Regular.woff2',
     '/assets/Inter-Medium.woff2',
     '/assets/Inter-SemiBold.woff2',
