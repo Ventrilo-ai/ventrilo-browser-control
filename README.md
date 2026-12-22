@@ -109,27 +109,30 @@ Store extension.
    Switching from 1a? Disable the Store extension in this profile. An installed
    CLI host can still control the unpacked build independently of MCP approvals.
 
-3. Run the printed `start --pair` command and leave it running. For a different
-   Chrome profile, add `--no-open` and open the link there. Choose **Connect
-   this browser** if prompted.
+3. Pair Chrome on this computer. Run the printed `start --pair` command and
+   leave it running. For a different Chrome profile, add `--no-open` and open
+   the link there. Choose **Connect this browser** if prompted.
 
-4. Add **one** connection in your client. Approve the app with **Connect** in
-   the same Chrome profile.
+4. Choose **HTTP** for separate app approvals and Replay after your app quits.
+   Choose **stdio** to let your app start the server. Stdio clients using the
+   same Ventrilo home share one approval. Click **Connect** in the same Chrome
+   profile when prompted.
 
-   - **HTTP** gives each registration its own approval. Use
-     `http://127.0.0.1:47821/mcp`. For Codex, run this in another shell.
+   - **HTTP** · Keep the terminal open. Use `http://127.0.0.1:47821/mcp`. For
+     Codex, run this in another shell.
 
      ```bash
      codex mcp add ventrilo --url http://127.0.0.1:47821/mcp
      ```
 
-   - **stdio** can start the server for you next time. Paste the JSON from
-     `setup` into your client's MCP settings. Clients using the same Ventrilo
-     home share one approval.
+   - **stdio** · Use the printed Codex stdio command or paste the JSON into your
+     client's MCP settings. Close the `start` terminal after quitting the app.
+     Next time, open the app to use Ventrilo or view Replay.
 
 Ask your agent “Use Ventrilo to open example.com in a new tab, quote the first
-sentence and close just that tab.” Replay the task in Monitor. For future HTTP
-sessions, use the printed start command without `--pair`.
+sentence and close just that tab.” Replay the task in
+[Monitor](http://127.0.0.1:47821/monitor/). If you stop the HTTP server, restart
+it without `--pair`.
 
 [Connection help](SELF-HOSTING.md#troubleshooting-local-mcp) ·
 [Revoke access](SELF-HOSTING.md#removing-local-access)

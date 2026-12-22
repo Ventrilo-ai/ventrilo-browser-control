@@ -134,7 +134,8 @@ irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/
 
 - **Server offline.** Check [server health](http://127.0.0.1:47821/health). Keep
   `start` running for HTTP. It occupies that terminal, so run Codex commands in
-  another shell. A stdio client can start its own server, which stops on exit.
+  another shell. With stdio, close the `start` terminal after quitting the app.
+  Next time, the app starts its own server. Keep it open for Replay.
 - **Port 47821 busy.** Reuse a server only if it belongs to this Ventrilo home.
   Check for a running client or VM port forward. A healthy response alone cannot
   identify the listener.

@@ -615,7 +615,8 @@ export function resolveExternalDirectoryOpenCommand(
 
 async function runExternalOpenCommand(
   command: ExternalOpenCommand | null,
-  runExec: ExecFileRunner = defaultExecFile,
+  runExec: ExecFileRunner = (file, args) =>
+    execFileAsync(file, [...args], { encoding: 'utf8', timeout: 10_000 }),
 ): Promise<boolean> {
   if (command === null) return false;
   try {

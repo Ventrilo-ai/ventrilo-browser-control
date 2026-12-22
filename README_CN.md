@@ -53,18 +53,24 @@ AI 服务商可能会收到智能体读取的页面内容。能运行命令的�
 2. 在 `chrome://extensions` 打开开发者模式，选择“加载已解压的扩展程序”，
    选择命令输出的文件夹。Mac 上按 **⌘⇧G** 可粘贴路径。
    若从 1a 切换，请停用该资料中的商店版扩展。已安装的 CLI 宿主仍可独立于 MCP 授权控制本地扩展。
-3. 运行输出的 `start --pair` 命令并保持运行。要指定其他 Chrome 个人资料，
+3. 在本机配对 Chrome。运行输出的 `start --pair`
+   命令并保持运行。要指定其他 Chrome 个人资料，
    请加 `--no-open`，在目标资料中打开链接。
    按提示点击 **Connect this browser**。
-4. 在客户端选择以下一种方式，在同一个 Chrome 资料中点击 **Connect** 授权应用。
-   - **HTTP** 每次注册单独授权。地址为 `http://127.0.0.1:47821/mcp`。
+4. 如需让服务持续运行、为每次注册单独授权，选 **HTTP**。如需应用自动启动服务，
+   选
+   **stdio**，使用同一 Ventrilo 目录的客户端共享授权。在同一个 Chrome 资料中点击
+   **Connect** 授权应用。
+   - **HTTP** 保持终端开启。地址为 `http://127.0.0.1:47821/mcp`。
      使用 Codex 时，在另一个终端运行
      `codex mcp add ventrilo --url http://127.0.0.1:47821/mcp`。
-   - **stdio** 将 `setup` 输出的 JSON 粘贴到客户端的 MCP 配置中。
-     使用同一 Ventrilo 目录的客户端共享授权，下次可自动启动服务。
+   - **stdio** 运行输出的 Codex
+     stdio 命令，或将 JSON 粘贴到客户端的 MCP 配置中。
+     退出应用后即可关闭 `start` 终端。下次打开应用即可使用 Ventrilo 或查看回放。
 
 对智能体说“用 Ventrilo 在新标签页打开 example.com，读出正文第一句，只关闭新建的标签页。”
-在 Monitor 中查看回放。以后使用 HTTP 时，去掉
+在 [Monitor](http://127.0.0.1:47821/monitor/)
+中查看回放。如果 HTTP 服务已停止，去掉
 `--pair` 再运行原来的启动命令。
 
 [连接故障排查](SELF-HOSTING.md#troubleshooting-local-mcp) ·

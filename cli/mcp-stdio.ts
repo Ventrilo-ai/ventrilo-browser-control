@@ -13,6 +13,7 @@ import {
   readStoredAccessKey,
   startLocalServer,
   type RunningLocalServer,
+  type StartLocalServerOptions,
 } from './local-server.ts';
 import {
   errorCode,
@@ -66,11 +67,12 @@ const lockReadFlags =
   (Number.isInteger(constants.O_NOFOLLOW) ? constants.O_NOFOLLOW : 0) |
   (Number.isInteger(constants.O_NONBLOCK) ? constants.O_NONBLOCK : 0);
 
-export interface McpStdioOptions {
-  readonly homeDir?: string | undefined;
-  readonly packageRoot?: string | undefined;
-  readonly extensionDir?: string | undefined;
-  readonly skipExtensionCheck?: boolean | undefined;
+type StdioServer = Pick<RunningLocalServer, 'stop'>;
+
+export interface McpStdioOptions extends StartLocalServerOptions {
+  readonly startServer?: (
+    options: StartLocalServerOptions,
+  ) => Promise<StdioServer>;
   readonly input?: Readable | undefined;
   readonly output?: Writable | undefined;
   readonly errorOutput?: Writable | undefined;
@@ -84,7 +86,10 @@ export interface AcquiredServerLock {
 
 export interface OAuthCallbackServer {
   readonly redirectUri: string;
-  readonly waitForCode: (timeoutMs: number) => Promise<string>;
+  readonly waitForCode: (
+    timeoutMs: number,
+    input?: Readable,
+  ) => Promise<string>;
   readonly close: () => Promise<void>;
 }
 
@@ -95,18 +100,6 @@ function isProcessAlive(pid: number): boolean {
   } catch (error) {
     return errorCode(error) === 'EPERM';
   }
-}
-
-async function waitForServer(
-  accessKey: string,
-  timeoutMs: number,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await probeAuthenticatedLocalServer(accessKey)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  return false;
 }
 
 async function inspectLockFile(lockPath: string): Promise<LockFileInspection> {
@@ -244,44 +237,51 @@ async function ensureLocalServerRunning(
   options: McpStdioOptions,
   lockPath: string,
   accessKey: string,
-): Promise<{
-  readonly ownedServer: RunningLocalServer | null;
-  readonly releaseLock: () => Promise<void>;
-}> {
-  if (await probeAuthenticatedLocalServer(accessKey)) {
-    return { ownedServer: null, releaseLock: () => Promise.resolve() };
-  }
-  let lock = await acquireServerLock(lockPath);
-  if (lock === null) {
-    if (await waitForServer(accessKey, 8_000)) {
-      return { ownedServer: null, releaseLock: () => Promise.resolve() };
+): Promise<StdioServer | null> {
+  const deadline = Date.now() + 13_000;
+  let lock: AcquiredServerLock | null = null;
+  while (lock === null) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error(
+        `Local Ventrilo server did not become ready at ${localOrigin}.`,
+      );
     }
-    if (await clearStaleLockIfDead(lockPath)) {
+    if (
+      await probeAuthenticatedLocalServer(accessKey, {
+        timeoutMs: Math.min(1_500, remaining),
+      })
+    )
+      return null;
+    lock = await acquireServerLock(lockPath);
+    if (lock === null && (await clearStaleLockIfDead(lockPath))) {
       lock = await acquireServerLock(lockPath);
     }
-  }
-  if (lock === null) {
-    if (await waitForServer(accessKey, 5_000)) {
-      return { ownedServer: null, releaseLock: () => Promise.resolve() };
+    const waitMs = Math.min(150, deadline - Date.now());
+    if (lock === null && waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
-    throw new Error(
-      `Local Ventrilo server did not become ready at ${localOrigin}.`,
-    );
   }
   const activeLock = lock;
-  const releaseLock = async (): Promise<void> => {
-    await activeLock.release();
-  };
   try {
-    const ownedServer = await startLocalServer({
+    const start = options.startServer ?? startLocalServer;
+    const server = await start({
       homeDir: options.homeDir,
       packageRoot: options.packageRoot,
       extensionDir: options.extensionDir,
       skipExtensionCheck: options.skipExtensionCheck,
     });
-    return { ownedServer, releaseLock };
+    return {
+      async stop() {
+        try {
+          await server.stop();
+        } finally {
+          await activeLock.release();
+        }
+      },
+    };
   } catch (error) {
-    await releaseLock();
+    await activeLock.release();
     throw error;
   }
 }
@@ -435,7 +435,17 @@ export async function openOAuthCallbackServer(
 
   return {
     redirectUri,
-    async waitForCode(timeoutMs: number): Promise<string> {
+    async waitForCode(timeoutMs: number, input?: Readable): Promise<string> {
+      const disconnected = (): void => {
+        if (settled) return;
+        settled = true;
+        settle?.({
+          ok: false,
+          error: new Error('MCP client disconnected before approval.'),
+        });
+      };
+      input?.once('end', disconnected);
+      if (input?.readableEnded) disconnected();
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
@@ -448,6 +458,7 @@ export async function openOAuthCallbackServer(
       try {
         outcome = await outcomePromise;
       } finally {
+        input?.off('end', disconnected);
         clearTimeout(timer);
       }
       if (!outcome.ok) throw outcome.error;
@@ -464,11 +475,16 @@ export async function openOAuthCallbackServer(
   };
 }
 
+interface ApprovalPrompt {
+  readonly input: Readable;
+  readonly openUrl: (url: string) => Promise<boolean>;
+  readonly errorOutput: Writable;
+}
+
 async function authorizeInteractiveOAuth(
   oauthPath: string,
   accessKey: string,
-  openUrl: (url: string) => Promise<boolean>,
-  errorOutput: Writable,
+  { input, openUrl, errorOutput }: ApprovalPrompt,
 ): Promise<StoredOAuth> {
   const expectedState = randomBytes(24).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
@@ -511,9 +527,10 @@ async function authorizeInteractiveOAuth(
     errorOutput.write(
       `Approve Ventrilo Local MCP in the Chrome profile paired with this server. Keep the client running. If needed, open this link there:\n  ${authorizeUrl}\n`,
     );
-    await openUrl(authorizeUrl);
-
-    const code = await callback.waitForCode(180_000);
+    // The printed URL also works when the system opener fails or stays open.
+    const approval = callback.waitForCode(180_000, input);
+    if (!input.readableEnded) void openUrl(authorizeUrl).catch(() => false);
+    const code = await approval;
     // Re-verify port 47821 after browser approval so a hijacked loopback
     // process cannot capture the authorization code or PKCE code_verifier.
     await assertLocalServerIdentity(accessKey);
@@ -557,8 +574,8 @@ async function authorizeInteractiveOAuth(
 async function resolveAccessToken(
   oauthPath: string,
   accessKey: string,
-  openUrl: (url: string) => Promise<boolean>,
-  errorOutput: Writable,
+  prompt: ApprovalPrompt,
+  verifyServer: () => Promise<void>,
   forceRefresh = false,
 ): Promise<string> {
   const existing = await loadStoredOAuth(oauthPath);
@@ -570,17 +587,12 @@ async function resolveAccessToken(
   ) {
     return existing.accessToken;
   }
-  await assertLocalServerIdentity(accessKey);
+  await verifyServer();
   if (existing !== null) {
     const refreshed = await refreshOAuthToken(oauthPath, existing);
     if (refreshed?.accessToken !== undefined) return refreshed.accessToken;
   }
-  const fresh = await authorizeInteractiveOAuth(
-    oauthPath,
-    accessKey,
-    openUrl,
-    errorOutput,
-  );
+  const fresh = await authorizeInteractiveOAuth(oauthPath, accessKey, prompt);
   if (fresh.accessToken === undefined)
     throw new Error('OAuth authorization did not produce an access token.');
   return fresh.accessToken;
@@ -637,8 +649,12 @@ export async function runMcpStdio(
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const errorOutput = options.errorOutput ?? process.stderr;
-  const openUrl = options.openUrl ?? openExternalUrl;
-  const { ownedServer, releaseLock } = await ensureLocalServerRunning(
+  const prompt = {
+    input,
+    openUrl: options.openUrl ?? openExternalUrl,
+    errorOutput,
+  };
+  let ownedServer = await ensureLocalServerRunning(
     options,
     paths.lockPath,
     accessKey,
@@ -646,11 +662,7 @@ export async function runMcpStdio(
   let sessionId: string | null = null;
 
   const cleanup = async (): Promise<void> => {
-    try {
-      await ownedServer?.stop();
-    } finally {
-      await releaseLock();
-    }
+    await ownedServer?.stop();
   };
 
   const onSignal = (): void => {
@@ -664,14 +676,30 @@ export async function runMcpStdio(
   async function forwardLine(line: string): Promise<void> {
     const trimmed = line.trim();
     if (trimmed === '') return;
+    // A borrowed server can stop when its owner exits. Allow takeover only
+    // on the first identity check, before sending any credentials or action.
+    let canTakeOver = ownedServer === null;
+    async function verifyServer(): Promise<void> {
+      if (canTakeOver) {
+        canTakeOver = false;
+        if (await probeAuthenticatedLocalServer(accessKey)) return;
+        ownedServer = await ensureLocalServerRunning(
+          options,
+          paths.lockPath,
+          accessKey,
+        );
+        sessionId = null;
+      }
+      await assertLocalServerIdentity(accessKey);
+    }
     let token = await resolveAccessToken(
       paths.oauthClientPath,
       accessKey,
-      openUrl,
-      errorOutput,
+      prompt,
+      verifyServer,
     );
     const send = async (bearer: string): Promise<Response> => {
-      await assertLocalServerIdentity(accessKey);
+      await verifyServer();
       return fetch(`${localOrigin}/mcp`, {
         method: 'POST',
         headers: {
@@ -690,8 +718,8 @@ export async function runMcpStdio(
       token = await resolveAccessToken(
         paths.oauthClientPath,
         accessKey,
-        openUrl,
-        errorOutput,
+        prompt,
+        verifyServer,
         true,
       );
       response = await send(token);

@@ -121,8 +121,8 @@ Direct CLI:
     console.log(`
 Local MCP:
   setup [--open]       Prepare the unpacked extension and print client settings
-  start [--pair]       Run the local server. Add --pair for first sign-in.
-  pair                 Sign in to a running server
+  start [--pair]       Run the local server. Add --pair to pair Chrome.
+  pair                 Pair Chrome on this computer with a running server
   mcp-stdio            Let an MCP client start or reuse the local server
   --extension-dir <dir>  Override the unpacked folder for setup, start or mcp-stdio
   --open                 Open the extension folder after setup
@@ -370,7 +370,7 @@ async function pairChrome(
 ): Promise<void> {
   const result = await runPair({ homeDir, open: !noOpen });
   if (result.opened) {
-    console.log('Sign-in opened in your default browser.');
+    console.log('Pairing opened in your default browser.');
   } else {
     console.log(
       `Open this private link in Chrome within 60 seconds:\n${result.url}`,
@@ -511,7 +511,7 @@ async function run(): Promise<void> {
           throw cause;
         }
         console.log(
-          'Choose Connect this browser if prompted, then add Ventrilo to your MCP client.',
+          'Choose Connect this browser if prompted, then add Ventrilo to your MCP client. With stdio, close this terminal after quitting the app.',
         );
       }
       await new Promise(() => undefined);

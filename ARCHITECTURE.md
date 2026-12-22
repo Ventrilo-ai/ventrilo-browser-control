@@ -3776,6 +3776,15 @@ after one minute replenishes the budget. Recovery keeps pending responses on
 their original socket and preserves existing execution locks. A closing socket
 gets a finite grace period, and the first terminal outcome owns cleanup.
 
+A paired loopback extension treats a stopped Miniflare server as normal. It
+checks `/health` without credentials, briefly at one-second intervals on first
+wake or disconnect and then on the existing alarm. A new local launch timestamp
+resets backoff or exhaustion once, saved with the attempt reservation. This is
+only a scheduling hint. Session, grant and handshake checks still apply. Manual
+stops, removal, deletion, authentication and protocol stops take precedence.
+During startup, local MCP discovery can wait up to two seconds for a matching
+browser. Only the catalog lookup is repeated.
+
 When the hosted Monitor has no online browsers, or other browsers are online but
 this Chrome's extension reports no open connection (it identifies itself only
 over one), it probes the local extension for a reconnectable pairing. Only the
@@ -3989,7 +3998,10 @@ SHA-256-verifies the prebuilt static local extension (`localKey`), generates
 `~/.ventrilo/access-key` (`0600` / owner-only ACL), and prints
 exact-version-pinned MCP host configs. `cli/mcp-stdio.ts` registers as a normal
 OAuth 2.1 Connected App so it remains individually revocable in Monitor
-Settings.
+Settings. A stdio client can take over after the server it borrowed exits, only
+before the first authenticated request for a new input line. It discards the old
+MCP session and verifies the replacement before sending credentials. A failed
+send never triggers takeover.
 
 In canonical local loopback extension builds (`http://127.0.0.1:47821`),
 `extension/dom-capture/resources.ts` registers one static `ALLOW` DNR session
@@ -4022,6 +4034,10 @@ page exclusions while offline (hydrated per-element and serialized in
 button (persisting Mode 1a and Cloud tab ownership in `chrome.storage.session`
 so MV3 worker restarts preserve teardown without disturbing the other mode), and
 delegates execution to `extension/service-worker.ts`.
+
+If the host is installed but still starting, the CLI briefly rechecks missing or
+refused sockets. Permission failures and all failures after a socket connects
+end the request immediately.
 
 On the host side, `cli/native-messaging.ts` owns 4-byte little-endian framing,
 chunk reassembly, bounded newline IPC framing, per-home 256-bit

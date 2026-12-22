@@ -520,6 +520,44 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
     }
   });
 
+  void it('waits for an installed host that binds just after the first CLI request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ventrilo-host-wake-'));
+    const homeDir = join(dir, 'home');
+    const manifestFile = join(dir, `${nativeHostName}.json`);
+    try {
+      const launcher = join(
+        homeDir,
+        'native-host',
+        process.platform === 'win32' ? 'run.cmd' : 'run.sh',
+      );
+      await ensureNativeToken(homeDir);
+      await mkdir(dirname(launcher), { recursive: true });
+      await writeFile(launcher, '');
+      await writeFile(manifestFile, JSON.stringify({ path: launcher }));
+      const request = sendNativeAction(
+        { type: 'host_status' },
+        { homeDir, manifestPathsOverride: [manifestFile] },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 75));
+      const host = await startNativeHost({
+        homeDir,
+        input: new PassThrough(),
+        output: new PassThrough(),
+      });
+      try {
+        assert.deepEqual(await request, {
+          connected: false,
+          extension: null,
+          socketPath: host.socketPath,
+        });
+      } finally {
+        await host.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   void it('prints clickable /local-cli URL on connection failure depending on manifest presence and rejects unsafe POSIX permissions', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ventrilo-cli-errors-'));
     const homeDir = join(dir, 'home');

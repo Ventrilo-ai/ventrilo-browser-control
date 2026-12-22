@@ -74,7 +74,7 @@ interface HelpTopicDefinition {
 }
 
 export const localReconnectHint =
-  'After a local server restart, keep the client open and retry browsers({}) briefly while Chrome reconnects. If still offline, choose Reconnect in Monitor in the paired profile.';
+  'After restarting a local server with paired Chrome, keep the client open and retry browsers({}) for up to 30 seconds. If still offline, ask the user to choose Reconnect in Monitor in that profile.';
 
 const helpTopics = {
   file_uploading: {

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, readdir, rm, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
@@ -336,18 +337,32 @@ export async function sendNativeAction(
         });
 
   let lastConnectCause: unknown;
-  for (const candidate of candidates) {
-    const endpointState = await verifyPosixSocketEndpoint(candidate);
-    if (endpointState === 'missing') continue;
-    const outcome = await exchangeOnSocket(candidate, nativeToken, action);
-    switch (outcome.kind) {
-      case 'ok':
-        return outcome.value;
-      case 'error':
-        throw outcome.error;
-      case 'connect-unavailable':
-        lastConnectCause = outcome.cause;
+  // Chrome can launch the host after the first CLI process starts. Only
+  // missing/refused sockets reach the next pass. Never repeat an exchange.
+  for (const waitMs of [0, 100, 200, 400, 500]) {
+    if (waitMs > 0) {
+      if (
+        !(await isNativeHostManifestInstalled({
+          homeDir: paths.homeDir,
+          manifestPathsOverride: options.manifestPathsOverride,
+        }))
+      )
         break;
+      await delay(waitMs);
+    }
+    for (const candidate of candidates) {
+      const endpointState = await verifyPosixSocketEndpoint(candidate);
+      if (endpointState === 'missing') continue;
+      const outcome = await exchangeOnSocket(candidate, nativeToken, action);
+      switch (outcome.kind) {
+        case 'ok':
+          return outcome.value;
+        case 'error':
+          throw outcome.error;
+        case 'connect-unavailable':
+          lastConnectCause = outcome.cause;
+          break;
+      }
     }
   }
   throw await formatNotRunningError(

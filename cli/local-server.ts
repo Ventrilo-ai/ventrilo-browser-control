@@ -487,6 +487,10 @@ export async function startLocalServer(
             AUTH_MODE: { type: 'text', value: 'access-key' },
             SELF_HOST_ACCESS_KEY: { type: 'text', value: accessKey },
             MCP_ORIGIN: { type: 'text', value: localOrigin },
+            LOCAL_SERVER_STARTED_AT: {
+              type: 'text',
+              value: String(Date.now()),
+            },
             EXTENSION_ORIGIN: {
               type: 'text',
               value: bundle.manifest.extensionOrigin,
@@ -501,7 +505,10 @@ export async function startLocalServer(
     ],
   });
 
-  const readyUrl = await mf.ready;
+  const readyUrl = await mf.ready.catch(async (cause: unknown) => {
+    await mf.dispose();
+    throw cause;
+  });
   return {
     url: readyUrl.origin,
     miniflare: mf,

@@ -135,6 +135,7 @@ interface WorkerEnvironment extends SignInEnvironment {
   };
   /** This Worker's own public origin, such as `https://mcp.ventrilo.ai`. */
   readonly MCP_ORIGIN: string;
+  readonly LOCAL_SERVER_STARTED_AT?: string;
   readonly POSTHOG_PROJECT_TOKEN?: unknown;
   readonly OPENAI_APPS_CHALLENGE?: unknown;
   /** Matching portal account-deletion page, such as `https://chat.ventrilo.ai/delete-account`. */
@@ -268,6 +269,10 @@ async function healthResponse(
     {
       status: ok ? 200 : 503,
       headers: {
+        ...(origin.origin === localLoopbackOrigin &&
+        env.LOCAL_SERVER_STARTED_AT !== undefined
+          ? { 'X-Ventrilo-Started-At': env.LOCAL_SERVER_STARTED_AT }
+          : {}),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },
@@ -572,13 +577,42 @@ async function mcpResponse(
   const browserSetupUrl = browserSetupMonitorUrl(origin, accountStamp);
   const optOut = analyticsOptOut(request.headers);
   const feedback = env.FEEDBACK_INBOX;
+  // Miniflare can accept MCP before Chrome finishes its socket handshake.
+  // Allow discovery a short startup grace. Never retry a browser command.
+  const startingUntil =
+    origin.origin === localLoopbackOrigin
+      ? Number(env.LOCAL_SERVER_STARTED_AT) + 5_000
+      : 0;
+  async function discover(browser?: string) {
+    let catalog = await listBrowsers(env.BROWSER_BRIDGES, account);
+    for (
+      let remaining = 20;
+      remaining > 0 && Date.now() < startingUntil;
+      remaining--
+    ) {
+      if (
+        [...catalog.browsers, ...catalog.browser_updates].some(
+          (entry) => browser === undefined || entry.browser === browser,
+        )
+      )
+        break;
+      request.signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      request.signal.throwIfAborted();
+      catalog = await listBrowsers(env.BROWSER_BRIDGES, account);
+    }
+    return catalog;
+  }
   return handleMcpRequest(
     request,
     origin.hostname,
     account,
     {
-      browsers: () => listBrowsers(env.BROWSER_BRIDGES, account),
-      tabs: (input) => listBrowserTabs(env.BROWSER_BRIDGES, account, input),
+      browsers: discover,
+      tabs: async (input) => {
+        if (Date.now() < startingUntil) await discover(input.browser);
+        return listBrowserTabs(env.BROWSER_BRIDGES, account, input);
+      },
     },
     (thread) =>
       Promise.resolve(

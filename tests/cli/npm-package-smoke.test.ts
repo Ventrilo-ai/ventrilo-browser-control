@@ -195,6 +195,15 @@ void describe('CLI package build, setup, extension integrity, and installers', (
         /Load unpacked[\s\S]*start --pair[\s\S]*codex mcp add ventrilo --url http:\/\/127\.0\.0\.1:47821\/mcp/u,
       );
       assert.match(summary, /--no-open/u);
+      assert.match(summary, /Pair Chrome on this computer/u);
+      assert.match(
+        summary,
+        /HTTP keeps[\s\S]*Stdio starts[\s\S]*codex mcp add/u,
+      );
+      assert.match(
+        summary,
+        /after quitting the app, close the start terminal/u,
+      );
       assert.match(summary, /same Ventrilo home share one approval/u);
       assert.match(summary, /Replay.*\/monitor\//u);
       assert.doesNotMatch(
@@ -214,6 +223,10 @@ void describe('CLI package build, setup, extension integrity, and installers', (
       );
       assert.ok(
         custom.includes(`--extension-dir '${join(homeDir, 'other folder')}'`),
+      );
+      assert.match(
+        custom,
+        /codex mcp add ventrilo -- .*@1\.2\.3 mcp-stdio .*--extension-dir/u,
       );
       assert.match(custom, /"mcp-stdio"[\s\S]*"--extension-dir"/u);
       assert.doesNotMatch(summary, /--extension-dir/u);

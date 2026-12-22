@@ -345,6 +345,8 @@ void it('lets a pairing link refresh a signed-in session too old to enroll Chrom
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /data-loopback/u);
+  assert.match(html, /Pair Chrome on this computer<\/h1>/u);
+  assert.match(html, /Pair Chrome on this computer<\/button>/u);
   assert.ok(html.includes(`data-return-to="${localLoopbackOrigin}/setup"`));
   assert.doesNotMatch(html, /data-browser-connect/u);
   const { code } = await mintLoopbackPairingCode(env.OAUTH_KV, keyFingerprint);
