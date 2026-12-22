@@ -124,11 +124,13 @@ irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/
   `chrome-extension://lmpoohfhlmpcnkhajlomnblkdaanncip/local-cli.html` directly
   in that profile with the Store extension installed. If permission is granted
   but the host is missing, repeat `init` as the same desktop user, restart
-  Chrome and try `tabs` again.
+  Chrome and try `tabs` again. On Linux, if the Chromium manifest was missing
+  from the output, launch Chromium once and rerun `init` so it finds the
+  profile.
 - **CLI sees the wrong tabs.** Disable Local CLI in other profiles. `--no-open`
   only lets you choose where to open the setup page. Run `tabs` to check which
-  profile is connected. On Linux, if using Chromium, launch it once before
-  `init` so the installer finds its profile directory. Repeat `init` if needed.
+  profile is connected. Match a familiar tab again after restarting Chrome. Tab
+  IDs can change.
 - **PowerShell blocks npx.ps1.** Use `npx.cmd` instead of `npx`.
 - **Windows reports `write EOF` at startup.** One possible cause is a missing
   runtime for the local MCP server. Check that the
@@ -140,17 +142,37 @@ irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/
 - **Offline use.** Download the npm package and runtime first. The relay, OAuth,
   Monitor and Replay run locally. An empty npm cache, remote AI provider or
   external website may still require internet access.
+- **Port 47821 is in use.** Check for a running `start`, an active stdio client
+  or a forwarded VM port. Keep your existing server running if it belongs to
+  this Ventrilo home. Otherwise identify the listener and resolve the conflict
+  before pairing. A healthy endpoint alone cannot identify it.
 - **No browser listed.** Check [server health](http://127.0.0.1:47821/health),
   then open [Monitor](http://127.0.0.1:47821/monitor/) in the paired Chrome
   profile. Choose **Reconnect** if the extension is offline. If signed out, run
   `pair` again. A successful sign-in alone does not connect the browser.
+- **Codex HTTP is configured but cannot connect.** `codex mcp add` can save the
+  URL while the server is offline. If `codex mcp list` shows **Unknown** or
+  login reports **OAuth metadata discovery failed**, check
+  [server health](http://127.0.0.1:47821/health) and run the printed `start`
+  command if needed. Once reachable, run `codex mcp login ventrilo` for **Not
+  logged in** or **Auth required**. If it shows **OAuth**, credentials may still
+  be saved even with the server down. If the client opened while offline and
+  still has no tools, reload its MCP configuration or start a new session with
+  the server running. Check for Ventrilo tools before signing in again. A
+  revoked grant may still display **OAuth**. If the client reports **Auth
+  required**, use `codex mcp login ventrilo` and approve the new grant.
 - **No app listed.** Use the client's login command or request a tool. Approve
   the connection in the paired profile. If approval times out or you cancel,
-  restart the client and use the new approval link.
+  restart the client and use the new approval link. A stdio client can time out
+  during startup before you finish approving. Check its server log (stderr) for
+  the link and allow more startup time if the client supports it. Keep pairing
+  and approval links private.
 - **After restarting.** Keep `start` running for HTTP, multiple clients or
   short-lived commands. A stdio client can start its own server and stops it on
-  exit. If the first browser list is empty, keep the client open and try again
-  after Chrome reconnects. This can take several seconds.
+  exit. If the first browser list is empty, keep the client open and retry after
+  5 seconds, then once more after another 25 seconds. These are checkpoints.
+  Chrome can take more than a minute to reconnect and eventually stops trying.
+  If still offline, choose **Reconnect** in Monitor in the paired profile.
 - **Revoke access** in Monitor under **Settings → Access → Connected apps**.
   Local clients supply their own names. The suffix distinguishes grants with the
   same name and does not verify the app's identity. HTTP registrations have

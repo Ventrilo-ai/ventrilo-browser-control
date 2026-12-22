@@ -196,6 +196,21 @@ void describe('CLI package build, setup, extension integrity, and installers', (
       );
       assert.match(summary, /list connected browsers/u);
       assert.match(summary, /Click Reload/u);
+      assert.match(summary, /access key, close it.*pair command/u);
+      assert.ok(
+        summary.includes(
+          'codex mcp add ventrilo --url http://127.0.0.1:47821/mcp',
+        ),
+      );
+      assert.match(summary, /codex mcp login ventrilo/u);
+      assert.ok(summary.includes('http://127.0.0.1:47821/monitor/'));
+      assert.match(summary, /paired profile and choose Reconnect/u);
+      assert.match(summary, /same Ventrilo home share one approval/u);
+      assert.match(summary, /see_page.*finish the task/u);
+      assert.match(summary, /completed task to replay/u);
+      assert.match(summary, /Ctrl\+C.*before launching the client/u);
+      assert.match(summary, /short sessions or multiple clients/u);
+      assert.match(summary, /server stops when the client exits/u);
 
       const custom = formatSetupSummary({
         ...first,

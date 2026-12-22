@@ -3976,10 +3976,13 @@ Monitor hide the hosted usage-analytics setting.
 ## Local CLI zone (`cli/`) and loopback DNR exception
 
 `cli/` is a standalone Node 22+ zone packaged into `dist/npm/` by
-`scripts/build-cli-package.ts`. It imports only its own modules,
-`src/sign-in/access-key.ts`, `scripts/verify-cws.ts`, Node core modules, and
-`miniflare`. `cli/local-server.ts` runs the exact compiled Worker module graph
-on `http://127.0.0.1:47821` via the Miniflare 5 JS API (`cf: false`, telemetry
+`scripts/build-cli-package.ts`. The entrypoint uses the public
+`src/browser-bridge/index.ts` batch schema and key list to reject malformed
+input before contacting Chrome. The extension still validates every request.
+Other dependencies are CLI modules, `src/sign-in/access-key.ts`,
+`scripts/verify-cws.ts`, Node core modules, Zod and `miniflare`.
+`cli/local-server.ts` runs the exact compiled Worker module graph on
+`http://127.0.0.1:47821` via the Miniflare 5 JS API (`cf: false`, telemetry
 disabled, `unsafeLocalExplorer: false`, `unsafeTriggerHandlers: false`,
 persistent KV/SQLite under `~/.ventrilo/data/`). `cli/setup.ts` extracts and
 SHA-256-verifies the prebuilt static local extension (`localKey`), generates

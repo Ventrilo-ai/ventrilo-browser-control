@@ -27,11 +27,13 @@ its pixel coordinates with that image's `view`. Keep the numeric `tab` for reads
 and navigation. Each input already returns the next image and view. Inspect that
 result before requesting another screenshot.
 
-For several visible controls on a stable layout, prefer one `run-steps` call
-with 1–8 actions. End the batch at a layout change or decision point. Use
-`action` with `write`, `click` or `key`. Replace the sample coordinates.
+Batch 1–8 known steps with `run-steps`. Prefer unique labels for controls that
+can move. For ambiguous controls use fresh pictured coordinates. Put any
+coordinates before labels or `read_text`. A `key` step follows a click or write.
+Stop at the next decision. Replace the sample labels or coordinates.
 
 ```bash
+npx -y @ventrilo-ai/browser-control run-steps <view> '[{"action":"write","label":"City","text":"Oslo"},{"action":"click","label":"Preview"}]'
 npx -y @ventrilo-ai/browser-control run-steps <view> '[{"action":"write","x":120,"y":40,"text":"query"},{"action":"click","x":220,"y":40}]'
 ```
 

@@ -4,6 +4,11 @@ import { parseArgs } from 'node:util';
 
 import { z } from 'zod';
 
+import {
+  PAGE_KEYS,
+  runStepsInputSchema,
+  type RunStepsInput,
+} from '../src/browser-bridge/index.ts';
 import { runVerifyCwsCli } from '../scripts/verify-cws.ts';
 import {
   formatNativeStatus,
@@ -17,6 +22,7 @@ import { startNativeHost } from './native-host.ts';
 import { uninstallNativeHostManifests } from './native-messaging.ts';
 import { runPair } from './pair.ts';
 import {
+  localCliEnableUrl,
   npxCommand,
   quoteShellPath,
   readPackageMeta,
@@ -25,9 +31,21 @@ import {
 import { runRemove } from './remove.ts';
 import { formatSetupSummary, runSetup } from './setup.ts';
 
-const batchExample = `run-steps <view> '[{"action":"write","x":120,"y":40,"text":"query"},{"action":"click","x":240,"y":40}]'`;
+const batchExample = `run-steps <view> '[{"action":"write","label":"City","text":"Oslo"},{"action":"click","label":"Preview"}]'`;
 
-function parseSteps(raw: string | undefined): unknown {
+function parseView(value: string | undefined): string {
+  const view = z.uuid().safeParse(value);
+  if (!view.success)
+    throw new Error(
+      'Expected a view ID. Run see <tab> with the numeric tab ID, then pass the view from the image result.',
+    );
+  return view.data;
+}
+
+function parseSteps(
+  view: string,
+  raw: string | undefined,
+): RunStepsInput['steps'] {
   const usage = `Pass one JSON array of 1–8 steps, each with an "action" field. Example: ${batchExample}`;
   if (raw === undefined) throw new Error(usage);
   let steps: unknown;
@@ -36,13 +54,18 @@ function parseSteps(raw: string | undefined): unknown {
   } catch (cause) {
     throw new Error(usage, { cause });
   }
-  // Check the CLI argument shape. The extension validates each action.
-  const shape = z
-    .array(z.looseObject({ action: z.string().min(1) }))
-    .min(1)
-    .max(8);
-  if (!shape.safeParse(steps).success) throw new Error(usage);
-  return steps;
+  const parsed = runStepsInputSchema.safeParse({ view, steps });
+  if (!parsed.success) {
+    // Only print fixed contract guidance, never user-provided field contents.
+    const rule = parsed.error.issues.find(
+      (issue) => issue.code === 'custom' && issue.path.length === 0,
+    );
+    throw new Error(
+      rule?.message ??
+        `${usage} Use label or x/y for click/write, text for write, and a supported key (${PAGE_KEYS.join(', ')}) for key.`,
+    );
+  }
+  return parsed.data.steps;
 }
 
 function printHelp(): void {
@@ -50,6 +73,12 @@ function printHelp(): void {
 
 Usage:
   ventrilo-browser-control <command> [options]
+
+Choose one route:
+  Direct CLI: run init, install the Chrome Web Store extension, then enable Local CLI
+  in one profile at ${localCliEnableUrl}. Verify with tabs.
+  Local MCP: setup for OAuth, live Monitor and Replay. Follow its printed steps.
+  The status and tabs commands below check only the direct CLI.
 
 Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP ports):
   init                                    Register Chrome Native Messaging host for the CWS / local extension
@@ -63,14 +92,21 @@ Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP por
   navigate <tab> <url>                    Navigate an existing tab to a URL
   close <tab...>                          Close one or more tab IDs
   press-key <view> <x> <y> <key>          Press Enter|Escape|Backspace|Delete|Arrow* at coordinates
-  run-steps <view> <steps-json>           Execute 1-8 click/write/key steps in one view
+  run-steps <view> <steps-json>           Run 1-8 known click/write/key/read_text steps
 
 Working with a page:
-  Inspect image_path and use its view ID for the next action. Use the newest returned view.
-  Batch controls visible together and stop at layout changes. Example:
+  Match a familiar tab first. Use see <tab> --mode text for reading (field values omitted).
+  For actions run see <tab>, inspect image_path and use the latest view ID.
+  In run-steps, unique labels resolve in order on visible top-page controls.
+  Batch writes need native fields. Stop before navigation or waiting for a new control.
     ventrilo-browser-control ${batchExample}
-  Check state and steps[].input even on exit 0. Inspect page.image_path and use page.view.
-  If the view is missing, run see <tab>. Verify sent or unknown input before retrying.
+  For ambiguous or missing labels, use pictured x/y. Put coordinates before labels or read_text.
+  A key follows a click or write, e.g. {"action":"key","key":"Enter"}. Stop at decisions.
+  Check state and steps[].input even on exit 0. A read_text step sends no input.
+  If stopped, inspect page.image_path. Verify sent or unknown input before continuing.
+  A not_sent step did not send input.
+  Resume only unfinished work with page.view.
+  If the view is missing or stale, run see <tab> again. Verify the final result on the page.
 
 Local Loopback Server & MCP Commands (Miniflare 5 on http://127.0.0.1:47821):
   setup       Extract the local Chrome extension, generate ~/.ventrilo/access-key, and print pinned MCP configs
@@ -194,7 +230,7 @@ async function runDirectAction(
       return;
     }
     case 'click': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const result = await sendNativeAction(
@@ -211,7 +247,7 @@ async function runDirectAction(
       return;
     }
     case 'write': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const text = positionals.slice(3).join(' ');
@@ -230,7 +266,7 @@ async function runDirectAction(
       return;
     }
     case 'scroll': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const direction = z
@@ -277,12 +313,14 @@ async function runDirectAction(
       return;
     }
     case 'press-key': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
-      const key = z.string().min(1).parse(positionals[3]);
+      const key = z.enum(PAGE_KEYS).safeParse(positionals[3]);
+      if (!key.success)
+        throw new Error(`Expected a supported key (${PAGE_KEYS.join(', ')}).`);
       const result = await sendNativeAction(
-        { type: 'press_key', view, x, y, key },
+        { type: 'press_key', view, x, y, key: key.data },
         target,
       );
       console.log(
@@ -295,8 +333,8 @@ async function runDirectAction(
       return;
     }
     case 'run-steps': {
-      const view = z.uuid().parse(positionals[0]);
-      const steps = parseSteps(positionals[1]);
+      const view = parseView(positionals[0]);
+      const steps = parseSteps(view, positionals[1]);
       const result = await sendNativeAction(
         { type: 'run_steps', view, steps },
         target,
@@ -383,15 +421,25 @@ async function run(): Promise<void> {
       }
       console.log(`  Enable UI: ${result.enableUrl}`);
       console.log('');
+      if (process.platform === 'linux')
+        console.log(
+          'Using Chromium? If its manifest is missing above, launch Chromium once and rerun init.',
+        );
       console.log('Next steps:');
+      console.log(
+        '  Install or reuse Ventrilo Browser Control from the Chrome Web Store in one profile.',
+      );
       console.log(
         `  1. Enable Local CLI in Chrome: ${result.enableUrl}${result.opened ? ' (opened in browser)' : ''}`,
       );
       console.log(
-        `  2. Verify the connection:      ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
+        `  2. Check for a familiar tab:    ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
       );
       console.log(
-        `  3. Capture a tab:              ${npxCommand} -y @ventrilo-ai/browser-control see <tab>${homeFlag}`,
+        `  3. Read its title and text:    ${npxCommand} -y @ventrilo-ai/browser-control see <tab> --mode text${homeFlag}`,
+      );
+      console.log(
+        '     Replace <tab> with its number. For actions, omit --mode text and use the returned view.',
       );
       return;
     }

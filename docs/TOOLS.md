@@ -11,10 +11,10 @@ policy to see whether the deposit is refundable.”
 `view` ID); pass `mode="text"` for filtered top-document prose, lists, and
 links.
 
-For local coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) that prefer
-minimal context overhead (~100 tokens startup), use the zero-auth CLI and
-[`SKILL.md`](../skills/ventrilo-browser-control/SKILL.md) over Chrome Native
-Messaging instead of loading the full MCP tool catalog.
+For a shell agent that needs direct access without the MCP catalog, use the
+[local CLI](../README.md#1a-local-cli). Its built-in `--help` includes an
+example batch. The [CLI skill](../skills/ventrilo-browser-control/SKILL.md) is
+optional.
 
 ---
 
@@ -38,11 +38,16 @@ Messaging instead of loading the full MCP tool catalog.
 
 Keep the `activity_id` from `connect`. If your client supplies no conversation
 identity, `recover_activity` returns `activity-unavailable`. Use the saved ID
-with `get_activity` to check the task, including whether it was stopped.
+with `get_activity` in the original conversation before reading the page. Save
+any note first. A new page read can return the task to working and clear the
+note. Respect a pending Stop. Task status alone cannot confirm that a previous
+input took effect. Check the current page or a receipt before continuing and
+never repeat an uncertain action. A new conversation may lack access to the old
+handle. A Monitor link is not an activity ID.
 
-To check a worker across conversations, use
-`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
-top level still describes your task. Read the worker's status,
+Have each worker report its ID to its parent at registration. To check progress,
+use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`.
+The top level still describes your task. Read the worker's status,
 `retained_requests` and `latest_request` under `delegated_progress`. The latest
 request uses admission order and `at` is Unix time in milliseconds. A zero count
 means Monitor has no retained requests for that worker. The call requires your

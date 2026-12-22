@@ -231,7 +231,7 @@ export function assertLoopbackPortAvailable(): Promise<void> {
       if (error.code === 'EADDRINUSE') {
         rejectPromise(
           new Error(
-            `Port ${String(localPort)} on ${localHost} is already in use. Stop the process using ${localOrigin} before starting Ventrilo.`,
+            `Port ${String(localPort)} on ${localHost} is already in use. Check for a running Ventrilo server or forwarded port. If your server is already running, keep it open and skip this second start. Otherwise identify the listener before stopping anything.`,
           ),
         );
         return;

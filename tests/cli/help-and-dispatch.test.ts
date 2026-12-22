@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
 
+import { nativeActionSchema } from '../../extension/native-bridge.ts';
+
 const execFileAsync = promisify(execFile);
 const cliEntrypoint = resolve('cli/index.ts');
 
@@ -65,9 +67,66 @@ void describe('CLI help flags and subcommand dispatch', () => {
   void it('shows a batch example and distinguishes partial input from completion', async () => {
     const result = await runCli(['run-steps', '--help']);
     assert.equal(result.code, 0);
-    assert.match(result.stdout, /"action":"write".*"action":"click"/u);
+    const example = /run-steps <view> '([^']+)'/u.exec(result.stdout)?.[1];
+    assert.ok(example);
+    const steps: unknown = JSON.parse(example);
+    nativeActionSchema.parse({
+      type: 'run_steps',
+      view: '00000000-0000-4000-8000-000000000001',
+      steps,
+    });
+    assert.match(example, /"action":"write".*"label":.*"action":"click"/u);
+    assert.match(result.stdout, /"action":"key","key":"Enter"/u);
+    assert.match(result.stdout, /Monitor and Replay/u);
     assert.match(result.stdout, /steps\[\]\.input/u);
     assert.match(result.stdout, /page\.view/u);
+  });
+
+  void it('explains how to get a view when a tab ID is used for input', async () => {
+    for (const command of [
+      'click',
+      'write',
+      'scroll',
+      'press-key',
+      'run-steps',
+    ]) {
+      const result = await runCli([command, '123']);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /see <tab>.*view from the image/u);
+      assert.doesNotMatch(result.stderr, /invalid_format|UUID/u);
+    }
+  });
+
+  void it('rejects invalid key names and ordering before contacting the extension', async () => {
+    const view = '00000000-0000-4000-8000-000000000001';
+    for (const [args, explanation] of [
+      [['press-key', view, '10', '20', 'private'], /supported key/u],
+      [
+        [
+          'run-steps',
+          view,
+          '[{"action":"write","label":"Name","text":"private"},{"action":"key","key":"Tab"}]',
+        ],
+        /supported key/u,
+      ],
+      [
+        ['run-steps', view, '[{"action":"key","key":"Enter"}]'],
+        /key step follows/u,
+      ],
+      [
+        [
+          'run-steps',
+          view,
+          '[{"action":"click","label":"private"},{"action":"click","x":1,"y":2}]',
+        ],
+        /cannot follow a label/u,
+      ],
+    ] as const) {
+      const result = await runCli(args);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, explanation);
+      assert.doesNotMatch(result.stderr, /private|extension version/u);
+    }
   });
 
   void it('explains malformed batches before contacting Chrome without echoing input', async () => {

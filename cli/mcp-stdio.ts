@@ -509,7 +509,7 @@ async function authorizeInteractiveOAuth(
       state: expectedState,
     }).toString()}`;
     errorOutput.write(
-      `Approve Ventrilo Local MCP in your browser:\n  ${authorizeUrl}\n`,
+      `Approve Ventrilo Local MCP in the Chrome profile paired with this server. Keep the client running. If needed, open this link there:\n  ${authorizeUrl}\n`,
     );
     await openUrl(authorizeUrl);
 

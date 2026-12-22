@@ -81,6 +81,9 @@ TCP listener is needed. Local programs running as you can use the bridge without
 per-app approval. Consider a dedicated Chrome profile for agent work. For
 Monitor history, file tools or an MCP-only client, choose [1b](#1b-local-mcp).
 
+On Linux with Chromium, launch it once before installing the bridge. If you
+already ran `init`, launch Chromium and repeat `init` so it finds the profile.
+
 1. **Install the local Native Messaging bridge** (macOS, Linux, Windows — no
    `sudo`):
 
@@ -121,9 +124,18 @@ Monitor history, file tools or an MCP-only client, choose [1b](#1b-local-mcp).
    npx -y @ventrilo-ai/browser-control see 123 --mode text
    ```
 
-   For clicks or typing, omit `--mode text` to get a PNG and a `view` ID. Use
-   the latest view for each action. See the
-   [command examples](skills/ventrilo-browser-control/SKILL.md).
+   To act, omit `--mode text` and inspect the PNG at `image_path`. Use the
+   returned `view` ID for your next action. For example, if the page has unique
+   City and Preview controls, replace `<view>` with that ID and run
+
+   ```bash
+   npx -y @ventrilo-ai/browser-control run-steps <view> '[{"action":"write","label":"City","text":"Oslo"},{"action":"click","label":"Preview"}]'
+   ```
+
+   Check `state` and `steps[].input` even on exit 0. If stopped, inspect
+   `page.image_path` and continue only unfinished steps with `page.view`. Use
+   `see` again if the view is missing or stale. Check the final result on the
+   page. See [more examples](skills/ventrilo-browser-control/SKILL.md).
 
 4. **Optionally install the skill** for your agent. For example, to install for
    Codex across projects, run
@@ -134,7 +146,7 @@ Monitor history, file tools or an MCP-only client, choose [1b](#1b-local-mcp).
 
    For another agent, replace `codex` with its agent name. Omitting `--global`
    can install into your current project. Open a new chat and try “Use the
-   Ventrilo CLI to list my Chrome tabs and read the page title of the
+   Ventrilo CLI to list my Chrome tabs and quote the first sentence on the
    example.com tab.”
 
 If the CLI cannot find Chrome, see
@@ -143,6 +155,12 @@ If the CLI cannot find Chrome, see
 
 <details>
 <summary>Supported extension IDs &amp; custom builds</summary>
+
+For a local unpacked extension without a store install, run `init` and `setup`.
+Load the printed extension directory in **Developer mode** at
+`chrome://extensions` in a separate profile. This build grants Native Messaging
+at install time. For direct CLI only, close any sign-in tab, skip `start` and
+`pair`, and check `tabs`. Keep only one profile connected.
 
 Works out of the box with the official Chrome Web Store extension
 (`lmpoohfhlmpcnkhajlomnblkdaanncip`), the self-hosted community build
@@ -199,29 +217,38 @@ skill.
    it expires. In [Monitor](http://127.0.0.1:47821/monitor/), select **Connect
    this browser** and confirm on the next page. Check that Chrome is online.
 
-5. **Connect one local MCP client.** For stdio, copy the pinned JSON from
-   `setup` into your client's MCP settings. For HTTP with OAuth, use
-   `http://127.0.0.1:47821/mcp`. For example, in a terminal with Codex
-   installed, run
+5. **Choose one connection.** Approve access in the Chrome profile you paired.
+   If another profile opens, open the authorization URL in the paired one.
+
+   **HTTP** works well for Codex, multiple clients or short sessions. Keep
+   `start` running. Each client registration has its own approval. For Codex,
+   run
 
    ```bash
    codex mcp add ventrilo --url http://127.0.0.1:47821/mcp
    ```
 
-   Approve access in the paired profile. If a different profile opens, copy the
-   authorization URL into the paired one. Stdio can prompt as soon as the client
-   starts. HTTP clients may prompt on the first tool call or require explicit
-   login. If Codex reports **Auth required**, run `codex mcp login ventrilo`.
+   Check `codex mcp list`. If HTTP shows **Unknown**, check that the server is
+   running. For **Not logged in** or **Auth required**, run
+   `codex mcp login ventrilo`. Other clients can use the same URL and may prompt
+   on the first tool call.
 
-   Clients using the same Ventrilo home for stdio share one approval. You can
-   revoke it in Monitor under **Settings → Access → Connected apps**.
+   **Stdio** works well for a single long-running client. Copy the pinned JSON
+   from `setup` into its MCP settings. After pairing, press **Ctrl+C** in the
+   `start` terminal before launching the client. Watch for approval at startup.
+   The client starts its own server and stops it on exit. Reopen the client to
+   view Replay. Stdio clients using the same Ventrilo home share one approval.
 
-6. **Verify in the MCP client.** Ask Ventrilo to list browsers and tabs. Check
-   for a tab you recognize in the intended profile before proceeding. Then ask
-   “Open https://example.com in a new background tab, report its page title,
-   close just that tab and finish the task.” Expect **Example Domain** and a
-   task you can open in Monitor to replay its steps. CLI `status` and `tabs`
-   check 1a only.
+   Revoke access in Monitor under **Settings → Access → Connected apps**.
+
+6. **Verify in the MCP client.** Ask Ventrilo to list browsers and tabs. After a
+   restart the first list can be empty. Keep the client open, retry after 5
+   seconds and, if still empty, try once more 25 seconds later. Check for a
+   familiar tab in the intended profile. Then ask “Open https://example.com in a
+   new background tab, use see_page to quote the first sentence, close just that
+   tab and finish the task.” Check that the sentence matches the page. Open the
+   completed task in Monitor to replay its steps. CLI `status` and `tabs` check
+   1a only.
 
 See
 [local setup, troubleshooting and removal](SELF-HOSTING.md#option-b-local-loopback-server-http12700147821)

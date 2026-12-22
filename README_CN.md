@@ -57,6 +57,10 @@
 端口，既支持全新安装，也可与已安装的 Ventrilo
 Cloud 扩展在同一 Chrome 个人资料中并存。以当前用户身份运行的本地程序无需逐个授权即可操作浏览器，建议使用单独的 Chrome 个人资料。
 
+Linux 用户请先启动一次 Chromium，再运行
+`init`，以便找到配置目录。如果之前已运行过
+`init`，启动 Chromium 后再运行一次即可。
+
 1. **安装本地 Native Messaging 桥接宿主**（macOS / Linux / Windows，无需
    `sudo`）：
    ```bash
@@ -87,6 +91,12 @@ Cloud 扩展在同一 Chrome 个人资料中并存。以当前用户身份运行
    npx skills add Ventrilo-ai/ventrilo-browser-control --skill ventrilo-browser-control --global --agent codex
    ```
 
+使用 `run-steps` 时优先使用唯一的控件名称（`label`）。即使退出码为 0，也要检查
+`state` 和
+`steps[].input`，核对页面后只继续未完成的步骤。运行 `--help` 可查看示例。
+若仅通过 CLI 使用本地解压版扩展，运行 `init` 和
+`setup`，再按方式 1b 第 3 步加载扩展。此时无需运行 `start` 和 `pair`。
+
 [连接故障排查](SELF-HOSTING.md#troubleshooting-local-setup) ·
 [移除本地访问权限](SELF-HOSTING.md#removing-local-access)
 
@@ -107,16 +117,24 @@ Cloud 扩展在同一 Chrome 个人资料中并存。以当前用户身份运行
 4. 在另一个终端运行 `npx -y @ventrilo-ai/browser-control pair`。多资料时加
    `--no-open`，在目标资料中打开仅 60 秒有效的一次性链接。在 Monitor 中点击
    **Connect this browser** 并确认。
-5. 使用 `setup` 输出的 stdio 配置，或通过 HTTP 和 OAuth 连接
-   `http://127.0.0.1:47821/mcp`。在已配对的资料中批准授权。stdio 可能在客户端启动时请求授权。使用 Codex 时，运行
-   `codex mcp add ventrilo --url http://127.0.0.1:47821/mcp`，若提示 **Auth
-   required**，运行
-   `codex mcp login ventrilo`。
-6. 请 MCP 客户端列出浏览器和标签页，确认属于目标资料后，再在新标签页打开 example.com、读出页面标题
-   **Example Domain**
-   并关闭该标签页，在 Monitor 中查看回放。`status`
+5. 选择一种连接方式，在已配对的 Chrome 资料中批准授权。
+
+   **HTTP** 适合 Codex、多个客户端或短会话。保持 `start`
+   运行，每次注册单独授权。使用 Codex 时，运行
+   `codex mcp add ventrilo --url http://127.0.0.1:47821/mcp`。若
+   `codex mcp list` 显示 **Unknown**，先确认服务器正在运行。若提示 **Not logged
+   in** 或
+   **Auth required**，运行 `codex mcp login ventrilo`。
+
+   **stdio** 适合单个长期运行的客户端。复制 `setup`
+   输出的固定版本 JSON 配置。配对后，先在运行 `start` 的终端按
+   **Ctrl+C**，再启动客户端并留意授权提示。客户端会自动启动服务器，退出时服务器也会停止。重新打开客户端即可查看回放。
+
+6. 请 MCP 客户端列出浏览器和标签页，确认属于目标资料后，再在新标签页打开 example.com、用
+   `see_page`
+   读出正文第一句、只关闭这个新标签页并结束任务。核对原文后，在 Monitor 中打开已完成的任务并查看回放。`status`
    和 `tabs`
-   命令只检测方式 1a。重启服务后若列表为空，请等待浏览器重新连接再试。同一 Ventrilo 目录下的 stdio 客户端共享授权，撤销时会同时失效。参见[故障排查](SELF-HOSTING.md#troubleshooting-local-mcp)。
+   命令只检测方式 1a。重启后若列表为空，请保持客户端开启，等待 5 秒后重试。若仍为空，再等 25 秒后重试一次。同一 Ventrilo 目录下的 stdio 客户端共享授权，撤销时会同时失效。参见[故障排查](SELF-HOSTING.md#troubleshooting-local-mcp)。
 
 更新本地 MCP 时，停止服务和 stdio 客户端，重新运行 `setup`，在
 `chrome://extensions`
