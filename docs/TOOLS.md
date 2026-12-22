@@ -87,6 +87,16 @@ separately in `navigation.loading_state`.
 | `press_key`      | Send a single control key (`Enter`, `Escape`, `Backspace`, `Delete`, `Arrow*`, `Home`, `End`, `PageUp/Down`; `observe="image"` or `"text"`)                                |
 | `run_steps`      | Execute 1–8 ordered `click`, `write`, `key`, and `read_text` steps on a `view` or `tab`, then observe once (`observe="image"` or `"text"`)                                 |
 
+For app shortcuts, pass a pictured point and an object such as
+`key={"shortcut":"t"}` or `key={"shortcut":"b","meta":true}` to `press_key`. Use
+a lowercase letter or digit with optional `ctrl`, `meta`, `alt` and `shift`. For
+a custom editor, click its visible text first. At that same point in the
+returned view, add `"focused_editor":true` to the shortcut or send
+`key={"paste":"plain text"}` for a single paste event at the selection. Each
+event requires a new view. Check the result before proceeding. Pages can ignore
+synthetic input. No system clipboard access or browser shortcuts are involved.
+Use `write` for field replacement. Batch key steps accept control keys only.
+
 ## Attach a file to a webpage
 
 | Tool                  | Description                                                                                                                                                                          |

@@ -5637,7 +5637,7 @@ export async function inspectDocument(
       if (
         matchesSelector(
           node,
-          'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"]',
+          'a[href],button,input,textarea,select,[contenteditable],[role="textbox"],[aria-modal="true"],[role="button"],[role="link"],[role="menuitem"]',
         )
       )
         return undefined;

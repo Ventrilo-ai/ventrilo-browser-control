@@ -232,3 +232,32 @@ void it('refuses stale and sensitive editor routes before dispatch', () => {
     assert.equal(f.state.invoked, false);
   }
 });
+
+void it('requires one visible canvas beneath a non-control click for frame routing', () => {
+  class Canvas {
+    visible = true;
+  }
+  const layers: { node: Canvas }[] = [];
+  const hit = { control: false };
+  const canvas: unknown = runInNewContext(
+    compilePageFunctions(['editorCanvas']) + ';(()=>editorCanvas(hit,1,2))',
+    {
+      hit,
+      HTMLCanvasElement: Canvas,
+      withinBudget: () => undefined,
+      parentOf: () => null,
+      identify: () => 5,
+      matchesSelector: () => hit.control,
+      livePointLayers: () => ({ live: layers }),
+    },
+  );
+  if (typeof canvas !== 'function') throw new Error('Missing canvas test');
+  assert.equal(Reflect.apply(canvas, undefined, []), undefined);
+  layers.push({ node: new Canvas() });
+  assert.equal(Reflect.apply(canvas, undefined, []), 5);
+  hit.control = true;
+  assert.equal(Reflect.apply(canvas, undefined, []), undefined);
+  hit.control = false;
+  layers.push({ node: new Canvas() });
+  assert.equal(Reflect.apply(canvas, undefined, []), undefined);
+});
