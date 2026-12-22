@@ -28,6 +28,14 @@ export interface LocalCliControlsTransport {
     status: LocalCliStatus | null,
     buttons: { readonly enableButton: HTMLButtonElement },
   ) => void;
+  /** Called after every non-busy status render, including post-install focus refreshes. */
+  readonly onStatus?: (
+    status: LocalCliStatus | null,
+    controls: {
+      readonly enableButton: HTMLButtonElement;
+      readonly triggerEnable: () => void;
+    },
+  ) => void;
   /** Optional status poll interval in ms while waiting for the host or extension reload. */
   readonly pollIntervalMs?: number;
   /** Optional finite poll budget before stopping automatic retries. */
@@ -320,6 +328,14 @@ export function mountLocalCliControls(
       announce(text);
     }
     schedulePollIfNeeded();
+    if (!busy) {
+      transport.onStatus?.(current, {
+        enableButton,
+        triggerEnable: () => {
+          runAction(transport.onEnable);
+        },
+      });
+    }
   }
 
   function handleOutcome(outcome: LocalCliActionOutcome | null): boolean {
