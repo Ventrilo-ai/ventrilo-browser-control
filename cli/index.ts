@@ -5,7 +5,12 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 
 import { runVerifyCwsCli } from '../scripts/verify-cws.ts';
-import { formatPageResult, runInit, sendNativeAction } from './actions.ts';
+import {
+  formatNativeStatus,
+  formatPageResult,
+  runInit,
+  sendNativeAction,
+} from './actions.ts';
 import { startLocalServer } from './local-server.ts';
 import { runMcpStdio } from './mcp-stdio.ts';
 import { startNativeHost } from './native-host.ts';
@@ -19,6 +24,26 @@ import {
 } from './paths.ts';
 import { runRemove } from './remove.ts';
 import { formatSetupSummary, runSetup } from './setup.ts';
+
+const batchExample = `run-steps <view> '[{"action":"write","x":120,"y":40,"text":"query"},{"action":"click","x":240,"y":40}]'`;
+
+function parseSteps(raw: string | undefined): unknown {
+  const usage = `Pass one JSON array of 1–8 steps, each with an "action" field. Example: ${batchExample}`;
+  if (raw === undefined) throw new Error(usage);
+  let steps: unknown;
+  try {
+    steps = JSON.parse(raw);
+  } catch (cause) {
+    throw new Error(usage, { cause });
+  }
+  // Check the CLI argument shape. The extension validates each action.
+  const shape = z
+    .array(z.looseObject({ action: z.string().min(1) }))
+    .min(1)
+    .max(8);
+  if (!shape.safeParse(steps).success) throw new Error(usage);
+  return steps;
+}
 
 function printHelp(): void {
   console.log(`Ventrilo Browser Control CLI
@@ -39,6 +64,13 @@ Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP por
   close <tab...>                          Close one or more tab IDs
   press-key <view> <x> <y> <key>          Press Enter|Escape|Backspace|Delete|Arrow* at coordinates
   run-steps <view> <steps-json>           Execute 1-8 click/write/key steps in one view
+
+Working with a page:
+  Inspect image_path and use its view ID for the next action. Use the newest returned view.
+  Batch controls visible together and stop at layout changes. Example:
+    ventrilo-browser-control ${batchExample}
+  Check state and steps[].input even on exit 0. Inspect page.image_path and use page.view.
+  If the view is missing, run see <tab>. Verify sent or unknown input before retrying.
 
 Local Loopback Server & MCP Commands (Miniflare 5 on http://127.0.0.1:47821):
   setup       Extract the local Chrome extension, generate ~/.ventrilo/access-key, and print pinned MCP configs
@@ -139,7 +171,7 @@ async function runDirectAction(
   switch (command) {
     case 'status': {
       const result = await sendNativeAction({ type: 'status' }, target);
-      console.log(JSON.stringify(result, null, 2));
+      console.log(JSON.stringify(formatNativeStatus(result), null, 2));
       return;
     }
     case 'tabs': {
@@ -264,10 +296,7 @@ async function runDirectAction(
     }
     case 'run-steps': {
       const view = z.uuid().parse(positionals[0]);
-      const rawSteps = positionals[1];
-      if (rawSteps === undefined)
-        throw new Error('Usage: run-steps <view> <steps-json>');
-      const steps: unknown = JSON.parse(rawSteps);
+      const steps = parseSteps(positionals[1]);
       const result = await sendNativeAction(
         { type: 'run_steps', view, steps },
         target,

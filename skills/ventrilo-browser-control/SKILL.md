@@ -13,32 +13,51 @@ focus theft).
 
 ## Local CLI (Chrome Native Messaging)
 
-In Windows PowerShell, use `npx.cmd` for these commands. Check `tabs` before
-acting. Local CLI shares one bridge across profiles.
+Start with `tabs` and match the intended profile, title and URL. Profiles share
+the bridge. Use `npx.cmd` in Windows PowerShell.
 
 ```bash
 npx -y @ventrilo-ai/browser-control tabs
-npx -y @ventrilo-ai/browser-control see <tab>                       # default: image PNG + view ID
-npx -y @ventrilo-ai/browser-control see <tab> --mode text           # filtered top-doc prose & links
-npx -y @ventrilo-ai/browser-control click <view> <x> <y>
+npx -y @ventrilo-ai/browser-control see <tab> --mode text
+npx -y @ventrilo-ai/browser-control see <tab>
+```
+
+Use text for reading. For interaction, inspect the PNG at `image_path` and use
+its pixel coordinates with that image's `view`. Keep the numeric `tab` for reads
+and navigation. Each input already returns the next image and view. Inspect that
+result before requesting another screenshot.
+
+For several visible controls on a stable layout, prefer one `run-steps` call
+with 1–8 actions. End the batch at a layout change or decision point. Use
+`action` with `write`, `click` or `key`. Replace the sample coordinates.
+
+```bash
+npx -y @ventrilo-ai/browser-control run-steps <view> '[{"action":"write","x":120,"y":40,"text":"query"},{"action":"click","x":220,"y":40}]'
+```
+
+Pass the JSON as one shell argument. For embedded quotes, build it with a JSON
+encoder. Check `state` and each step's `input` even on exit 0. For a stopped
+batch, inspect `page.image_path` and resume only unfinished steps with
+`page.view`. If the page is missing, read it again. Verify uncertain input
+before retrying. Confirm the saved result in the page.
+
+```bash
 npx -y @ventrilo-ai/browser-control write <view> <x> <y> "<text>"
+npx -y @ventrilo-ai/browser-control click <view> <x> <y>
 npx -y @ventrilo-ai/browser-control scroll <view> <x> <y> down
 npx -y @ventrilo-ai/browser-control press-key <view> <x> <y> Enter
 npx -y @ventrilo-ai/browser-control open "https://example.com"
 npx -y @ventrilo-ai/browser-control navigate <tab> "https://example.com"
 npx -y @ventrilo-ai/browser-control close <tab>
-npx -y @ventrilo-ai/browser-control run-steps <view> '[{"action":"write","x":120,"y":40,"text":"query"},{"action":"key","key":"Enter"}]'
 ```
 
-Each input command (`click`, `write`, `scroll`, `press-key`, `run-steps`)
-returns a fresh `view` ID — pass the latest returned `view` ID to your next
-command, or batch consecutive actions into one `run-steps` call.
+Use `scroll` to reveal offscreen content. Track the tab ID from `open` and close
+only tabs you created unless asked otherwise.
 
-For first use of the direct CLI, run `npx -y @ventrilo-ai/browser-control init`.
-Have the user open the printed Local CLI URL in the intended Chrome profile with
-Ventrilo installed, click **Enable Local CLI** if prompted and approve Chrome’s
-permission request. Verify with `tabs`. If the user pressed **Stop**, wait for
-them to choose **Resume Local CLI** before sending more commands.
+For first setup, run `npx -y @ventrilo-ai/browser-control init` and have the
+user enable Local CLI in the chosen Chrome profile. If the terminal reports
+`EPERM` on `native.sock`, check the agent's socket permissions before
+reinstalling. If the user pressed **Stop**, wait for **Resume Local CLI**.
 
 ## MCP (local or remote)
 

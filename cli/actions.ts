@@ -285,9 +285,25 @@ function exchangeOnSocket(
         finish({ kind: 'connect-unavailable', cause });
         return;
       }
+      if (!connected && (cause.code === 'EPERM' || cause.code === 'EACCES')) {
+        finish({
+          kind: 'error',
+          error: new Error(
+            `${cause.message}. Local bridge access was denied. Check whether the agent sandbox or OS blocks this connection. Chrome's status is unknown.`,
+            { cause },
+          ),
+        });
+        return;
+      }
       finish({ kind: 'error', error: cause });
     });
   });
+}
+
+/** A successful status reply came through the local bridge, even while paused. */
+export function formatNativeStatus(raw: unknown): Record<string, unknown> {
+  const status = z.looseObject({ extensionId: z.string().min(1) }).parse(raw);
+  return { ...status, localCliConnected: true };
 }
 
 /** Send a single mutually-authenticated action to the local Chrome Native Messaging host over IPC (no TCP port). */

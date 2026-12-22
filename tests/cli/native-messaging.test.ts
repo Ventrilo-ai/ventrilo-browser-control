@@ -23,6 +23,7 @@ import { describe, it } from 'node:test';
 import { z } from 'zod';
 
 import {
+  formatNativeStatus,
   formatPageResult,
   pruneCaptureFiles,
   runInit,
@@ -125,6 +126,17 @@ function attachMockExtensionPeer(
     decodeHostReq(chunk);
   });
 }
+
+void it('reports a responding local bridge independently of cloud and pause status', () => {
+  for (const stopped of [true, false]) {
+    const reply = { extensionId: 'test', cloudConnected: false, stopped };
+    assert.deepEqual(formatNativeStatus(reply), {
+      ...reply,
+      localCliConnected: true,
+    });
+  }
+  assert.throws(() => formatNativeStatus({}));
+});
 
 void describe('Chrome Native Messaging framing, manifest, and mutually authenticated IPC bridge', () => {
   void it('encodes and decodes fragmented 4-byte LE frames and reassembles chunked >1 MiB payloads', () => {

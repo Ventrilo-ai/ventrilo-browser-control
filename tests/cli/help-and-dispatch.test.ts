@@ -62,6 +62,30 @@ void describe('CLI help flags and subcommand dispatch', () => {
     }
   });
 
+  void it('shows a batch example and distinguishes partial input from completion', async () => {
+    const result = await runCli(['run-steps', '--help']);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /"action":"write".*"action":"click"/u);
+    assert.match(result.stdout, /steps\[\]\.input/u);
+    assert.match(result.stdout, /page\.view/u);
+  });
+
+  void it('explains malformed batches before contacting Chrome without echoing input', async () => {
+    const view = '00000000-0000-4000-8000-000000000001';
+    for (const raw of [
+      '[{"type":"write","text":"private"}]',
+      '[private',
+      '[]',
+      '{}',
+    ]) {
+      const result = await runCli(['run-steps', view, raw]);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /"action" field/u);
+      assert.doesNotMatch(result.stderr, /private|extension version/u);
+      assert.equal(result.stdout, '');
+    }
+  });
+
   void it('prints usage and exits 0 for remove --help and remove -h without deleting --home', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'ventrilo-cli-help-'));
     const homeDir = join(tempRoot, 'home');
