@@ -88,8 +88,10 @@ function fixture() {
       attributeOf: (node: Editor) => node.role,
       binding,
       editorCanvas: () => 4,
-      identify: (node: object) =>
-        node === hit ? 1 : node === frame ? 2 : node === editor ? 3 : 0,
+      identify: (node: object) => {
+        const identities: object[] = [hit, frame, editor];
+        return identities.indexOf(node) + 1;
+      },
       activationState: () => 'same',
       focusedElement: () => state.focus,
       editableHost: () => null,
