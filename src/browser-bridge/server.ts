@@ -171,6 +171,7 @@ import {
   tabStatesCapability,
   semanticActionsCapability,
   pageStatusCapability,
+  pointerDragCapability,
   videoToolsCapability,
   browserListPath,
   browserUninstallQuery,
@@ -209,6 +210,7 @@ import {
   type FindTextInput,
   type FindTextResult,
   type ClickInput,
+  type DragInput,
   type ScrollInput,
   seekVideoResultSchema,
   type SeekVideoInput,
@@ -419,6 +421,7 @@ function parseCapabilityTags(raw: string | null): string[] {
       capability === tabStatesCapability ||
       capability === semanticActionsCapability ||
       capability === pageStatusCapability ||
+      capability === pointerDragCapability ||
       capability === videoToolsCapability
     )
       tags.add('cap:' + capability);
@@ -457,6 +460,7 @@ function usesSemanticAction(request: BrowserRequest): boolean {
     case 'reload_tab':
     case 'close_tabs':
     case 'find_text':
+    case 'drag':
     case 'scroll':
     case 'seek_video':
     case 'inspect_video':
@@ -1124,6 +1128,25 @@ export async function findBrowserText(
     ),
   );
 }
+export async function dragBrowser(
+  namespace: DurableObjectNamespace,
+  userId: string,
+  input: DragInput & BrowserCommandTarget,
+  onInvitation?: OnMonitorInvitation,
+): Promise<PageView> {
+  return pageViewSchema.parse(
+    await requestBrowser(
+      namespace,
+      userId,
+      {
+        ...input,
+        type: 'drag',
+        id: crypto.randomUUID(),
+      },
+      onInvitation,
+    ),
+  );
+}
 export async function scrollBrowser(
   namespace: DurableObjectNamespace,
   userId: string,
@@ -1741,6 +1764,7 @@ export function readBrowserResult(
     case 'press_key':
       return timedPage(actionPageResultSchema.parse(body), bridgeMs);
     case 'reload_tab':
+    case 'drag':
     case 'scroll':
     case 'upload_file':
       return timedPage(pageViewSchema.parse(body), bridgeMs);
@@ -3477,6 +3501,17 @@ export class AccountBridge {
         'dispatch',
         'unsupported-browser-capability',
         'not-attempted',
+      );
+
+    if (request.type === 'drag' && !capabilities.has(pointerDragCapability))
+      return withInvitation(
+        this.#error(
+          'The connected browser extension does not support drag yet. Update and reload the extension.',
+          409,
+          'dispatch',
+          'unsupported-browser-capability',
+          'not-attempted',
+        ),
       );
 
     if (

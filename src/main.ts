@@ -72,6 +72,7 @@ import {
   eraseAccountData,
   deletedBrowserAccounts,
   readMonitorBody,
+  dragBrowser,
   scrollBrowser,
   seekBrowserVideo,
   inspectBrowserVideo,
@@ -341,6 +342,8 @@ function browserOperations(
       findBrowserText(namespace, userId, { ...input, context }, onInvitation),
     click: (input) =>
       clickBrowser(namespace, userId, { ...input, context }, onInvitation),
+    drag: (input) =>
+      dragBrowser(namespace, userId, { ...input, context }, onInvitation),
     scroll: (input) =>
       scrollBrowser(namespace, userId, { ...input, context }, onInvitation),
     seekVideo: (input) =>

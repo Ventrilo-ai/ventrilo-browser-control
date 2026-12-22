@@ -76,6 +76,7 @@ separately in `navigation.loading_state`.
 | Tool             | Description                                                                                                                                                                |
 | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `click`          | Click pictured coordinates `(x, y)` in a `view` or a unique semantic `label` (`tab` or `view`), returning an image (default) or `observe="text"` receipt                   |
+| `drag`           | Drag an object or resize handle in a current `view` from `(x,y)` to `(to_x,to_y)` across a frame-free top-page path. Inspect the fresh image for the actual result.        |
 | `scroll`         | Scroll `up`, `down`, `left`, or `right` under pictured coordinates and return a fresh image                                                                                |
 | `seek_video`     | Set the current time (in seconds) of one pictured `<video>` at `(x, y)` without touching playback state, returning a fresh image + `current_time`/`duration`               |
 | `inspect_video`  | Read metadata (`covered`, `buffered`, `seekable`, dimensions), chapters, and WebVTT/SRT/TTML/HLS caption or thumbnail tracks from a pictured `<video>` without mutating it |

@@ -4747,6 +4747,187 @@ export async function inspectDocument(
     };
   }
 
+  // The application can move the source under the pointer, or move it away
+  // and handle the gesture on the document. Never force events back to the
+  // source or give a newly arrived overlay the remainder of a gesture.
+  async function dragPoint(
+    command: Extract<PageCommand, { type: 'drag' }>,
+  ): Promise<Extract<PageResult, { type: 'dragged' }>> {
+    const { capture, reference } = pointReferenceWithLayers(command);
+    const source = reference.node;
+    const { x, y, toX, toY } = command;
+    const steps = Math.ceil(Math.max(Math.abs(toX - x), Math.abs(toY - y)) / 4);
+    if (steps === 0 || steps > 4096 || window !== window.top)
+      throw new Error('Drag requires two distinct points in the top page.');
+    const end = targetAtPoint({
+      type: 'target',
+      captureId: command.captureId,
+      x: toX,
+      y: toY,
+    });
+    if (end.frame || source instanceof HTMLIFrameElement)
+      throw new Error('A drag cannot enter a frame.');
+
+    // Prebind each hit before pressing. Include the existing layer behind
+    // the source so moving it away may reveal the pictured surface.
+    const pictured = new Map(
+      Array.from(capture.nodes.values(), (item) => [
+        item.node,
+        item.descriptor.rects,
+      ]),
+    );
+    function picturedAt(node: Element, px: number, py: number): boolean {
+      return (
+        pictured.get(node)?.some((rect) => containsPoint(rect, px, py)) === true
+      );
+    }
+    const path = Array.from({ length: steps + 1 }, (_, index) => {
+      withinBudget();
+      const px = index === steps ? toX : x + ((toX - x) * index) / steps;
+      const py = index === steps ? toY : y + ((toY - y) * index) / steps;
+      const hit = interactionTarget(px, py);
+      if (hit instanceof HTMLIFrameElement || !picturedAt(hit, px, py))
+        throw new StaleSourceReferenceError(
+          'The drag path is no longer pictured. See the page again.',
+        );
+      const under =
+        hit === source
+          ? composedElementsFromPoint(px, py).find(
+              (node) => node !== source && picturedAt(node, px, py),
+            )
+          : undefined;
+      return { x: px, y: py, hit, under };
+    });
+    const url = location.href;
+    const lifecycle = new AbortController();
+    const hidden = (): void => {
+      lifecycle.abort();
+    };
+    window.addEventListener('pagehide', hidden, {
+      once: true,
+      signal: lifecycle.signal,
+    });
+    let pressed = false;
+    let mouse = false;
+    let previous = { x, y };
+    const pointer = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    const init = {
+      view: window,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    };
+    function sourceOwned(): boolean {
+      return (
+        ofNode(source, 'isConnected') &&
+        ofNode(source, 'ownerDocument') === document
+      );
+    }
+    function recipient(point: (typeof path)[number], down = false): Element {
+      requireCurrentCaptureBuild();
+      resolveStyle();
+      if (
+        Date.now() >= command.untilMs ||
+        lifecycle.signal.aborted ||
+        url !== location.href ||
+        capture.width !== innerWidth ||
+        capture.height !== innerHeight ||
+        !sourceOwned()
+      )
+        throw new Error('The drag timed out or lost its source or document.');
+      const hit = interactionTarget(point.x, point.y);
+      if (down && hit !== source)
+        throw new StaleSourceReferenceError(
+          'The drag source changed during the press.',
+        );
+      if (
+        hit instanceof HTMLIFrameElement ||
+        (hit !== source && hit !== point.hit && hit !== point.under)
+      )
+        throw new Error(
+          'The drag path changed during input. Inspect the page before continuing.',
+        );
+      requireEnabled(hit);
+      return hit;
+    }
+    try {
+      consumeInputCapture(command.captureId);
+      for (const point of path) {
+        const down = !pressed;
+        const target = recipient(point, down);
+        const event = {
+          ...init,
+          clientX: point.x,
+          clientY: point.y,
+          movementX: point.x - previous.x,
+          movementY: point.y - previous.y,
+          detail: down ? 1 : 0,
+          buttons: 1,
+        };
+        previous = point;
+        inputState.invoked = true;
+        pressed = true;
+        const allowed = dispatch(
+          target,
+          new PointerEvent(down ? 'pointerdown' : 'pointermove', {
+            ...event,
+            ...pointer,
+            button: down ? 0 : -1,
+            pressure: 0.5,
+          }),
+        );
+        if (down ? allowed : mouse) {
+          const current = recipient(point, down);
+          mouse = true;
+          dispatch(
+            current,
+            new MouseEvent(down ? 'mousedown' : 'mousemove', event),
+          );
+        }
+        await scheduler.yield();
+      }
+      const last = path.at(-1);
+      if (last === undefined) throw new Error('Missing drag destination.');
+      const event = {
+        ...init,
+        clientX: toX,
+        clientY: toY,
+        detail: 1,
+        buttons: 0,
+      };
+      dispatch(
+        recipient(last),
+        new PointerEvent('pointerup', { ...event, ...pointer, pressure: 0 }),
+      );
+      pressed = false;
+      if (mouse) {
+        dispatch(recipient(last), new MouseEvent('mouseup', event));
+        mouse = false;
+      }
+      return { type: 'dragged' };
+    } finally {
+      lifecycle.abort();
+      const event = {
+        ...init,
+        clientX: previous.x,
+        clientY: previous.y,
+        buttons: 0,
+      };
+      if (pressed)
+        dispatch(
+          sourceOwned() ? source : document,
+          new PointerEvent('pointercancel', {
+            ...event,
+            ...pointer,
+            cancelable: false,
+          }),
+        );
+      // Mouse tracking has no cancel event. Release on the document at the
+      // last dispatched position without targeting a replacement element.
+      if (mouse) dispatch(document, new MouseEvent('mouseup', event));
+    }
+  }
+
   function scrollPoint(
     command: Extract<PageCommand, { type: 'scroll' }>,
   ): Extract<PageResult, { type: 'scrolled' }> {
@@ -5883,6 +6064,8 @@ export async function inspectDocument(
           type: 'click-completed',
           activation: completeClick(command.captureId, command.transition),
         };
+      case 'drag':
+        return await dragPoint(command);
       case 'scroll':
         return scrollPoint(command);
       case 'seek-video':

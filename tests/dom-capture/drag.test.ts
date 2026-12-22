@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { dragCrossesFrame } from '../../extension/dom-capture/drag.ts';
+import { compilePageFunctions, directMembers } from './page-functions.ts';
+
+void it('intersects the whole drag segment with clipped frames, even between moves', () => {
+  const input = { view: 'view', x: 1, y: 1, to_x: 21, to_y: 21 };
+  const frame = {
+    rect: { x: 2, y: 2, width: 0.2, height: 6 },
+    clip: { x: 0, y: 0, width: 20, height: 20 },
+  };
+  assert.equal(dragCrossesFrame(input, frame), true);
+  assert.equal(
+    dragCrossesFrame({ ...input, x: 21, y: 21, to_x: 1, to_y: 1 }, frame),
+    true,
+  );
+  assert.equal(dragCrossesFrame({ ...input, x: 2, to_x: 2 }, frame), true);
+  assert.equal(dragCrossesFrame({ ...input, y: 8, to_y: 8 }, frame), false);
+  assert.equal(
+    dragCrossesFrame(input, { ...frame, clip: { ...frame.clip, y: 4 } }),
+    false,
+  );
+  assert.equal(dragCrossesFrame({ ...input, y: 5 }, frame), true);
+  assert.equal(dragCrossesFrame({ ...input, y: 10 }, frame), false);
+});
+
+const dragSource = compilePageFunctions(['containsPoint', 'dragPoint']);
+function isGesture(
+  value: unknown,
+): value is (command: object) => Promise<unknown> {
+  return typeof value === 'function';
+}
+interface InputEvent {
+  readonly type: string;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly buttons: number;
+  readonly pressure?: number;
+}
+function fixture(
+  options: {
+    readonly cancelDown?: boolean;
+    readonly follow?: boolean;
+    readonly change?:
+      | 'overlay'
+      | 'hidden'
+      | 'detach'
+      | 'adopt'
+      | 'retire'
+      | 'navigation'
+      | 'frame'
+      | 'during-down';
+  } = {},
+) {
+  const document = { name: 'document' };
+  let center = 10;
+  let pending = center;
+  class Frame {
+    readonly name = 'frame';
+  }
+  const frame = new Frame();
+  const source = { name: 'handle', isConnected: true, ownerDocument: document };
+  const board = { name: 'board' };
+  const overlay = { name: 'overlay' };
+  const location = { href: 'https://example.test/' };
+  const window = new EventTarget();
+  Object.defineProperty(window, 'top', { value: window });
+  const events: (InputEvent & { readonly target: string })[] = [];
+  const state = { invoked: false };
+  let changed = false;
+  let retired = false;
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const capture = {
+    width: 100,
+    height: 100,
+    nodes: [
+      { node: source, descriptor: { rects: [{ ...rect, x: 5, width: 10 }] } },
+      { node: board, descriptor: { rects: [rect] } },
+    ],
+  };
+  class GestureEvent {
+    readonly type: string;
+    constructor(type: string, init: object) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+  }
+  const gesture: unknown = runInNewContext(dragSource + '\ndragPoint', {
+    ...directMembers,
+    window,
+    document,
+    location,
+    AbortController,
+    HTMLIFrameElement: Frame,
+    PointerEvent: GestureEvent,
+    MouseEvent: GestureEvent,
+    innerWidth: 100,
+    innerHeight: 100,
+    pointReferenceWithLayers: () => ({ capture, reference: { node: source } }),
+    targetAtPoint: () => ({ frame: false }),
+    interactionTarget: (x: number) => {
+      if (options.change === 'frame' && x === 18) return frame;
+      if (changed) return overlay;
+      return Math.abs(x - center) < 5 ? source : board;
+    },
+    composedElementsFromPoint: () => [source, board],
+    inputState: state,
+    consumeInputCapture: () => undefined,
+    requireEnabled: () => undefined,
+    withinBudget: () => undefined,
+    requireCurrentCaptureBuild: () => {
+      if (retired) throw new Error('Capture runtime retired.');
+    },
+    resolveStyle: () => undefined,
+    StaleSourceReferenceError: Error,
+    dispatch: (target: { name: string }, event: InputEvent) => {
+      events.push({ ...event, target: target.name });
+      if (event.type === 'pointerdown' && options.change === 'during-down')
+        changed = true;
+      if (event.type === 'pointermove' && options.follow)
+        pending = event.clientX;
+      return !(event.type === 'pointerdown' && options.cancelDown);
+    },
+    scheduler: {
+      yield: () => {
+        center = pending;
+        if (events.some((event) => event.type === 'pointermove')) {
+          if (options.change === 'overlay') changed = true;
+          if (options.change === 'navigation') location.href += 'new';
+          if (options.change === 'hidden')
+            window.dispatchEvent(new Event('pagehide'));
+          if (options.change === 'detach') source.isConnected = false;
+          if (options.change === 'adopt')
+            source.ownerDocument = { name: 'other' };
+          if (options.change === 'retire') retired = true;
+        }
+        return Promise.resolve();
+      },
+    },
+  });
+  if (!isGesture(gesture)) throw new Error('Invalid gesture function.');
+  return {
+    run: (fields: object = {}) =>
+      gesture({
+        captureId: 'view',
+        x: 10,
+        y: 20,
+        toX: 22,
+        toY: 26,
+        untilMs: Date.now() + 10000,
+        ...fields,
+      }),
+    events,
+    state,
+  };
+}
+void it('yields between small moves so a moving handle retains the gesture and never clicks', async () => {
+  const fx = fixture({ follow: true });
+  await fx.run();
+  assert.deepEqual(
+    fx.events.map((event) => event.type),
+    [
+      'pointerdown',
+      'mousedown',
+      'pointermove',
+      'mousemove',
+      'pointermove',
+      'mousemove',
+      'pointermove',
+      'mousemove',
+      'pointerup',
+      'mouseup',
+    ],
+  );
+  assert.ok(fx.events.every((event) => event.target === 'handle'));
+  assert.deepEqual(
+    fx.events
+      .filter((event) => event.type.startsWith('pointer'))
+      .map(({ clientX, clientY, buttons, pressure }) => [
+        clientX,
+        clientY,
+        buttons,
+        pressure,
+      ]),
+    [
+      [10, 20, 1, 0.5],
+      [14, 22, 1, 0.5],
+      [18, 24, 1, 0.5],
+      [22, 26, 1, 0.5],
+      [22, 26, 0, 0],
+    ],
+  );
+});
+void it('honors canceled pointerdown and hit-tests beyond the source', async () => {
+  const fx = fixture({ cancelDown: true });
+  await fx.run();
+  assert.deepEqual(
+    fx.events.map((event) => event.type),
+    ['pointerdown', 'pointermove', 'pointermove', 'pointermove', 'pointerup'],
+  );
+  assert.equal(fx.events.at(-1)?.target, 'board');
+});
+void it('refuses stale paths and expired or empty gestures before pressing', async () => {
+  for (const options of [{ untilMs: 0 }, { toX: 10, toY: 20 }, {}]) {
+    const fx = fixture(
+      Object.keys(options).length === 0 ? { change: 'frame' } : {},
+    );
+    await assert.rejects(fx.run(options));
+    assert.equal(fx.state.invoked, false);
+    assert.deepEqual(fx.events, []);
+  }
+});
+void it('cancels partial input and releases mouse tracking without sending input to a replacement', async () => {
+  for (const change of [
+    'overlay',
+    'hidden',
+    'detach',
+    'adopt',
+    'retire',
+    'navigation',
+  ] as const) {
+    const fx = fixture({ change });
+    await assert.rejects(fx.run());
+    assert.equal(fx.state.invoked, true);
+    assert.deepEqual(
+      fx.events.map((event) => event.type),
+      [
+        'pointerdown',
+        'mousedown',
+        'pointermove',
+        'mousemove',
+        'pointercancel',
+        'mouseup',
+      ],
+    );
+    assert.equal(
+      fx.events.at(-2)?.target,
+      change === 'adopt' || change === 'detach' ? 'document' : 'handle',
+    );
+    assert.equal(fx.events.at(-1)?.target, 'document');
+    assert.equal(fx.events.at(-1)?.clientX, 14);
+    assert.ok(fx.events.every((event) => event.target !== 'overlay'));
+  }
+});
+void it('never starts or releases mouse tracking if pointerdown replaced the target', async () => {
+  const fx = fixture({ change: 'during-down' });
+  await assert.rejects(fx.run());
+  assert.deepEqual(
+    fx.events.map((event) => event.type),
+    ['pointerdown', 'pointercancel'],
+  );
+});

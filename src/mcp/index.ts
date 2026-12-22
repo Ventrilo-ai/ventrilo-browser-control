@@ -54,6 +54,7 @@ import {
   pageViewSchema,
   readOnlyPdfView,
   clickInputSchema,
+  dragInputSchema,
   scrollInputSchema,
   seekVideoInputSchema,
   inspectVideoInputSchema,
@@ -1243,6 +1244,25 @@ function createServer(
     (args, context) =>
       browserResult(args, context, async (scoped, input) =>
         actionResult(await scoped.click(input), input.browser),
+      ),
+  );
+  server.registerTool(
+    'drag',
+    {
+      description:
+        'Drag a pictured object or resize handle from (x,y) to (to_x,to_y) in the current image view. Keep the straight path inside the top page, clear of frames. Sends page pointer/mouse events without a click. Inspect the returned image for movement or snapping. Native drag-and-drop and trusted input are unsupported. Never replay uncertain input. ' +
+        financialTransactionGuard,
+      inputSchema: tabTool(dragInputSchema.extend(tabInput)),
+      ...titled('Drag on a page', {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      }),
+    },
+    (args, context) =>
+      browserResult(args, context, async (scoped, input) =>
+        pageResult(await scoped.drag(input), input.browser),
       ),
   );
   server.registerTool(

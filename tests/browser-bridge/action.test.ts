@@ -1205,3 +1205,37 @@ void it('tracks inspect_video and sample_video views without pictured-action poi
   assert.equal(requestTab(sampleReq), null);
   assert.equal(requestView(sampleReq), view);
 });
+
+void it('records both pictured drag endpoints and rejects missing, extra or invalid coordinates', () => {
+  const input = {
+    ...base,
+    type: 'drag',
+    view,
+    x: 12,
+    y: 34.5,
+    to_x: 98,
+    to_y: 1,
+  };
+  const request = browserRequestSchema.parse(input);
+  assert.equal(requestView(request), view);
+  assert.equal(requestTab(request), null);
+  assert.deepEqual(picturedAction(request), {
+    view,
+    points: [
+      { x: 12, y: 34.5 },
+      { x: 98, y: 1 },
+    ],
+  });
+  for (const override of [
+    { to_y: undefined },
+    { view: undefined },
+    { to_x: -1 },
+    { to_x: Infinity },
+    { tab: 1 },
+    { steps: 99 },
+  ])
+    assert.equal(
+      browserRequestSchema.safeParse({ ...input, ...override }).success,
+      false,
+    );
+});

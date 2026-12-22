@@ -324,6 +324,12 @@ export type PageCommand =
       readonly transition: ClickTransition;
     }
   | ({
+      readonly type: 'drag';
+      readonly toX: number;
+      readonly toY: number;
+      readonly untilMs: number;
+    } & SourcePoint)
+  | ({
       readonly type: 'scroll';
       readonly deltaX: number;
       readonly deltaY: number;
@@ -496,6 +502,7 @@ export const pageResultSchema = z.discriminatedUnion('type', [
     type: z.literal('click-completed'),
     activation: writeActivationSchema.nullable(),
   }),
+  z.strictObject({ type: z.literal('dragged') }),
   z.strictObject({ type: z.literal('scrolled') }),
   z.strictObject({
     type: z.literal('sought-video'),

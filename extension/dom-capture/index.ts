@@ -13,6 +13,7 @@ import {
   type PageTimings,
   type ClickInput,
   type ObserveMode,
+  type DragInput,
   type ScrollInput,
   type SeekVideoInput,
   type SeekVideoResult,
@@ -88,6 +89,7 @@ import {
   type WriteActivation,
   type ClickTransition,
 } from './messages.ts';
+import { dragCrossesFrame } from './drag.ts';
 import { publishChildIdentity } from './page.ts';
 import {
   grantSnapshotResources,
@@ -4039,6 +4041,7 @@ async function retainClickFocus(
 async function act(
   input:
     | ({ readonly operation: 'click' } & ClickInput)
+    | ({ readonly operation: 'drag' } & DragInput)
     | ({ readonly operation: 'scroll' } & ScrollInput)
     | ({ readonly operation: 'write' } & WriteInput)
     | ({ readonly operation: 'press_key' } & PressKeyInput)
@@ -4117,10 +4120,34 @@ async function act(
           point = await validatedPoint(targetView, input.x, input.y, 100);
           cursorViewport = { x: input.x, y: input.y };
         }
+        if (input.operation === 'drag') {
+          if (
+            input.to_x >= targetView.source.width ||
+            input.to_y >= targetView.source.height
+          )
+            throw failure(
+              'The drag ends outside the pictured viewport.',
+              'invalid-target',
+              'not-attempted',
+            );
+          if (
+            point.parents.length !== 0 ||
+            targetView.source.children.some(({ owner }) =>
+              dragCrossesFrame(input, owner),
+            )
+          )
+            throw failure(
+              'Drag requires a clear path in the top document without crossing any frame.',
+              'unavailable-region',
+              'not-attempted',
+            );
+        }
         void moveLiveTabCursor(
           tab,
           targetView.source.frame.documentId,
-          [cursorViewport],
+          input.operation === 'drag'
+            ? [cursorViewport, { x: input.to_x, y: input.to_y }]
+            : [cursorViewport],
           overlay?.thread,
         );
         const guardMs = performance.now() - guardStarted;
@@ -4159,6 +4186,21 @@ async function act(
         } else if (input.operation === 'press_key') {
           status = 'unknown';
           await pressSource(tab, point, input.key, null);
+          status = 'succeeded';
+        } else if (input.operation === 'drag') {
+          status = 'unknown';
+          const dragged = await sourceCommand(tab, point.source.frame, {
+            type: 'drag',
+            captureId: point.source.captureId,
+            elementId: point.elementId,
+            x: point.x,
+            y: point.y,
+            toX: input.to_x,
+            toY: input.to_y,
+            untilMs: injectionUntil(tab),
+          });
+          if (dragged.type !== 'dragged')
+            throw new Error('The page returned no drag result.');
           status = 'succeeded';
         } else {
           const { direction } = input;
@@ -5083,6 +5125,23 @@ export async function reloadTab(
     undefined,
     overlay,
   );
+}
+export async function drag(
+  input: DragInput,
+  signal?: AbortSignal,
+  onAdmitted?: (tab: number) => void,
+  overlay?: LiveOverlayAdmission,
+): Promise<PageView> {
+  const page = await act(
+    { ...input, operation: 'drag' },
+    undefined,
+    signal,
+    onAdmitted,
+    overlay,
+  );
+  if (page.mode !== 'image')
+    throw new Error('Drag expected an image page view.');
+  return page;
 }
 export async function scroll(
   input: ScrollInput,

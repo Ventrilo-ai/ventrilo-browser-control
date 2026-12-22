@@ -19,6 +19,16 @@ interface PicturedRequest {
 }
 
 function picturedRequest(request: BrowserRequest): PicturedRequest | null {
+  if (request.type === 'drag')
+    return {
+      action: {
+        view: request.view,
+        points: [
+          { x: request.x, y: request.y },
+          { x: request.to_x, y: request.to_y },
+        ],
+      },
+    };
   if (
     request.type === 'scroll' ||
     request.type === 'seek_video' ||
@@ -132,6 +142,7 @@ export function requestTab(request: BrowserRequest): number | null {
     case 'close_tabs':
     case 'tabs':
     case 'read_file':
+    case 'drag':
     case 'scroll':
     case 'seek_video':
     case 'inspect_video':
@@ -147,6 +158,7 @@ export function requestTab(request: BrowserRequest): number | null {
 /** The prior action view a request consumes; null when it does not act on a view. */
 export function requestView(request: BrowserRequest): string | null {
   switch (request.type) {
+    case 'drag':
     case 'scroll':
     case 'seek_video':
     case 'inspect_video':

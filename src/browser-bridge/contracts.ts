@@ -23,6 +23,7 @@ export const navigateTabDetailsCapability = 'navigate-tab-details';
 export const tabStatesCapability = 'tab-states';
 export const semanticActionsCapability = 'semantic-actions';
 export const pageStatusCapability = 'page-status';
+export const pointerDragCapability = 'pointer-drag';
 export const videoToolsCapability = 'video-tools';
 export const browserListPath = '/browser/browsers';
 export const browserUninstallQuery = 'uninstall-report';
@@ -278,6 +279,11 @@ export const clickInputSchema = z
     refineSemanticActionTarget(value, ctx, 'control', 'clicks');
   });
 export type ClickInput = z.infer<typeof clickInputSchema>;
+export const dragInputSchema = pointInputSchema.extend({
+  to_x: z.number().nonnegative(),
+  to_y: z.number().nonnegative(),
+});
+export type DragInput = z.infer<typeof dragInputSchema>;
 export const scrollInputSchema = pointInputSchema.extend({
   direction: z.enum(['up', 'down', 'left', 'right']),
 });
@@ -1058,6 +1064,11 @@ export const browserRequestSchema = z.discriminatedUnion('type', [
     context: threadContextSchema,
     type: z.literal('click'),
   }),
+  dragInputSchema.extend({
+    ...browserRequestRoutingShape,
+    context: threadContextSchema,
+    type: z.literal('drag'),
+  }),
   scrollInputSchema.extend({
     ...browserRequestRoutingShape,
     context: threadContextSchema,
@@ -1296,7 +1307,7 @@ export const browserResponseSchema = z.union([
   z.strictObject({
     id: z.uuid(),
     ok: z.literal(true),
-    type: z.enum(['reload_tab', 'scroll', 'upload_file']),
+    type: z.enum(['reload_tab', 'drag', 'scroll', 'upload_file']),
     page: pageViewSchema,
   }),
   z.strictObject({
