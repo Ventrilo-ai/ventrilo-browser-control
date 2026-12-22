@@ -3634,12 +3634,12 @@ Hidden resize delivery supports resolved, single-fragment HTML CSS
 content/border boxes in horizontal writing mode. Non-replaced inline and
 unrendered targets have zero boxes. SVG/foreign-document targets, vertical or
 multi-column layouts, device-pixel observations, reserved gutters, unresolved
-dimensions and potentially scrollbar-dependent boxes remain pending. Explicit
-`scrollbar-width: none` avoids the scrollbar dependency; rounded integer client
-metrics are not treated as proof of a zero gutter. Measured entry data is
-immutable; no native device-pixel size is invented, and a consumer requesting
-that unsupported field fails the document operation. Neither image promises nor
-page visibility are replaced.
+dimensions and potentially scrollbar-dependent boxes remain unsupported.
+Explicit `scrollbar-width: none` avoids the scrollbar dependency; rounded
+integer client metrics are not treated as proof of a zero gutter. Measured entry
+data is immutable; no native device-pixel size is invented, and a consumer
+requesting that unsupported field fails the document operation. Neither image
+promises nor page visibility are replaced.
 
 The stable public observer wraps a native observer that remains registered while
 hidden. The wrapper holds targets weakly, as the native observer does, so a
@@ -3707,9 +3707,17 @@ still page, a capture then draws a script-lazy image that answers within about
 slower than that is drawn as the empty box it still is. CSS background images a
 callback assigns are not awaited.
 
-Deferred runtime work or unsupported measurements keep `settling: changing`. The
-last advancement's unsupported measurement reasons, from each document that is
-still in the image, are reported in the page result as
+Deferred runtime work or unsupported measurements keep `settling: changing`.
+Queued work resets the quiet interval independently of measurement warnings.
+Only repeated, identical scrollbar or gutter warnings allow an early image,
+after a full second of quiet instead of the usual 250ms. Loading documents,
+fonts, visible non-lazy images and visible `aria-busy="true"` signals prevent
+that early exit. This extra time allows for delayed responses without observing
+network requests. Updates after the quiet interval can still be missed. The
+two-second per-document budget is unchanged.
+
+The last advancement's unsupported measurement reasons, from each document that
+is still in the image, are reported in the page result as
 `background_layout_incomplete`. The runtime that reports them runs in the page,
 which can rewrite it, so the extension keeps and the Worker's contract accepts
 only the phrases in `BACKGROUND_LAYOUT_REASONS`, which a test matches against

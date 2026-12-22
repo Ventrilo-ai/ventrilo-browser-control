@@ -176,6 +176,7 @@ function captureFixture(t: TestContext, includeChild = false) {
   const monitorLeases: string[] = [];
   const state: {
     scheduler: (documentId: string) => unknown;
+    observation?: () => { changed: boolean; loading?: boolean };
     render: (request: RenderRequest) => Promise<unknown>;
     clicks: number;
     executeScripts: number;
@@ -269,9 +270,12 @@ function captureFixture(t: TestContext, includeChild = false) {
         state.observations++;
         return { type: 'observed', changed: false };
       case 'sample-observation':
-        return { type: 'observed', changed: false };
+        return {
+          type: 'observed',
+          ...(state.observation?.() ?? { changed: false }),
+        };
       case 'capture':
-        assert.ok('captureId' in command);
+        assert.ok('captureId' in command && 'settling' in command);
         return {
           type: 'captured',
           page: {
@@ -280,7 +284,7 @@ function captureFixture(t: TestContext, includeChild = false) {
             url,
             title: isChild ? 'Child page' : parentTitle,
             capturedAt: '2026-01-01T00:00:00.000Z',
-            settling: 'settled',
+            settling: command.settling,
             width: isChild ? bounds.width : 100,
             height: isChild ? bounds.height : 100,
             elements: [],
@@ -674,6 +678,88 @@ async function advanceUntilSettled<T>(
   }
   return work;
 }
+
+void it('captures stable scrollbar warnings early while preserving uncertainty and waiting for delayed updates', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  const warnings = [
+    'reserved scrollbar gutters',
+    'scrollbar-dependent box geometry',
+  ];
+  state.scheduler = () => ({ ...settled, resizeIssues: warnings });
+  state.observation = () => ({ changed: false, loading: false });
+  const start = Date.now();
+  const early = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(early.mode, 'image');
+  assert.equal(early.settling, 'changing');
+  assert.deepEqual(
+    Array.from(early.background_layout_incomplete ?? []),
+    warnings,
+  );
+  assert.ok(Date.now() - start >= 1000 && Date.now() - start < 1500);
+
+  const response = Date.now() + 900;
+  let arrived = false;
+  state.observation = () => {
+    const changed = !arrived && Date.now() >= response;
+    arrived ||= changed;
+    return { changed, loading: false };
+  };
+  const late = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(arrived, true);
+  assert.ok(Date.now() - response >= 1000);
+  assert.equal(late.mode, 'image');
+  assert.equal(late.settling, 'changing');
+});
+
+void it('keeps the full budget for queued work, changing warnings, other limitations or unknown loading state', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  const warning = { ...settled, resizeIssues: ['reserved scrollbar gutters'] };
+  let alternate = false;
+  for (const scheduler of [
+    () => ({ ...warning, runtimePending: true }),
+    () => ({ ...warning, pendingCallbacks: 1 }),
+    () => ({ ...warning, deliveredIntersections: 1 }),
+    () => ({
+      ...warning,
+      resizeIssues: [...warning.resizeIssues, 'vertical writing modes'],
+    }),
+    () => ({ ...warning, resizeIssues: [diagnostic] }),
+    () => {
+      alternate = !alternate;
+      return alternate
+        ? warning
+        : { ...warning, resizeIssues: ['scrollbar-dependent box geometry'] };
+    },
+  ]) {
+    state.scheduler = scheduler;
+    state.observation = () => ({ changed: false, loading: false });
+    const start = Date.now();
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'changing');
+    assert.ok(Date.now() - start >= 2000);
+    assert.equal(JSON.stringify(page).includes(diagnostic), false);
+  }
+  state.scheduler = () => warning;
+  for (const observation of [
+    { changed: false },
+    { changed: false, loading: true },
+  ]) {
+    state.observation = () => observation;
+    const start = Date.now();
+    await advanceUntilSettled(t, seePage({ tab }));
+    assert.ok(Date.now() - start >= 2000);
+  }
+
+  state.scheduler = () => settled;
+  const start = Date.now();
+  const page = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(page.mode, 'image');
+  assert.equal(page.settling, 'settled');
+  assert.ok(Date.now() - start >= 250 && Date.now() - start < 500);
+});
 
 void it('reports a fixed capture error for failed and malformed scheduler replies', async (t) => {
   const { state, seePage, renders, warnings } = captureFixture(t);

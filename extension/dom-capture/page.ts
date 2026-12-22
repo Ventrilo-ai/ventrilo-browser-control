@@ -1484,16 +1484,20 @@ export async function inspectDocument(
     }
   }
 
-  function sampleView(
-    sources: Iterable<SourceNode> = sourceNodes(true),
-  ): string {
+  function sampleView(sources: Iterable<SourceNode> = sourceNodes(true)): {
+    signature: string;
+    loading: boolean;
+  } {
+    const fonts = ofDocument(document, 'fonts').status;
+    const ready = ofDocument(document, 'readyState');
+    let loading = fonts === 'loading' || ready !== 'complete';
     const parts: unknown[] = [
       innerWidth,
       innerHeight,
       scrollX,
       scrollY,
-      ofDocument(document, 'fonts').status,
-      ofDocument(document, 'readyState'),
+      fonts,
+      ready,
     ];
     for (const { node, style, clip, textNodes } of sources) {
       if (clip === null || style.visibility !== 'visible') continue;
@@ -1506,6 +1510,7 @@ export async function inspectDocument(
       for (const text of textNodes) parts.push(text.data);
       let media: unknown = null;
       if (node instanceof HTMLImageElement) {
+        if (!node.complete && node.loading !== 'lazy') loading = true;
         media = [
           node.currentSrc,
           node.complete,
@@ -1517,11 +1522,13 @@ export async function inspectDocument(
       } else if (node instanceof SVGSVGElement) {
         media = node.outerHTML;
       }
+      const busy = attributeOf(node, 'aria-busy');
+      if (busy === 'true') loading = true;
       parts.push(
         valueOf(node),
         checkedOf(node),
         attributeOf(node, 'aria-label'),
-        attributeOf(node, 'aria-busy'),
+        busy,
         ofElement(node, 'scrollLeft'),
         ofElement(node, 'scrollTop'),
         style.opacity,
@@ -1536,7 +1543,7 @@ export async function inspectDocument(
         media,
       );
     }
-    return JSON.stringify(parts);
+    return { signature: JSON.stringify(parts), loading };
   }
 
   function currentObservation(captureId: string): CaptureObservation {
@@ -2566,19 +2573,22 @@ export async function inspectDocument(
       observation.watchdog = window.setTimeout(() => {
         observation.dispose('expired');
       }, remaining);
-      observation.signature = sampleView();
+      observation.signature = sampleView().signature;
     } catch (cause) {
       observation.dispose('ended');
       throw cause;
     }
   }
 
-  function sampleObservation(captureId: string): boolean {
+  function sampleObservation(captureId: string): {
+    changed: boolean;
+    loading: boolean;
+  } {
     const observation = currentObservation(captureId);
-    const signature = sampleView();
+    const { signature, loading } = sampleView();
     const changed = signature !== observation.signature;
     observation.signature = signature;
-    return changed;
+    return { changed, loading };
   }
 
   async function endObservation(
@@ -2635,7 +2645,7 @@ export async function inspectDocument(
       );
     discardCapture();
     const visible = Array.from(sourceNodes(true));
-    const before = sampleView(visible);
+    const before = sampleView(visible).signature;
     const capturedAt = new Date().toISOString();
     const nodes = new Map<number, ElementReference>();
     const layers: CapturedLayer[] = [];
@@ -2769,7 +2779,7 @@ export async function inspectDocument(
     paintCaret();
     withinBudget();
     resetMeasurements();
-    if (sampleView() !== before) settling = 'changing';
+    if (sampleView().signature !== before) settling = 'changing';
     currentObservation(captureId);
     const active = focusedElement();
     const focusedEditor =
@@ -5809,7 +5819,7 @@ export async function inspectDocument(
       case 'sample-observation':
         return {
           type: 'observed',
-          changed: sampleObservation(command.captureId),
+          ...sampleObservation(command.captureId),
         };
       case 'bind-frames':
         bindFrames(command.captureId);
@@ -5833,7 +5843,10 @@ export async function inspectDocument(
         requireBatchLifetime(capture);
         return {
           type: 'capture-status',
-          settling: sampleView() === capture.signature ? 'settled' : 'changing',
+          settling:
+            sampleView().signature === capture.signature
+              ? 'settled'
+              : 'changing',
         };
       }
       case 'release-capture': {

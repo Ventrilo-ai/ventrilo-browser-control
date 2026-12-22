@@ -1205,6 +1205,7 @@ async function measure(
     requireDispatch(tab);
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     const advancement = await schedule(tab, frame, { type: 'advance' });
+    const previousIssues = layoutStatus;
     layoutStatus = advancement.resizeIssues;
     budget.scriptErrors += advancement.callbackErrors;
     const sample = await sourceCommand(tab, frame, {
@@ -1213,8 +1214,19 @@ async function measure(
     });
     if (sample.type !== 'observed' || sample.changed === null)
       throw new Error('Page settling returned no observation.');
+    // Only repeated scrollbar limitations can coexist with a quiet page.
+    // Other reasons (including unknown page-provided ones) stay conservative.
+    const incomplete = layoutStatus.length > 0;
     const changing =
       sample.changed ||
+      (incomplete && sample.loading !== false) ||
+      previousIssues.length !== layoutStatus.length ||
+      layoutStatus.some(
+        (issue, index) =>
+          issue !== previousIssues[index] ||
+          (issue !== 'reserved scrollbar gutters' &&
+            issue !== 'scrollbar-dependent box geometry'),
+      ) ||
       advancement.advancedCallbacks > 0 ||
       advancement.pendingCallbacks > 0 ||
       advancement.completedEffects > 0 ||
@@ -1222,8 +1234,10 @@ async function measure(
       advancement.deliveredIntersections > 0 ||
       advancement.runtimePending;
     if (changing) quietSince = performance.now();
-    if (performance.now() - quietSince >= 250) {
-      settling = 'settled';
+    // Give delayed application responses more time when layout is uncertain.
+    // Even a full second of observed quiet is not proof of readiness.
+    if (performance.now() - quietSince >= (incomplete ? 1000 : 250)) {
+      if (!incomplete) settling = 'settled';
       break;
     }
   }

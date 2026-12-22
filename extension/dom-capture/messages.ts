@@ -84,6 +84,7 @@ export interface SchedulerState {
   readonly completedEffects: number;
   readonly deliveredResizes: number;
   readonly deliveredIntersections: number;
+  /** Work still queued, independent of unsupported resize measurements. */
   readonly runtimePending: boolean;
   readonly resizeIssues: readonly string[];
   /** Application callbacks that threw; each is reported to the page when it has reportError. */
@@ -457,6 +458,7 @@ export const pageResultSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('observed'),
     changed: z.boolean().nullable(),
+    loading: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal('monitor-capture-begun') }),
   z.strictObject({ type: z.literal('monitor-capture-ended') }),

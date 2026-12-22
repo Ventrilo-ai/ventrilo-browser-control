@@ -1986,7 +1986,7 @@ export async function runPageScheduler(
           completedEffects,
           deliveredResizes,
           deliveredIntersections,
-          runtimePending: runtimePending || issues.length > 0,
+          runtimePending,
           resizeIssues: issues,
           callbackErrors: budget.errors,
         };
