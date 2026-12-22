@@ -55,6 +55,17 @@ function fixture(
     readonly cancelDown?: boolean;
     readonly follow?: boolean;
     readonly roundedSource?: boolean;
+    readonly layer?:
+      | 'held'
+      | 'otherHandle'
+      | 'missing'
+      | 'moved'
+      | 'interactive'
+      | 'reparented'
+      | 'obstructed'
+      | 'focus'
+      | 'alreadyEnabled'
+      | 'noBase';
     readonly edge?: 'unchanged' | 'moved' | 'far';
     readonly surface?:
       | 'ancestor'
@@ -83,6 +94,7 @@ function fixture(
   const frame = new Frame();
   const source = { name: 'handle', isConnected: true, ownerDocument: document };
   const board = { name: 'board' };
+  const otherHandle = { name: 'otherHandle' };
   const overlay = { name: 'overlay' };
   const surface = { name: 'surface' };
   const edge = { name: 'edge' };
@@ -102,6 +114,7 @@ function fixture(
     nodes: [
       { node: source, descriptor: { rects: [handleBox] } },
       { node: board, descriptor: { rects: [rect] } },
+      { node: otherHandle, descriptor: { rects: [rect] } },
       { node: edge, descriptor: { rects: [edgeBox] } },
       ...(options.surface === 'unpictured'
         ? []
@@ -126,28 +139,65 @@ function fixture(
     MouseEvent: GestureEvent,
     innerWidth: 100,
     innerHeight: 100,
-    pointReferenceWithLayers: () => ({ capture, reference: { node: source } }),
+    focusedElement: () =>
+      changed && options.layer === 'focus' ? overlay : source,
+    pointReferenceWithLayers: () => ({
+      capture,
+      reference: { node: source },
+      validated: {
+        live:
+          options.layer && options.layer !== 'missing'
+            ? [
+                {
+                  node: surface,
+                  style: {
+                    pointerEvents:
+                      options.layer === 'alreadyEnabled' ? 'auto' : 'none',
+                  },
+                },
+              ]
+            : [],
+      },
+    }),
     targetAtPoint: () => ({ frame: false }),
     interactionTarget: (x: number) => {
       if (options.change === 'frame' && x === 18) return frame;
       if (options.edge && x > 12 && x < 14) return edge;
-      if (changed) return options.surface ? surface : overlay;
+      if (changed) return options.surface || options.layer ? surface : overlay;
+      if (options.layer === 'otherHandle' && x === 18) return otherHandle;
       return Math.abs(x - center) < 5 ? source : board;
     },
-    composedElementsFromPoint: () => [source, board],
-    parentOf: (node: object) =>
-      node === source && options.surface && options.surface !== 'sibling'
+    composedElementsFromPoint: (x: number) => {
+      if (changed && options.layer)
+        return options.layer === 'obstructed'
+          ? [surface, overlay, board]
+          : [surface, board];
+      if (options.layer === 'noBase') return [source];
+      if (options.layer === 'otherHandle' && x === 18)
+        return [otherHandle, board];
+      return [source, board];
+    },
+    parentOf: (node: object) => {
+      if (node === surface && options.layer)
+        return options.layer === 'reparented' && changed ? overlay : board;
+      return node === source && options.surface && options.surface !== 'sibling'
         ? surface
-        : null,
-    styleOf: () => ({}),
+        : null;
+    },
+    styleOf: () => ({ pointerEvents: 'auto' }),
     elementKind: () =>
-      options.surface === 'control' && changed ? 'control' : null,
+      (options.surface === 'control' || options.layer === 'interactive') &&
+      changed
+        ? 'control'
+        : null,
     matchesSelector: () => false,
     isTopLayer: () => options.surface === 'modal' && changed,
     resetMeasurements: () => undefined,
     isComposedAncestor: () => options.surface !== 'reparented',
     visibleReferenceRects: (node: object) => {
       if (node === source) return [handleBox];
+      if (node === surface && options.layer === 'moved' && changed)
+        return [{ ...rect, x: 1 }];
       if (node === edge)
         return [{ ...edgeBox, x: options.edge === 'moved' ? 13.9 : 14 }];
       return [rect];
@@ -173,7 +223,8 @@ function fixture(
       yield: () => {
         center = pending;
         if (events.some((event) => event.type === 'pointermove')) {
-          if (options.change === 'overlay' || options.surface) changed = true;
+          if (options.change === 'overlay' || options.surface || options.layer)
+            changed = true;
           if (options.change === 'navigation') location.href += 'new';
           if (options.change === 'hidden')
             window.dispatchEvent(new Event('pagehide'));
@@ -335,4 +386,30 @@ void it('allows the held source to move past a subpixel edge in its original box
   await fx.run({ toX: 2, toY: 24 });
   assert.equal(fx.events.at(-1)?.clientX, 2);
   assert.ok(fx.events.every((event) => event.target === 'handle'));
+});
+
+void it('allows a prebound passive layer only while its original parent stays directly underneath', async () => {
+  for (const layer of ['held', 'otherHandle'] as const) {
+    const fx = fixture({ layer });
+    await fx.run();
+    assert.equal(fx.events.at(-1)?.target, 'surface');
+    assert.equal(fx.events.at(-1)?.type, 'mouseup');
+  }
+});
+void it('refuses unknown, changed or obstructed tracking layers', async () => {
+  for (const layer of [
+    'missing',
+    'moved',
+    'interactive',
+    'reparented',
+    'obstructed',
+    'focus',
+    'alreadyEnabled',
+    'noBase',
+  ] as const) {
+    const fx = fixture({ layer });
+    await assert.rejects(fx.run(), /drag path changed/u, layer);
+    assert.equal(fx.events.at(-2)?.type, 'pointercancel');
+    assert.ok(fx.events.every((event) => event.target !== 'surface'));
+  }
 });

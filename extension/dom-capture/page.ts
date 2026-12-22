@@ -4753,7 +4753,7 @@ export async function inspectDocument(
   async function dragPoint(
     command: Extract<PageCommand, { type: 'drag' }>,
   ): Promise<Extract<PageResult, { type: 'dragged' }>> {
-    const { capture, reference } = pointReferenceWithLayers(command);
+    const { capture, reference, validated } = pointReferenceWithLayers(command);
     const source = reference.node;
     const { x, y, toX, toY } = command;
     const steps = Math.ceil(Math.max(Math.abs(toX - x), Math.abs(toY - y)) / 4);
@@ -4783,16 +4783,23 @@ export async function inspectDocument(
     }
     // Hit testing can round to a neighbouring subpixel. Only accept that
     // interior hit when the exact captured node's clipped box is unchanged.
-    function unchangedEdge(hit: Element, px: number, py: number): boolean {
+    function unchangedBox(
+      hit: Element,
+      px: number,
+      py: number,
+      acceptEdge = false,
+    ): boolean {
       const rects = pictured.get(hit);
       if (rects === undefined) return false;
       const current = visibleReferenceRects(hit);
       return rects.some(
         (rect) =>
-          px > rect.x - 1 &&
-          px < rect.x + rect.width + 1 &&
-          py > rect.y - 1 &&
-          py < rect.y + rect.height + 1 &&
+          (acceptEdge
+            ? px > rect.x - 1 &&
+              px < rect.x + rect.width + 1 &&
+              py > rect.y - 1 &&
+              py < rect.y + rect.height + 1
+            : containsPoint(rect, px, py)) &&
           current.some(
             (box) =>
               box.x === rect.x &&
@@ -4818,6 +4825,25 @@ export async function inspectDocument(
     for (let node = parentOf(source); node !== null; node = parentOf(node)) {
       if (pictured.has(node) && passive(node)) surfaces.add(node);
     }
+    // A held input can also enable a tracking layer over an existing
+    // surface. Bind both nodes before input, while that layer is transparent
+    // to hit testing. A newly created layer can never receive this gesture.
+    const focus = focusedElement();
+    const layers = new Map<Element, Element>();
+    const bases = new Set<Element>();
+    for (const { node, style } of validated.live) {
+      if (
+        style.pointerEvents !== 'none' ||
+        !picturedAt(node, x, y) ||
+        !passive(node)
+      )
+        continue;
+      const parent = parentOf(node);
+      if (parent === null || !passive(parent) || !picturedAt(parent, x, y))
+        continue;
+      layers.set(node, parent);
+      bases.add(parent);
+    }
     const path = Array.from({ length: steps + 1 }, (_, index) => {
       withinBudget();
       const px = index === steps ? toX : x + ((toX - x) * index) / steps;
@@ -4826,18 +4852,23 @@ export async function inspectDocument(
       if (
         hit instanceof HTMLIFrameElement ||
         (!picturedAt(hit, px, py) &&
-          (index === 0 || index === steps || !unchangedEdge(hit, px, py)))
+          (index === 0 || index === steps || !unchangedBox(hit, px, py, true)))
       )
         throw new StaleSourceReferenceError(
           'The drag path is no longer pictured. See the page again.',
         );
+      const stack =
+        hit === source || layers.size > 0
+          ? composedElementsFromPoint(px, py)
+          : [];
       const under =
         hit === source
-          ? composedElementsFromPoint(px, py).find(
-              (node) => node !== source && picturedAt(node, px, py),
-            )
+          ? stack.find((node) => node !== source && picturedAt(node, px, py))
           : undefined;
-      return { x: px, y: py, hit, under };
+      const covered = stack.filter(
+        (node) => bases.has(node) && picturedAt(node, px, py),
+      );
+      return { x: px, y: py, hit, under, covered };
     });
     const url = location.href;
     const lifecycle = new AbortController();
@@ -4874,6 +4905,30 @@ export async function inspectDocument(
         visibleReferenceRects(hit).some((rect) => containsPoint(rect, px, py))
       );
     }
+    function trackingLayer(
+      hit: Element,
+      point: (typeof path)[number],
+    ): boolean {
+      const parent = layers.get(hit);
+      if (
+        parent === undefined ||
+        !point.covered.includes(parent) ||
+        focusedElement() !== focus
+      )
+        return false;
+      resetMeasurements();
+      const [top, below] = composedElementsFromPoint(point.x, point.y);
+      return (
+        top === hit &&
+        below === parent &&
+        parentOf(hit) === parent &&
+        styleOf(hit).pointerEvents === 'auto' &&
+        passive(hit) &&
+        passive(parent) &&
+        unchangedBox(hit, point.x, point.y) &&
+        unchangedBox(parent, point.x, point.y)
+      );
+    }
     function recipient(point: (typeof path)[number], down = false): Element {
       requireCurrentCaptureBuild();
       resolveStyle();
@@ -4896,10 +4951,11 @@ export async function inspectDocument(
         (hit !== source &&
           hit !== point.hit &&
           hit !== point.under &&
-          !trackingSurface(hit, point.x, point.y))
+          !trackingSurface(hit, point.x, point.y) &&
+          !trackingLayer(hit, point))
       )
         throw new Error(
-          'The drag path changed during input. Inspect the page before continuing.',
+          'The drag path changed during input. Inspect the page before continuing. For small objects, select first and use a visible move handle.',
         );
       requireEnabled(hit);
       return hit;
