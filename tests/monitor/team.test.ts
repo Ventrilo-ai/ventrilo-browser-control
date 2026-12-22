@@ -3,6 +3,7 @@ import { it } from 'node:test';
 import type { MonitorChat } from '../../src/monitor/index.ts';
 import {
   ago,
+  agentColorSlot,
   agentFamily,
   agentLabel,
   agentOptions,
@@ -21,6 +22,7 @@ import {
   leadActivity,
   listOrder,
   noStepsRecorded,
+  numberFamilyAgents,
   sourceOf,
   taskAgents,
   taskLabelIds,
@@ -1019,5 +1021,59 @@ void it('separates server host identity from display names for icons, labels, an
   assert.deepEqual(
     ids(filterLeads(grouped.home, { status: 'all', agent: 'Antigravity' })),
     [antigravity.id],
+  );
+});
+
+void it('numbers the main agent as Main (0) and sub-agents deterministically by creation order', () => {
+  const root = task({ id: 'root-main', firstAt: now - 5000 });
+  const late = worker(root, root, {
+    id: 'sub-z',
+    firstAt: now - 1000,
+    createdRevision: 12,
+  });
+  const tieSecond = worker(root, root, {
+    id: 'sub-b',
+    firstAt: now - 3000,
+    createdRevision: 5,
+  });
+  const tieFirst = worker(root, root, {
+    id: 'sub-a',
+    firstAt: now - 3000,
+    createdRevision: 5,
+  });
+  const tieEarlierRev = worker(root, root, {
+    id: 'sub-c',
+    firstAt: now - 3000,
+    createdRevision: 4,
+  });
+
+  const members = [late, tieSecond, root, tieFirst, tieEarlierRev].map((chat) =>
+    member(chat),
+  );
+  const numbered = numberFamilyAgents(members);
+  assert.deepEqual(
+    numbered.map((entry) => ({
+      id: entry.member.chat.id,
+      index: entry.index,
+      shortLabel: entry.shortLabel,
+    })),
+    [
+      { id: 'root-main', index: 0, shortLabel: 'Main' },
+      { id: 'sub-c', index: 1, shortLabel: 'Agent 1' },
+      { id: 'sub-a', index: 2, shortLabel: 'Agent 2' },
+      { id: 'sub-b', index: 3, shortLabel: 'Agent 3' },
+      { id: 'sub-z', index: 4, shortLabel: 'Agent 4' },
+    ],
+  );
+});
+
+void it('maps main and sub-agent indices to deterministic color slots 0..8', () => {
+  assert.equal(agentColorSlot(0), 0);
+  assert.equal(agentColorSlot(-3), 0);
+  assert.equal(agentColorSlot(Number.NaN), 0);
+  assert.equal(agentColorSlot(Number.POSITIVE_INFINITY), 0);
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17].map(agentColorSlot),
+    [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 8, 1],
   );
 });

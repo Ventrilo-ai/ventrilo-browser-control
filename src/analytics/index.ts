@@ -191,7 +191,6 @@ export const toolOutcome = z.enum([
   'tracking-unavailable',
   'activity-stopped',
   'activity-control-changed',
-  'activity-directive-pending',
   'invalid-tracking-id',
   'browser-disconnected',
   'browser-unavailable',

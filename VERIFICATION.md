@@ -11,10 +11,7 @@ First check
 [GitHub Releases](https://github.com/Ventrilo-ai/ventrilo-browser-control/releases)
 for the exact store version. If the matching ZIP or attestation is missing, you
 cannot verify provenance with this procedure. A tag alone is insufficient.
-Replace `X.Y.Z` below with the version being checked. Before the CLI is
-published, use the
-[source build instructions](README.md#quick-start-three-ways-in) and replace
-`npx @ventrilo-ai/browser-control` with `node dist/npm/bin/ventrilo.js`.
+Replace `X.Y.Z` below with the version being checked.
 
 ## Exact Verification Claim (and Its Limits)
 

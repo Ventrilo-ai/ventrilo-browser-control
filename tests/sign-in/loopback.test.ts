@@ -26,6 +26,10 @@ import {
   type LocalCliStatus,
 } from '../../src/sign-in/local-cli-contracts.ts';
 import {
+  createHostedAutoEnable,
+  hostedAutoEnableStorageKey,
+} from '../../src/sign-in/local-cli-page.ts';
+import {
   mountLocalCliControls,
   wireCopyCommands,
 } from '../../src/sign-in/local-cli-ui.ts';
@@ -984,6 +988,10 @@ void it('serves the no-login /local-cli enablement page and script without cooki
   );
   const html = await htmlRes.text();
   assert.match(html, /Local CLI access/u);
+  assert.match(html, /No debugger notice/u);
+  assert.match(html, /Replay steps with Monitor/u);
+  assert.match(html, /\/assets\/local-cli-monitor-preview\.jpg/u);
+  assert.doesNotMatch(html, /Continue with Google|Continue with ChatGPT/u);
   assert.match(
     html,
     new RegExp(
@@ -1558,6 +1566,127 @@ void it('preserves /local-cli action errors across refresh, handles initial load
   assert.equal(errorBox.textContent, 'Extension worker crashed.');
 });
 
+void it('auto-polls Local CLI status across extension reload without flashing install and stops once connected or capped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dom = installLocalCliDom(t, { hosted: true });
+  const disabledStatus: LocalCliStatus = {
+    installed: true,
+    granted: false,
+    optional: true,
+    connected: false,
+    stopped: false,
+    extensionVersion: '1.0.6',
+  };
+  let loadCalls = 0;
+  const readLoadCalls = (): number => loadCalls;
+  const loadQueue: (() => Promise<LocalCliStatus | null>)[] = [
+    () => Promise.resolve(disabledStatus),
+  ];
+
+  mountLocalCliControls({
+    loadStatus: () => {
+      loadCalls += 1;
+      const next = loadQueue.shift();
+      return next !== undefined ? next() : Promise.resolve(disabledStatus);
+    },
+    onEnable: () => Promise.resolve({ status: 'opened-extension-page' }),
+    onResume: () => Promise.resolve({ status: 'enabled', connected: true }),
+    onDisable: () => Promise.resolve({ status: 'disabled' }),
+    copy: fixtureLocalCliCopy,
+    pollIntervalMs: 1_000,
+    maxPollAttempts: 4,
+  });
+  await flushUiMicrotasks();
+
+  const controls = dom.elements.get('local-cli-controls');
+  const install = dom.elements.get('local-cli-install');
+  const enableButton = dom.elements.get('local-cli-enable');
+  const badge = dom.elements.get('local-cli-badge');
+  const feedback = dom.elements.get('local-cli-feedback');
+  const errorBox = dom.elements.get('local-cli-error');
+  assert.ok(
+    controls &&
+      install &&
+      enableButton instanceof MockDomButtonElement &&
+      badge &&
+      feedback &&
+      errorBox,
+  );
+  assert.equal(badge.textContent, 'Disabled');
+
+  // 1. Enable opens extension confirmation tab; immediate post-action status is still disabled.
+  loadQueue.push(() => Promise.resolve(disabledStatus));
+  enableButton.dispatch('click');
+  await flushUiMicrotasks();
+  assert.equal(loadCalls, 2);
+
+  // 2. Poll #1 sees transient null during chrome.runtime.reload(): keeps controls visible (no install flash).
+  loadQueue.push(() => Promise.resolve(null));
+  t.mock.timers.tick(1_000);
+  await flushUiMicrotasks();
+  assert.equal(loadCalls, 3);
+  assert.equal(controls.hidden, false);
+  assert.equal(install.hidden, true);
+
+  // 3. Poll #2 sees transient worker error, then Poll #3 sees granted+connected -> flips badge & stops polling.
+  loadQueue.push(() => Promise.reject(new Error('Extension reloading.')));
+  t.mock.timers.tick(1_000);
+  await flushUiMicrotasks();
+  assert.equal(loadCalls, 4);
+  assert.equal(errorBox.textContent, 'Extension reloading.');
+
+  loadQueue.push(() =>
+    Promise.resolve({
+      ...disabledStatus,
+      granted: true,
+      connected: true,
+    }),
+  );
+  t.mock.timers.tick(1_000);
+  await flushUiMicrotasks();
+  assert.equal(loadCalls, 5);
+  assert.equal(badge.textContent, 'Enabled & connected');
+  assert.equal(errorBox.textContent, '');
+  assert.equal(feedback.textContent, 'Local CLI enabled and connected.');
+
+  // No further polling once connected.
+  t.mock.timers.tick(5_000);
+  await flushUiMicrotasks();
+  assert.equal(loadCalls, 5);
+
+  // 4. Waiting state stops polling cleanly at maxPollAttempts and cancels on pagehide.
+  const waitingStatus: LocalCliStatus = {
+    ...disabledStatus,
+    granted: true,
+    connected: false,
+  };
+  loadQueue.push(
+    () => Promise.resolve(waitingStatus),
+    () => Promise.resolve(waitingStatus),
+    () => Promise.resolve(waitingStatus),
+    () => Promise.resolve(waitingStatus),
+    () => Promise.resolve(waitingStatus),
+  );
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  const beforeCapCalls = readLoadCalls();
+  for (let i = 0; i < 6; i += 1) {
+    t.mock.timers.tick(1_000);
+    await flushUiMicrotasks();
+  }
+  assert.equal(readLoadCalls(), beforeCapCalls + 4);
+
+  // Resetting via focus then firing pagehide cancels pending poll immediately.
+  loadQueue.push(() => Promise.resolve(waitingStatus));
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  const beforeHideCalls = readLoadCalls();
+  for (const entry of dom.winListeners.get('pagehide') ?? []) entry();
+  t.mock.timers.tick(5_000);
+  await flushUiMicrotasks();
+  assert.equal(readLoadCalls(), beforeHideCalls);
+});
+
 void it('wires Invoker Commands capture listener and click fallback for copy buttons with clipboard error handling and VoiceOver dedup', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
 
@@ -1660,6 +1789,127 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   ]);
   assert.equal(fbButton.hasAttribute('data-copied'), true);
   assert.equal(fbTip.textContent, 'Copied');
+});
+
+void it('auto-opens the extension confirmation tab once per hosted /local-cli session and suppresses after grant, disable, or hidden tab', async (t) => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+  };
+  const disabledOptional: LocalCliStatus = {
+    installed: true,
+    granted: false,
+    optional: true,
+    connected: false,
+    stopped: false,
+    extensionVersion: '1.0.7',
+  };
+
+  // 1. Starts uninstalled (null) -> post-install focus loads disabled optional -> triggers enable once.
+  const dom = installLocalCliDom(t, { hosted: true });
+  const loadQueue: (() => Promise<LocalCliStatus | null>)[] = [
+    () => Promise.resolve(null),
+    () => Promise.resolve(disabledOptional),
+    () => Promise.resolve(disabledOptional),
+  ];
+  let enableCalls = 0;
+  const autoEnable = createHostedAutoEnable({ storage, isVisible: () => true });
+  mountLocalCliControls({
+    loadStatus: () => {
+      const next = loadQueue.shift();
+      return next !== undefined ? next() : Promise.resolve(disabledOptional);
+    },
+    onEnable: () => {
+      enableCalls += 1;
+      autoEnable.suppress();
+      return Promise.resolve({ status: 'opened-extension-page' });
+    },
+    onResume: () => Promise.resolve({ status: 'enabled', connected: true }),
+    onDisable: () => {
+      autoEnable.suppress();
+      return Promise.resolve({ status: 'disabled' });
+    },
+    onStatus: (status, { triggerEnable }) => {
+      autoEnable.maybeEnable(status, triggerEnable);
+    },
+    copy: fixtureLocalCliCopy,
+    maxPollAttempts: 0,
+  });
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 0);
+  assert.equal(store.get(hostedAutoEnableStorageKey), undefined);
+
+  // Returning focus after install detects disabled optional status and auto-triggers enable once.
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 1);
+  assert.equal(store.get(hostedAutoEnableStorageKey), '1');
+
+  // A subsequent focus refresh or fresh mount in the same sessionStorage tab does not auto-open again.
+  for (const entry of dom.winListeners.get('focus') ?? []) entry();
+  await flushUiMicrotasks();
+  assert.equal(enableCalls, 1);
+
+  const reloaded = createHostedAutoEnable({ storage, isVisible: () => true });
+  let reloadedTriggers = 0;
+  assert.equal(
+    reloaded.maybeEnable(disabledOptional, () => {
+      reloadedTriggers += 1;
+    }),
+    false,
+  );
+  assert.equal(reloadedTriggers, 0);
+
+  // 2. Hidden tabs wait until visible, built-in non-optional extensions never auto-open,
+  //    and already-granted or explicitly disabled sessions suppress future auto-open.
+  const freshStore = new Map<string, string>();
+  const freshStorage = {
+    getItem: (key: string) => freshStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      freshStore.set(key, value);
+    },
+  };
+  let visible = false;
+  const gated = createHostedAutoEnable({
+    storage: freshStorage,
+    isVisible: () => visible,
+  });
+  let gatedCalls = 0;
+  assert.equal(
+    gated.maybeEnable({ ...disabledOptional, optional: false }, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(
+    gated.maybeEnable(disabledOptional, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(gatedCalls, 0);
+  visible = true;
+  assert.equal(
+    gated.maybeEnable(
+      { ...disabledOptional, granted: true, connected: true },
+      () => {
+        gatedCalls += 1;
+      },
+    ),
+    false,
+  );
+  // Once granted was observed, later disabling does not auto-reopen.
+  assert.equal(
+    gated.maybeEnable(disabledOptional, () => {
+      gatedCalls += 1;
+    }),
+    false,
+  );
+  assert.equal(gatedCalls, 0);
+  assert.equal(freshStore.get(hostedAutoEnableStorageKey), '1');
 });
 
 void it('consolidates same-account replacement in handleAccessKeySignIn into one KV index write and restores prior session on retirement failure', async (t) => {

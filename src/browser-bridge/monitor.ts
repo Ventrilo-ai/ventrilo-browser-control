@@ -361,7 +361,10 @@ function projectChat(
     activity,
   };
   if (!includeFocusTarget) delete legacy['focusTarget'];
-  if (!includeSteering) delete legacy['directive'];
+  if (!includeSteering) {
+    delete legacy['directive'];
+    delete legacy['mcpEventsSubscribed'];
+  }
   if (level < 8) delete legacy['host'];
   if (level >= 4) return legacy;
   if (level >= 2)

@@ -580,3 +580,62 @@ export function parentNote(placed: Placed): string | null {
       return 'The worker that started it was deleted';
   }
 }
+
+export interface NumberedAgent {
+  readonly member: Member;
+  /** 0 for Main agent, 1..N for sub-agents. */
+  readonly index: number;
+  readonly shortLabel: string;
+}
+
+function compareIds(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function compareSubAgents(a: Member, b: Member): number {
+  return (
+    a.chat.firstAt - b.chat.firstAt ||
+    a.chat.createdRevision - b.chat.createdRevision ||
+    compareIds(a.chat.id, b.chat.id)
+  );
+}
+
+/** Assigns stable display indices: 0 ("Main") for the main agent, 1..N ("Agent N") for sub-agents. */
+export function numberFamilyAgents(
+  agents: readonly Member[],
+): readonly NumberedAgent[] {
+  const mains: Member[] = [];
+  const subs: Member[] = [];
+  for (const member of agents) {
+    if (isMainAgent(member)) mains.push(member);
+    else subs.push(member);
+  }
+  subs.sort(compareSubAgents);
+  const result: NumberedAgent[] = mains.map((member) => ({
+    member,
+    index: 0,
+    shortLabel: 'Main',
+  }));
+  let subIndex = 0;
+  for (const member of subs) {
+    subIndex += 1;
+    result.push({
+      member,
+      index: subIndex,
+      shortLabel: `Agent ${String(subIndex)}`,
+    });
+  }
+  return result;
+}
+
+const subAgentColorCount = 8;
+
+/**
+ * Deterministic color slot in 0..8: 0 for the Main agent, 1..8 for sub-agents.
+ */
+export function agentColorSlot(index: number): number {
+  if (!Number.isFinite(index) || index <= 0) return 0;
+  return ((Math.floor(index) - 1) % subAgentColorCount) + 1;
+}

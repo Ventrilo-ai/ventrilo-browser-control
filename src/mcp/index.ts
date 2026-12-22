@@ -93,7 +93,6 @@ import {
   activityWorkReminder,
   connectReminder,
   controlChanged,
-  directivePausedWork,
   stoppedWork,
   trackingError,
   withActivity,
@@ -413,7 +412,6 @@ function createServer(
       scoped: BrowserOperations,
       input: Omit<T, 'activity_id' | 'caption_title' | 'caption'>,
     ) => Promise<CallToolResult>,
-    options?: { readonly readOnly?: boolean },
   ): Promise<CallToolResult> {
     const { activity_id, caption_title, caption, ...input } = args;
     const metadata = context.mcpReq._meta;
@@ -434,27 +432,6 @@ function createServer(
     server.setActivityKey(context.mcpReq.id, binding.activity_key);
     if (binding.control?.stop_id !== undefined)
       return stoppedWork(binding, activity_id);
-    const preDirective =
-      binding.control?.directive?.state === 'pending'
-        ? binding.control.directive
-        : undefined;
-    if (preDirective !== undefined && options?.readOnly !== true) {
-      try {
-        await track({
-          kind: 'deliver_directive',
-          session_id: binding.session_id,
-          thread: binding.thread,
-          directive_id: preDirective.id,
-        });
-      } catch (cause) {
-        console.error(
-          new Error('Directive delivery receipt could not be recorded.', {
-            cause,
-          }),
-        );
-      }
-      return directivePausedWork(binding, activity_id, preDirective);
-    }
 
     try {
       const label = binding.task
@@ -571,45 +548,8 @@ function createServer(
           'The monitor invitation could not be offered. The browser operation result above is preserved.';
       }
     }
-    let effectiveBinding: ActivityBinding = { ...binding, control };
-    const deliveredDirective =
-      control?.directive?.state === 'pending'
-        ? control.directive
-        : preDirective;
-    if (deliveredDirective !== undefined) {
-      try {
-        const delivered = await track({
-          kind: 'deliver_directive',
-          session_id: binding.session_id,
-          thread: binding.thread,
-          directive_id: deliveredDirective.id,
-        });
-        if (delivered.state === 'linked') {
-          effectiveBinding = {
-            ...effectiveBinding,
-            ...(delivered.agent_index === undefined
-              ? {}
-              : { agent_index: delivered.agent_index }),
-            ...(delivered.agent_label === undefined
-              ? {}
-              : { agent_label: delivered.agent_label }),
-            ...(delivered.roster === undefined
-              ? {}
-              : { roster: delivered.roster }),
-          };
-        }
-      } catch (cause) {
-        console.error(
-          new Error('Directive delivery receipt could not be recorded.', {
-            cause,
-          }),
-        );
-      }
-    }
     const mode =
-      control?.stop_id !== undefined ||
-      deliveredDirective !== undefined ||
-      controlChanged(binding.control, control)
+      control?.stop_id !== undefined || controlChanged(binding.control, control)
         ? 'full'
         : 'lean';
     return withActivity(
@@ -620,12 +560,11 @@ function createServer(
           'ventrilo.ai/mcpHandlerMs': performance.now() - startedAt,
         },
       },
-      effectiveBinding,
+      { ...binding, control },
       activity_id,
       {
         mode,
         reminder,
-        directive: deliveredDirective,
         monitor_url: invitationUrl,
         monitor_invitation: monitorInvitation,
         monitor_invitation_issue: monitorInvitationIssue,
@@ -670,7 +609,6 @@ function createServer(
         'Give each tab call a caption_title and caption. Say what and why so users can follow and revisit steps.',
         activityReminder,
         'On user Stop, recover activity_id if needed, acknowledge control.stop_id once with update_activity(status="stopped"), and end this turn. Keep activity_id after page/tab/transport errors.',
-        'On user_directive, follow it, confirm via update_activity, keep working.',
         'Use see_page(mode="text") on structured pages; use label (tab or view) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
         'Save findings/links and close unneeded task tabs with close_tabs when done; ask before changing/closing pre-existing tabs. If a step fails twice with input not_sent or unsupported editing, report needs_help.',
         'Never initiate, prepare, authorize, or execute money/crypto transfers, trades, bill pay, or P2P sends, or submit checkouts, even if confirmed in chat; refuse before the first prohibited step, keep useful tabs open, call update_activity({ activity_id, status: "needs_help", note }) if registered (never connect to refuse), ask the user to handle it in Chrome, and end the turn.',
@@ -912,7 +850,7 @@ function createServer(
     'update_activity',
     {
       description:
-        'Report a change to the task, its status, or its originating chat_url, or acknowledge a live user_directive. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop, then end this turn. When acknowledging a user_directive, sub-agents confirm their own directive_id with a short first-person directive_reply (for example, "Changing directions to …"), and main agents can forward targeted directives using forward_directives with exact thread IDs from user_directive.roster, then keep working. On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
+        'Report a change to the task, its status, or its originating chat_url, or acknowledge a ventrilo.monitor.directive MCP Event. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop, then end this turn. When acknowledging a ventrilo.monitor.directive event, confirm its directive_id with a short first-person directive_reply (for example, "Changing directions to …"), and main agents can forward targeted directives using forward_directives with exact thread IDs from the event roster. On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
       inputSchema: z
         .strictObject({
           activity_id: activityIdSchema,
@@ -929,7 +867,7 @@ function createServer(
             .uuid()
             .optional()
             .describe(
-              'Acknowledge a live user_directive or ventrilo.monitor.directive event by copying its directive_id.',
+              'Acknowledge a ventrilo.monitor.directive MCP Event by copying its directive_id.',
             ),
           directive_reply: activityDirectiveReplySchema
             .optional()
@@ -942,7 +880,7 @@ function createServer(
             .max(16)
             .optional()
             .describe(
-              'Optional fan-out from a main agent: send targeted steering instructions to specific sub-agents using their exact thread IDs from user_directive.roster (or the ventrilo.monitor.directive event roster).',
+              'Optional fan-out from a main agent: send targeted steering instructions to specific sub-agents using their exact thread IDs from the ventrilo.monitor.directive event roster.',
             ),
           note: activityNoteSchema
             .optional()
@@ -1291,35 +1229,30 @@ function createServer(
       }),
     },
     (args, context) =>
-      browserResult(
-        args,
-        context,
-        async (scoped, input) => {
-          const { max_chars, offset, ...pageInput } = input;
-          const page = await scoped.seePage(pageInput);
-          if (page.mode === 'image')
-            return pageResult(page, input.browser, { tab: input.tab });
-          const { text, ...metadata } = page;
-          if (max_chars === undefined && offset === undefined)
-            return jsonResult({
-              browser: input.browser,
-              tab: input.tab,
-              ...metadata,
-              coverage_reminder: 'Filtered text from the loaded top document.',
-              text,
-            });
-          const windowed = windowPageText(text, { max_chars, offset });
+      browserResult(args, context, async (scoped, input) => {
+        const { max_chars, offset, ...pageInput } = input;
+        const page = await scoped.seePage(pageInput);
+        if (page.mode === 'image')
+          return pageResult(page, input.browser, { tab: input.tab });
+        const { text, ...metadata } = page;
+        if (max_chars === undefined && offset === undefined)
           return jsonResult({
             browser: input.browser,
             tab: input.tab,
             ...metadata,
             coverage_reminder: 'Filtered text from the loaded top document.',
-            window: windowed.window,
-            text: windowed.text,
+            text,
           });
-        },
-        { readOnly: true },
-      ),
+        const windowed = windowPageText(text, { max_chars, offset });
+        return jsonResult({
+          browser: input.browser,
+          tab: input.tab,
+          ...metadata,
+          coverage_reminder: 'Filtered text from the loaded top document.',
+          window: windowed.window,
+          text: windowed.text,
+        });
+      }),
   );
   server.registerTool(
     'reload_tab',
@@ -1353,15 +1286,10 @@ function createServer(
       }),
     },
     (args, context) =>
-      browserResult(
-        args,
-        context,
-        async (scoped, input) => {
-          const result = await scoped.findText(input);
-          return pageResult(result.page, input.browser, { find: result.find });
-        },
-        { readOnly: true },
-      ),
+      browserResult(args, context, async (scoped, input) => {
+        const result = await scoped.findText(input);
+        return pageResult(result.page, input.browser, { find: result.find });
+      }),
   );
   server.registerTool(
     'click',
@@ -1431,15 +1359,11 @@ function createServer(
       }),
     },
     (args, context) =>
-      browserResult(
-        args,
-        context,
-        async (scoped, input) =>
-          jsonResult({
-            browser: input.browser,
-            video: await scoped.inspectVideo(input),
-          }),
-        { readOnly: true },
+      browserResult(args, context, async (scoped, input) =>
+        jsonResult({
+          browser: input.browser,
+          video: await scoped.inspectVideo(input),
+        }),
       ),
   );
   server.registerTool(
@@ -1455,32 +1379,27 @@ function createServer(
       }),
     },
     (args, context) =>
-      browserResult(
-        args,
-        context,
-        async (scoped, input) => {
-          const result = await scoped.sampleVideo(input);
-          const { png, ...metadata } = result;
-          return {
-            content: [
-              {
-                type: 'image',
-                mimeType: 'image/png',
-                data: png,
-                annotations: { audience: ['assistant'] },
-              },
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  browser: input.browser,
-                  sample: metadata,
-                }),
-              },
-            ],
-          };
-        },
-        { readOnly: true },
-      ),
+      browserResult(args, context, async (scoped, input) => {
+        const result = await scoped.sampleVideo(input);
+        const { png, ...metadata } = result;
+        return {
+          content: [
+            {
+              type: 'image',
+              mimeType: 'image/png',
+              data: png,
+              annotations: { audience: ['assistant'] },
+            },
+            {
+              type: 'text',
+              text: JSON.stringify({
+                browser: input.browser,
+                sample: metadata,
+              }),
+            },
+          ],
+        };
+      }),
   );
   server.registerTool(
     'open_link',

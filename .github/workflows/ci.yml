@@ -31,6 +31,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm check:hygiene
+      - run: pnpm exec playwright install --with-deps --no-shell chromium
+      - name: Test onboarding with Chrome and a local Worker
+        run: pnpm test:onboarding
 
   cli-smoke:
     name: cli-smoke (${{ matrix.os }}, node ${{ matrix.node }})

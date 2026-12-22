@@ -218,9 +218,22 @@ export const activityControlSchema = z.strictObject({
   state: z.enum(['working', 'stopped']),
   can_stop: z.literal(true).optional(),
   stop_id: z.uuid().optional(),
-  directive: activityDirectiveSchema.optional(),
 });
 export type ActivityControl = z.infer<typeof activityControlSchema>;
+
+/** Clients that natively support MCP Events live steering from Monitor. */
+export function hostSupportsMcpEvents(
+  host: AgentHost | null | undefined,
+  agent?: string | null,
+): boolean {
+  if (host === 'ChatGPT') return true;
+  if (host !== null && host !== undefined) return false;
+  return typeof agent === 'string' && agent.toLowerCase().includes('chatgpt');
+}
+
+export function formatUnsupportedSteeringMessage(clientName: string): string {
+  return `${clientName} doesn’t yet support messaging from our Monitor. Once they do, we’ll add this in! In the meantime, use ChatGPT to message from here.`;
+}
 export const activityStopScopeSchema = z.enum(['family', 'agent']);
 export type ActivityStopScope = z.infer<typeof activityStopScopeSchema>;
 export const activityControlMutationSchema = z.discriminatedUnion('action', [
@@ -528,6 +541,7 @@ export const monitorChatSchema = z.strictObject({
   report: activityReportSchema.nullable(),
   control: activityControlSchema.optional(),
   directive: activityDirectiveSchema.optional(),
+  mcpEventsSubscribed: z.boolean().optional(),
   agent: agentIdentitySchema.nullable(),
   host: monitorHostSchema,
   chat_url: storedChatUrlSchema,
@@ -1130,12 +1144,6 @@ export const trackingRequestSchema = z.discriminatedUnion('kind', [
     request: z.uuid(),
     status: z.enum(['completed', 'failed', 'unknown']),
   }),
-  z.strictObject({
-    kind: z.literal('deliver_directive'),
-    session_id: z.uuid(),
-    thread: chatKeySchema,
-    directive_id: z.uuid(),
-  }),
   z
     .strictObject({
       kind: z.literal('update'),
@@ -1260,7 +1268,6 @@ export const trackingResultSchema = z.discriminatedUnion('state', [
         'tracking-unavailable',
         'activity-stopped',
         'activity-control-changed',
-        'activity-directive-pending',
       ])
       .optional(),
     message: z.string(),

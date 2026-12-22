@@ -2001,10 +2001,7 @@ export class AccountBridge {
     } catch (cause) {
       if (cause instanceof PublicMonitorError)
         return new Response(
-          sanitizePublicErrorMessage(
-            cause.message,
-            'MCP events request failed.',
-          ),
+          sanitizePublicErrorMessage(cause, 'MCP events request failed.'),
           { status: 400 },
         );
       throw cause;

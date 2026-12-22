@@ -16,6 +16,8 @@ import {
   activityReportSchema,
   activityControlMutationSchema,
   activityDirectiveSchema,
+  hostSupportsMcpEvents,
+  formatUnsupportedSteeringMessage,
   type ActivityControl,
   type ActivityDirective,
   type ActivityReport,
@@ -491,8 +493,6 @@ function parseJson(value: string): unknown {
 
 function projectActivityControl(state: ActivityControlState): ActivityControl {
   const stopId = state.stop?.pending_id ?? undefined;
-  const pendingDirective =
-    state.directive?.state === 'pending' ? state.directive : undefined;
   return {
     revision: Math.max(state.createdRevision, state.stop?.revision ?? 0),
     state:
@@ -501,7 +501,6 @@ function projectActivityControl(state: ActivityControlState): ActivityControl {
         ? 'working'
         : 'stopped',
     ...(stopId === undefined ? {} : { stop_id: stopId }),
-    ...(pendingDirective === undefined ? {} : { directive: pendingDirective }),
   };
 }
 
@@ -1645,10 +1644,6 @@ export class MonitorStore {
     ownerApp: string,
     now: number,
   ): readonly McpEventSubscriptionRecord[] {
-    this.#sql.exec(
-      'DELETE FROM cloud_monitor_v1_event_subscriptions WHERE refresh_before <= ?',
-      now,
-    );
     const activityKeys = new Set(
       this.#sql
         .exec(
@@ -1896,8 +1891,43 @@ export class MonitorStore {
           throw new PublicMonitorError(
             'Only active tasks can receive steering directions.',
           );
-        const directiveId = crypto.randomUUID();
         const now = Date.now();
+        const rootRow = this.#one(
+          'SELECT owner_app, usage_client, agent_name FROM cloud_monitor_v1_chats WHERE id = ?',
+          state.root,
+        );
+        const rootMeta =
+          rootRow === undefined
+            ? { owner_app: null, usage_client: null, agent_name: null }
+            : z
+                .object({
+                  owner_app: nullableText,
+                  usage_client: nullableText,
+                  agent_name: nullableText,
+                })
+                .parse(rootRow);
+        const ownerApp = rootMeta.owner_app ?? '';
+        const subscriptions = this.#activeSubscriptionsFor(
+          state.root,
+          ownerApp,
+          now,
+        );
+        const resolvedHost = agentHost(rootMeta.usage_client);
+        const supported =
+          hostSupportsMcpEvents(resolvedHost, rootMeta.agent_name) ||
+          subscriptions.length > 0;
+        if (!supported) {
+          const clientLabel =
+            resolvedHost ??
+            (rootMeta.agent_name !== null &&
+            rootMeta.agent_name !== 'Unidentified'
+              ? rootMeta.agent_name
+              : 'This AI app');
+          throw new PublicMonitorError(
+            formatUnsupportedSteeringMessage(clientLabel),
+          );
+        }
+        const directiveId = crypto.randomUUID();
         this.#sql.exec(
           `UPDATE cloud_monitor_v1_chats
           SET steer_id = ?, steer_text = ?, steer_state = 'pending',
@@ -1908,15 +1938,6 @@ export class MonitorStore {
           now,
           input.chat,
         );
-        const ownerRow = this.#one(
-          'SELECT owner_app FROM cloud_monitor_v1_chats WHERE id = ?',
-          state.root,
-        );
-        const ownerApp =
-          ownerRow === undefined
-            ? ''
-            : (z.object({ owner_app: nullableText }).parse(ownerRow)
-                .owner_app ?? '');
         const roster = this.#familyRoster(state.root, state.rootRevision);
         const target = roster.find((member) => member.thread === input.chat);
         const targetIndex =
@@ -1962,11 +1983,6 @@ export class MonitorStore {
           data,
           cursor: String(seq),
         });
-        const subscriptions = this.#activeSubscriptionsFor(
-          state.root,
-          ownerApp,
-          now,
-        );
         this.#tasksChanged();
         return {
           completed: [],
@@ -1985,25 +2001,6 @@ export class MonitorStore {
 
   changeActivityControl(value: unknown): readonly CompletedTaskUsage[] {
     return this.changeActivityControlWithEvents(value).completed;
-  }
-
-  markDirectiveDelivered(thread: string, directiveId: string): boolean {
-    const key = chatKeySchema.parse(thread);
-    const id = z.uuid().parse(directiveId);
-    return this.#storage.transactionSync(() => {
-      const updated = this.#one(
-        `UPDATE cloud_monitor_v1_chats
-        SET steer_state = 'delivered', steer_at = ?
-        WHERE id = ? AND steer_id = ? AND steer_state = 'pending'
-        RETURNING id`,
-        Date.now(),
-        key,
-        id,
-      );
-      if (updated === undefined) return false;
-      this.#tasksChanged();
-      return true;
-    });
   }
 
   /**
@@ -2083,18 +2080,11 @@ export class MonitorStore {
       if (chat?.agent_name == null) return {};
       const state = this.#controlState(thread, chat, worker);
       const identity = this.#agentPosition(thread, worker);
-      const includeRoster =
-        worker === undefined &&
-        (state.directive?.state === 'pending' ||
-          state.directive?.state === 'delivered');
       return {
         task: chat.saved_task,
         report: state.report,
         control: projectActivityControl(state),
         ...identity,
-        ...(includeRoster
-          ? { roster: this.#familyRoster(state.root, state.rootRevision) }
-          : {}),
         ...(!includeAnalyticsRoot || !rootAvailable
           ? {}
           : {
@@ -2284,22 +2274,6 @@ export class MonitorStore {
     const input = trackingRequestSchema.parse(value);
     const completed: CompletedTaskUsage[] = [];
     const result = this.#storage.transactionSync<StoreTrackingResult>(() => {
-      if (input.kind === 'deliver_directive') {
-        const session = this.#session(input.session_id);
-        const mapped = this.#one(
-          'SELECT activity FROM cloud_monitor_v1_activities WHERE session_id = ? AND thread = ? LIMIT 1',
-          input.session_id,
-          input.thread,
-        );
-        if (
-          session === undefined ||
-          mapped === undefined ||
-          !this.#registered(input.thread)
-        )
-          return { state: 'rejected', message: trackingRecovery };
-        this.markDirectiveDelivered(input.thread, input.directive_id);
-        return this.#binding(session, input.thread);
-      }
       if (input.kind === 'finish_file') {
         const session = this.#session(input.session_id);
         const request = this.#request(input.request);
@@ -3498,6 +3472,21 @@ export class MonitorStore {
       workerCount > 0 &&
       this.#hasWorkingWorkers(state);
     const directive = storedDirective(value);
+    const rootThread = worker?.root ?? key;
+    const ownerRow =
+      rootThread === key
+        ? row
+        : this.#one(
+            'SELECT owner_app FROM cloud_monitor_v1_chats WHERE id = ?',
+            rootThread,
+          );
+    const ownerApp =
+      ownerRow === undefined
+        ? ''
+        : (z.object({ owner_app: nullableText.optional() }).parse(ownerRow)
+            .owner_app ?? '');
+    const mcpEventsSubscribed =
+      this.#activeSubscriptionsFor(rootThread, ownerApp, Date.now()).length > 0;
     return monitorChatSchema.parse({
       id: value.id,
       task: value.saved_task,
@@ -3512,6 +3501,7 @@ export class MonitorStore {
             },
           }),
       ...(directive === undefined ? {} : { directive }),
+      ...(mcpEventsSubscribed ? { mcpEventsSubscribed: true } : {}),
       agent:
         value.agent_name === null
           ? null

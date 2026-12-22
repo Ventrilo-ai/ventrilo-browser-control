@@ -21,13 +21,36 @@ export const nativeOverlayThread = '00000000000000000000000000000001';
 export const nativeStoppedKey = 'ventrilo-native-stopped-v1';
 export const nativeOverlayTabsKey = 'ventrilo-native-overlay-tabs-v1';
 export const cloudOverlayTabsKey = 'ventrilo-cloud-overlay-tabs-v1';
+export const nativeConnectReloadKey = 'ventrilo-native-connect-reload-v1';
 
 const overlayTabsBudget = 256;
+const nativeConnectReloadCooldownMs = 30_000;
+const nativeConnectReloadDelayMs = 75;
 
 const nativeStoppedSchema = z.union([
   z.boolean(),
   z.object({ stopped: z.boolean() }),
 ]);
+
+const nativeConnectReloadSchema = z.object({
+  at: z.number().int().nonnegative(),
+  reopenExtensionPage: z.boolean().optional(),
+});
+
+function storageLocalArea(): chrome.storage.StorageArea | undefined {
+  const storage: unknown = chrome.storage;
+  if (typeof storage !== 'object' || storage === null) return undefined;
+  const local: unknown = Reflect.get(storage, 'local');
+  if (typeof local !== 'object' || local === null) return undefined;
+  if (
+    typeof Reflect.get(local, 'get') !== 'function' ||
+    typeof Reflect.get(local, 'set') !== 'function' ||
+    typeof Reflect.get(local, 'remove') !== 'function'
+  ) {
+    return undefined;
+  }
+  return chrome.storage.local;
+}
 
 const sessionTabSetSchema = z.object({
   tabs: z.array(z.unknown()),
@@ -204,6 +227,10 @@ export interface LocalCliControllerDependencies {
     sender: LocalCliMessageSender,
     origin: string,
   ) => Promise<boolean>;
+  readonly isConnectNativeAvailable?: () => boolean;
+  readonly reloadExtension?: () => void;
+  readonly now?: () => number;
+  readonly reloadDelayMs?: number;
 }
 
 export interface LocalCliController {
@@ -237,8 +264,19 @@ export function createLocalCliController(
   let stopStateWork: Promise<void> = Promise.resolve();
   const controlledTabs = createSessionTabSet(nativeOverlayTabsKey);
   let syncWork: Promise<void> = Promise.resolve();
+  let reloadScheduled = false;
   const verifyExternalDocument =
     deps.verifyExternalDocument ?? currentLocalCliDocument;
+  const isConnectNativeAvailable =
+    deps.isConnectNativeAvailable ??
+    (() => typeof chrome.runtime.connectNative === 'function');
+  const reloadExtension =
+    deps.reloadExtension ??
+    (() => {
+      chrome.runtime.reload();
+    });
+  const now = deps.now ?? (() => Date.now());
+  const reloadDelayMs = deps.reloadDelayMs ?? nativeConnectReloadDelayMs;
 
   function enqueueStopState(operation: () => Promise<void>): Promise<void> {
     const next = stopStateWork.then(operation, operation);
@@ -317,7 +355,10 @@ export function createLocalCliController(
     await Promise.allSettled(tabs.map((tab) => deps.clearLiveTabOverlay(tab)));
   }
 
-  async function openFallbackPage(windowId?: number): Promise<void> {
+  async function openFallbackPage(
+    windowId?: number,
+    hash = '#enable',
+  ): Promise<void> {
     const targetUrl = chrome.runtime.getURL('local-cli.html');
     const existingTabs = await chrome.tabs.query({ url: `${targetUrl}*` });
     const existing = existingTabs.find((tab) => !tab.incognito);
@@ -326,7 +367,7 @@ export function createLocalCliController(
       return;
     }
     await chrome.tabs.create({
-      url: `${targetUrl}#enable`,
+      url: `${targetUrl}${hash}`,
       active: true,
       ...(windowId === undefined ? {} : { windowId }),
     });
@@ -347,9 +388,91 @@ export function createLocalCliController(
     };
   }
 
+  async function readConnectReloadState(): Promise<{
+    readonly at: number;
+    readonly reopenExtensionPage: boolean;
+  } | null> {
+    const local = storageLocalArea();
+    if (local === undefined) return null;
+    try {
+      const raw: unknown = (await local.get(nativeConnectReloadKey))[
+        nativeConnectReloadKey
+      ];
+      if (raw === undefined) return null;
+      const parsed = nativeConnectReloadSchema.safeParse(raw);
+      if (!parsed.success) return null;
+      return {
+        at: parsed.data.at,
+        reopenExtensionPage: parsed.data.reopenExtensionPage === true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function clearConnectReloadState(): Promise<void> {
+    const local = storageLocalArea();
+    if (local === undefined) return;
+    await local.remove(nativeConnectReloadKey).catch(() => undefined);
+  }
+
+  async function findHostedLocalCliTab(): Promise<chrome.tabs.Tab | undefined> {
+    const hostedUrl = `${deps.serverOrigin}${localCliPath}`;
+    try {
+      const tabs = await chrome.tabs.query({ url: `${hostedUrl}*` });
+      return tabs.find(
+        (tab) =>
+          !tab.incognito &&
+          typeof tab.url === 'string' &&
+          tab.url.startsWith(hostedUrl),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function recoverMissingConnectNative(): Promise<void> {
+    if (reloadScheduled) return;
+    const previous = await readConnectReloadState();
+    const currentTime = now();
+    if (
+      previous !== null &&
+      currentTime - previous.at < nativeConnectReloadCooldownMs
+    ) {
+      console.warn(
+        'chrome.runtime.connectNative remained unavailable after extension reload; skipping repeat reload.',
+      );
+      return;
+    }
+    reloadScheduled = true;
+    const hostedTab = await findHostedLocalCliTab();
+    const local = storageLocalArea();
+    if (local !== undefined) {
+      await local
+        .set({
+          [nativeConnectReloadKey]: {
+            at: currentTime,
+            reopenExtensionPage: hostedTab === undefined,
+          },
+        })
+        .catch(() => undefined);
+    }
+    if (hostedTab !== undefined) {
+      await deps.focusTab(hostedTab).catch(() => undefined);
+    }
+    if (reloadDelayMs <= 0) {
+      reloadExtension();
+      return;
+    }
+    setTimeout(() => {
+      reloadExtension();
+    }, reloadDelayMs);
+  }
+
   async function teardownDisabled(): Promise<void> {
     deps.bridge().stop();
     setNativeExclusionsActive(false);
+    await clearConnectReloadState();
     await setStopped(false).catch(() => undefined);
     await chrome.alarms.clear(nativeWatchdogAlarm).catch(() => undefined);
     await clearNativeOverlays();
@@ -370,12 +493,32 @@ export function createLocalCliController(
       await teardownDisabled();
       return;
     }
+    // Chrome MV3 does not bind chrome.runtime.connectNative onto an already-running
+    // service worker when optional nativeMessaging permission is granted at runtime.
+    // Reload the extension once (guarded by chrome.storage.local cooldown) so the
+    // restarted worker binds connectNative and connects automatically.
+    if (!isConnectNativeAvailable()) {
+      setNativeExclusionsActive(false);
+      await recoverMissingConnectNative();
+      return;
+    }
+    const previousReload = await readConnectReloadState();
+    if (previousReload !== null) {
+      await clearConnectReloadState();
+    }
     // Start/reconnect the bridge and mirror its connected state into offline
     // exclusions before awaiting chrome.alarms.get() so cold-start in-tab Stop
     // clicks do not race alarm IPC and sync connect failures do not stick active.
     if (!bridge.isEnabled()) bridge.start();
     else bridge.reconnect();
     setNativeExclusionsActive(bridge.isConnected());
+    if (
+      previousReload !== null &&
+      previousReload.reopenExtensionPage &&
+      now() - previousReload.at < nativeConnectReloadCooldownMs
+    ) {
+      void openFallbackPage(undefined, '').catch(() => undefined);
+    }
 
     if ((await chrome.alarms.get(nativeWatchdogAlarm)) === undefined) {
       if (!(await hasPermission())) {

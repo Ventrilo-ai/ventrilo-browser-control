@@ -1,27 +1,29 @@
-// Twitch-style live multi-agent stream chat: a single chronological feed of
-// browser steps and steering callouts across every agent in the task family,
-// with click-to-seek and a live @mention + voice steering composer.
+// Live multi-agent stream chat and MCP Events steering composer: a single
+// chronological feed of browser steps and steering callouts across every agent
+// in the task family, with click-to-seek and a client-gated @mention + voice
+// composer that enables messaging only for MCP Events-capable clients.
 import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
 } from 'react';
-import type {
-  ActivityDirective,
-  HistoryEntry,
+import {
+  formatUnsupportedSteeringMessage,
+  hostSupportsMcpEvents,
+  type ActivityDirective,
+  type HistoryEntry,
 } from '../../src/monitor/index.ts';
 import { describeActivity } from '../agent-activity.ts';
 import { CrownIcon, MicIcon } from './icons.tsx';
-import { agentColorSlot, type VoiceActivityBanner } from './security-cam.tsx';
 import type { MonitorStore } from './state.ts';
 import type { MonitorSurface } from './surface.ts';
-import { isMainAgent, type Member } from './team.ts';
+import { agentColorSlot, isMainAgent, type NumberedAgent } from './team.ts';
 import {
-  numberFamilyAgents,
   parseVoiceSteering,
   resolveSteerTargets,
   startMediaCapture,
@@ -31,22 +33,89 @@ import {
   supportsWebSpeech,
   transcribeAudioBlob,
   type MediaCaptureSession,
-  type NumberedAgent,
   type SteerTarget,
   type WebSpeechSession,
 } from './voice-steer.ts';
 
+export type VoiceActivityBanner =
+  | { readonly phase: 'listening'; readonly spoken: string }
+  | { readonly phase: 'transcribing'; readonly spoken: string }
+  | {
+      readonly phase: 'sending';
+      readonly spoken: string;
+      readonly targetLabel: string;
+    }
+  | {
+      readonly phase: 'sent';
+      readonly spoken: string;
+      readonly targetLabel: string;
+    }
+  | {
+      readonly phase: 'error';
+      readonly spoken: string;
+      readonly detail: string;
+    };
+
+export type SteeringSupport =
+  | { readonly supported: true; readonly subscribed: boolean }
+  | {
+      readonly supported: false;
+      readonly clientName: string;
+      readonly message: string;
+    };
+
+/**
+ * Determines whether the task family's client supports MCP Events steering
+ * from Monitor. Enables messaging for ChatGPT or any client with an active
+ * `ventrilo.monitor.directive` webhook subscription; returns a client-specific
+ * notice for clients that do not yet support MCP Events.
+ */
+export function steeringSupportFor(
+  agents: readonly NumberedAgent[],
+): SteeringSupport {
+  const subscribed = agents.some(
+    (agent) => agent.member.chat.mcpEventsSubscribed === true,
+  );
+  if (subscribed) return { supported: true, subscribed: true };
+
+  const primary =
+    agents.find((agent) => isMainAgent(agent.member)) ?? agents[0];
+  if (primary === undefined) {
+    return {
+      supported: false,
+      clientName: 'This AI app',
+      message: formatUnsupportedSteeringMessage('This AI app'),
+    };
+  }
+  const { chat, agent } = primary.member;
+  if (hostSupportsMcpEvents(chat.host, chat.agent)) {
+    return { supported: true, subscribed: false };
+  }
+  const clientName =
+    chat.host ??
+    (agent.filter !== '' && agent.filter !== 'Unidentified'
+      ? agent.filter
+      : 'This AI app');
+  return {
+    supported: false,
+    clientName,
+    message: formatUnsupportedSteeringMessage(clientName),
+  };
+}
+
 export interface StreamChatPanelProps {
-  readonly agents: readonly Member[];
+  readonly agents: readonly NumberedAgent[];
   readonly frames: readonly HistoryEntry[];
-  readonly viewing: string;
+  readonly viewing?: string | undefined;
   readonly activeEntryId?: string | undefined;
-  readonly defaultTarget: SteerTarget;
-  readonly online: boolean;
-  readonly surface: MonitorSurface;
-  readonly store: MonitorStore;
-  readonly onBannerChange: (banner: VoiceActivityBanner | null) => void;
-  readonly onSelectStep: (chatId: string, entryId?: string) => void;
+  readonly defaultTarget?: SteerTarget | undefined;
+  readonly online?: boolean | undefined;
+  readonly surface?: MonitorSurface | undefined;
+  readonly store?: Pick<MonitorStore, 'changeActivityControl'> | undefined;
+  readonly onBannerChange?:
+    ((banner: VoiceActivityBanner | null) => void) | undefined;
+  readonly onSelectFrame: (chatId: string, entryId: string) => void;
+  readonly onSelectAgent?: ((chatId: string) => void) | undefined;
 }
 
 const maxFeedItems = 120;
@@ -54,7 +123,7 @@ const bottomPinThresholdPx = 36;
 const activeMentionPattern = /(?:^|\s)(@([a-zA-Z0-9 -]{0,20}))$/u;
 const completedMentionQueryPattern = /^(?:main|all|agent\s*\d+)\s/iu;
 
-type StreamChatItem =
+export type StreamChatItem =
   | {
       readonly id: string;
       readonly kind: 'step';
@@ -117,7 +186,7 @@ function formatDirectiveMessage(directive: ActivityDirective): string {
   }
 }
 
-function buildFeedItems(
+export function buildFeedItems(
   numbered: readonly NumberedAgent[],
   frames: readonly HistoryEntry[],
 ): readonly StreamChatItem[] {
@@ -323,16 +392,54 @@ function ArrowUpIcon(): ReactElement {
   );
 }
 
+export function VoiceActivityIsland({
+  banner,
+}: {
+  readonly banner: VoiceActivityBanner;
+}): ReactElement {
+  let label: string;
+  switch (banner.phase) {
+    case 'listening':
+      label = banner.spoken === '' ? 'Listening…' : banner.spoken;
+      break;
+    case 'transcribing':
+      label = 'Transcribing…';
+      break;
+    case 'sending':
+      label = `Sending to ${banner.targetLabel}…`;
+      break;
+    case 'sent':
+      label = `Sent to ${banner.targetLabel}`;
+      break;
+    case 'error':
+      label = banner.detail;
+      break;
+  }
+  return (
+    <div
+      className="voice-island"
+      data-phase={banner.phase}
+      role={banner.phase === 'error' ? 'alert' : 'status'}
+      aria-live="polite"
+    >
+      <span className="voice-island-dot" aria-hidden="true" />
+      <span className="voice-island-text">{label}</span>
+    </div>
+  );
+}
+
 function StreamChatRow({
   item,
   active,
   exactStep,
-  onSelectStep,
+  onSelectFrame,
+  onSelectAgent,
 }: {
   readonly item: StreamChatItem;
   readonly active: boolean;
   readonly exactStep: boolean;
-  readonly onSelectStep: (chatId: string, entryId?: string) => void;
+  readonly onSelectFrame: (chatId: string, entryId: string) => void;
+  readonly onSelectAgent?: ((chatId: string) => void) | undefined;
 }): ReactElement {
   const className =
     item.kind === 'directive'
@@ -351,8 +458,8 @@ function StreamChatRow({
         data-agent-color={String(item.colorSlot)}
         aria-current={exactStep ? 'step' : undefined}
         onClick={() => {
-          if (item.kind === 'step') onSelectStep(item.chatId, item.entryId);
-          else onSelectStep(item.chatId);
+          if (item.kind === 'step') onSelectFrame(item.chatId, item.entryId);
+          else onSelectAgent?.(item.chatId);
         }}
       >
         <span className="stream-chat-badge" aria-hidden="true">
@@ -384,7 +491,7 @@ export interface SteerComposerProps {
   readonly defaultTarget: SteerTarget;
   readonly online: boolean;
   readonly surface: MonitorSurface;
-  readonly store: MonitorStore;
+  readonly store: Pick<MonitorStore, 'changeActivityControl'>;
   readonly onBannerChange: (banner: VoiceActivityBanner | null) => void;
   readonly onSent?: (() => void) | undefined;
   readonly allowMentions?: boolean | undefined;
@@ -418,12 +525,14 @@ export function SteerComposer({
   const latestTranscriptRef = useRef('');
   const spokenPrefixRef = useRef('');
 
+  const support = steeringSupportFor(numbered);
+
   const useCloudflare =
     surface.kind === 'web' &&
     supportsCloudflareStt() &&
     supportsMediaRecording();
   const useWebSpeech = surface.kind === 'web' && supportsWebSpeech();
-  const canDictate = useCloudflare || useWebSpeech;
+  const canDictate = support.supported && (useCloudflare || useWebSpeech);
   const busy = phase === 'transcribing' || phase === 'sending';
 
   useEffect(() => {
@@ -445,6 +554,51 @@ export function SteerComposer({
   useLayoutEffect(() => {
     syncMirrorScroll();
   }, [draft]);
+
+  if (!support.supported) {
+    return (
+      <div className="stream-chat-composer">
+        <div
+          className="stream-chat-card stream-chat-card-unsupported"
+          data-disabled=""
+          data-unsupported=""
+        >
+          <p
+            id={inputId}
+            className="stream-chat-input-unsupported"
+            aria-disabled="true"
+          >
+            {support.message}
+          </p>
+          <div className="stream-chat-card-bar">
+            {allowMentions ? (
+              <button
+                type="button"
+                className="stream-chat-at"
+                aria-label="Mention an agent"
+                disabled
+              >
+                <span className="stream-chat-at-sigil" aria-hidden="true">
+                  @
+                </span>
+                <span>Mention</span>
+              </button>
+            ) : null}
+            <div className="stream-chat-card-actions">
+              <button
+                type="button"
+                className="stream-chat-send"
+                aria-label="Messaging unavailable for this AI app"
+                disabled
+              >
+                <ArrowUpIcon />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const activeMention =
     !allowMentions || dismissedDraft === draft
@@ -481,9 +635,19 @@ export function SteerComposer({
         defaultAgent.member.status === 'live';
   const composerEnabled = online && anyActiveAgent && !busy;
 
+  const primaryAgent =
+    numbered.find((agent) => isMainAgent(agent.member)) ?? numbered[0];
+  const singleClientLabel =
+    primaryAgent?.member.chat.host ??
+    (primaryAgent !== undefined &&
+    primaryAgent.member.agent.filter !== '' &&
+    primaryAgent.member.agent.filter !== 'Unidentified'
+      ? primaryAgent.member.agent.filter
+      : 'agent');
+
   let placeholder = allowMentions
-    ? 'Steer agents or type @ to mention'
-    : 'Steer agent…';
+    ? 'Message agents or type @ to mention'
+    : `Message ${singleClientLabel}…`;
   if (!anyActiveAgent) {
     placeholder = allowMentions
       ? 'Task finished — no active agents'
@@ -493,11 +657,11 @@ export function SteerComposer({
       ? `Message ${defaultAgentLabel}`
       : `${defaultAgentLabel} finished — @mention a live agent`;
   }
-  let inputLabel = 'Steer this agent';
+  let inputLabel = 'Message this agent';
   if (allowMentions) {
     inputLabel =
       defaultAgentLabel === undefined
-        ? 'Steer agents or type @ to mention a specific agent'
+        ? 'Message agents or type @ to mention a specific agent'
         : `Message ${defaultAgentLabel} directly`;
   }
 
@@ -597,7 +761,7 @@ export function SteerComposer({
         detail:
           source === 'voice'
             ? 'No speech detected. Try again.'
-            : 'Enter an instruction to send.',
+            : 'Enter a message to send.',
       });
       setPhase('idle');
       return;
@@ -611,7 +775,7 @@ export function SteerComposer({
       onBannerChange({
         phase: 'error',
         spoken: trimmed,
-        detail: 'No active agent is running to receive that direction.',
+        detail: 'No active agent is running to receive that message.',
       });
       setPhase('idle');
       return;
@@ -645,7 +809,10 @@ export function SteerComposer({
       onBannerChange({
         phase: 'error',
         spoken: trimmed,
-        detail: 'Could not send direction. Check connection and try again.',
+        detail:
+          cause instanceof Error && cause.message !== ''
+            ? cause.message
+            : 'Could not send message. Check connection and try again.',
       });
     } finally {
       setPhase('idle');
@@ -877,9 +1044,7 @@ export function SteerComposer({
             className="stream-chat-input"
             value={draft}
             placeholder={
-              phase === 'listening'
-                ? 'Listening… speak a direction'
-                : placeholder
+              phase === 'listening' ? 'Listening… speak a message' : placeholder
             }
             autoComplete="off"
             role={allowMentions ? 'combobox' : undefined}
@@ -932,7 +1097,7 @@ export function SteerComposer({
                     : 'Dictate message'
                 }
                 title={
-                  phase === 'listening' ? 'Stop & send' : 'Speak a direction'
+                  phase === 'listening' ? 'Stop & send' : 'Speak a message'
                 }
                 disabled={!composerEnabled}
                 onClick={() => {
@@ -947,7 +1112,7 @@ export function SteerComposer({
               className="stream-chat-send"
               data-ready={canSendCurrent ? '' : undefined}
               aria-label={
-                phase === 'sending' ? 'Sending direction' : 'Send direction'
+                phase === 'sending' ? 'Sending message' : 'Send message'
               }
               aria-busy={phase === 'sending' ? true : undefined}
               disabled={!canSendCurrent}
@@ -962,30 +1127,32 @@ export function SteerComposer({
 }
 
 /**
- * Live chronological stream chat combining every agent's steps and steering
- * directives, with smart bottom-pin auto-scroll, exact-moment click-to-seek,
- * and a Twitch-inspired @mention + voice composer.
+ * Live chronological stream chat combining every agent's browser steps and
+ * steering directives, with smart bottom-pin auto-scroll, exact-moment
+ * click-to-seek, and a client-gated composer.
  */
 export function StreamChatPanel({
   agents,
   frames,
   viewing,
   activeEntryId,
-  defaultTarget,
+  defaultTarget = { kind: 'main' },
   online,
   surface,
   store,
   onBannerChange,
-  onSelectStep,
+  onSelectFrame,
+  onSelectAgent,
 }: StreamChatPanelProps): ReactElement {
   const headingId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
-  const numbered = numberFamilyAgents(agents);
-  const items = buildFeedItems(numbered, frames);
-  const runningCount = agents.filter((agent) => agent.status === 'live').length;
+  const items = useMemo(() => buildFeedItems(agents, frames), [agents, frames]);
+  const runningCount = agents.filter(
+    (agent) => agent.member.status === 'live',
+  ).length;
   const totalCount = agents.length;
 
   const itemCount = items.length;
@@ -1051,7 +1218,7 @@ export function StreamChatPanel({
               Agent updates will stream here as they browse…
             </p>
           ) : (
-            <ul className="stream-chat-list">
+            <ul className="stream-chat-list" role="list">
               {items.map((item) => {
                 const exactStep =
                   activeEntryId !== undefined &&
@@ -1059,7 +1226,7 @@ export function StreamChatPanel({
                   item.entryId === activeEntryId;
                 const active =
                   activeEntryId === undefined
-                    ? item.chatId === viewing
+                    ? viewing !== undefined && item.chatId === viewing
                     : exactStep;
                 return (
                   <StreamChatRow
@@ -1067,7 +1234,8 @@ export function StreamChatPanel({
                     item={item}
                     active={active}
                     exactStep={exactStep}
-                    onSelectStep={onSelectStep}
+                    onSelectFrame={onSelectFrame}
+                    onSelectAgent={onSelectAgent}
                   />
                 );
               })}
@@ -1084,15 +1252,20 @@ export function StreamChatPanel({
           </button>
         ) : null}
       </div>
-      <SteerComposer
-        numbered={numbered}
-        defaultTarget={defaultTarget}
-        online={online}
-        surface={surface}
-        store={store}
-        onBannerChange={onBannerChange}
-        onSent={jumpToBottom}
-      />
+      {online !== undefined &&
+      surface !== undefined &&
+      store !== undefined &&
+      onBannerChange !== undefined ? (
+        <SteerComposer
+          numbered={agents}
+          defaultTarget={defaultTarget}
+          online={online}
+          surface={surface}
+          store={store}
+          onBannerChange={onBannerChange}
+          onSent={jumpToBottom}
+        />
+      ) : null}
     </section>
   );
 }

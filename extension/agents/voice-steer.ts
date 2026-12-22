@@ -2,60 +2,14 @@ import {
   monitorTranscribePath,
   monitorTranscribeResultSchema,
 } from '../../src/monitor/index.ts';
-import { isMainAgent, type Member } from './team.ts';
+import { numberFamilyAgents, type NumberedAgent } from './team.ts';
+
+export { numberFamilyAgents, type NumberedAgent };
 
 export type SteerTarget =
   | { readonly kind: 'main' }
   | { readonly kind: 'all' }
   | { readonly kind: 'agent'; readonly chatId: string };
-
-export interface NumberedAgent {
-  readonly member: Member;
-  /** 0 for Main agent, 1..N for sub-agents. */
-  readonly index: number;
-  readonly shortLabel: string;
-}
-
-function compareIds(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
-
-function compareSubAgents(a: Member, b: Member): number {
-  return (
-    a.chat.firstAt - b.chat.firstAt ||
-    a.chat.createdRevision - b.chat.createdRevision ||
-    compareIds(a.chat.id, b.chat.id)
-  );
-}
-
-export function numberFamilyAgents(
-  agents: readonly Member[],
-): readonly NumberedAgent[] {
-  const mains: Member[] = [];
-  const subs: Member[] = [];
-  for (const member of agents) {
-    if (isMainAgent(member)) mains.push(member);
-    else subs.push(member);
-  }
-  subs.sort(compareSubAgents);
-  const result: NumberedAgent[] = mains.map((member) => ({
-    member,
-    index: 0,
-    shortLabel: 'Main',
-  }));
-  let subIndex = 0;
-  for (const member of subs) {
-    subIndex += 1;
-    result.push({
-      member,
-      index: subIndex,
-      shortLabel: `Agent ${String(subIndex)}`,
-    });
-  }
-  return result;
-}
 
 const numberWords: Readonly<Record<string, number>> = {
   one: 1,

@@ -20,6 +20,7 @@ import {
 import {
   activityKey,
   assertSafeWebhookUrl,
+  formatUnsupportedSteeringMessage,
   mcpEventName,
   monitorChatSchema,
   monitorUpdateSchema,
@@ -521,6 +522,7 @@ void test('MonitorStore steering directives isolate workers, emit MCP Events wit
     // User steers Main thread from Monitor
     const rootChat = store.getChat(rootConnect.thread);
     assert.ok(rootChat);
+    assert.equal(rootChat.mcpEventsSubscribed, true);
     const steerResult = store.changeActivityControlWithEvents({
       chat: rootConnect.thread,
       createdRevision: rootChat.createdRevision,
@@ -592,7 +594,7 @@ void test('MonitorStore steering directives isolate workers, emit MCP Events wit
   }
 });
 
-void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers directives on tool boundaries', async () => {
+void test('MCP Events steering enforces client support, emits events without tool-output prompt injection, and dynamically unlocks subscribed clients', async () => {
   const account = 'acct-mcp-events';
   const { store, close } = createMemoryStore(account);
   try {
@@ -600,7 +602,12 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
     const clickCalls: number[] = [];
     const seeCalls: number[] = [];
 
-    async function rpc(method: string, params: Record<string, unknown>) {
+    async function rpc(
+      method: string,
+      params: Record<string, unknown>,
+      clientHost: 'ChatGPT' | 'Claude' | 'Antigravity' = 'ChatGPT',
+      ownerApp = `app-${clientHost.toLowerCase()}`,
+    ) {
       const request = new Request('https://mcp.example.test/mcp', {
         method: 'POST',
         headers: {
@@ -641,24 +648,39 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
               },
               click: () => {
                 clickCalls.push(1);
-                return Promise.reject(
-                  new Error('click should have been paused'),
-                );
+                return Promise.resolve({
+                  mode: 'text' as const,
+                  url: 'https://example.test',
+                  title: 'Example',
+                  text: 'Clicked',
+                  scope: 'loaded_top_document' as const,
+                  limited_by: 'none' as const,
+                  omitted_subtrees: {
+                    hidden: 0,
+                    chrome: 0,
+                    embedded_documents: 0,
+                    graphics: 0,
+                  },
+                });
               },
             }),
           ),
         'https://mcp.example.test/monitor/',
-        (input: TrackingRequest) => Promise.resolve(store.track(input)),
+        (input: TrackingRequest) =>
+          Promise.resolve(
+            store.track(input, undefined, false, undefined, ownerApp),
+          ),
         undefined,
         undefined,
         false,
         undefined,
-        null,
+        clientHost,
         {
+          ownerApp,
           events: {
             subscribe: (input) => Promise.resolve(store.subscribeEvent(input)),
-            unsubscribe: (id) => {
-              store.unsubscribeEvent(id);
+            unsubscribe: (id, app) => {
+              store.unsubscribeEvent(id, app);
               return Promise.resolve({});
             },
             poll: (input) => Promise.resolve(store.pollEvents(input)),
@@ -682,7 +704,81 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
       .parse(await rpc('events/list', {}));
     assert.equal(listed.result.events[0]?.name, mcpEventName);
 
-    // Connect an agent
+    // Unsupported clients without an active MCP Events subscription are rejected server-side.
+    for (const unsupportedHost of ['Claude', 'Antigravity'] as const) {
+      const connected = z
+        .object({
+          result: z.object({
+            content: z.array(
+              z.object({ type: z.literal('text'), text: z.string() }),
+            ),
+          }),
+        })
+        .parse(
+          await rpc(
+            'tools/call',
+            {
+              name: 'connect',
+              arguments: { task: `Task on ${unsupportedHost}` },
+            },
+            unsupportedHost,
+          ),
+        );
+      const { activity_id } = z
+        .object({ activity_id: z.uuid() })
+        .parse(JSON.parse(connected.result.content[0]?.text ?? '{}'));
+      const key = await activityKey(account, activity_id);
+      const resolved = store.track({
+        kind: 'resolve',
+        activity: key,
+        native: null,
+      });
+      assert.equal(resolved.state, 'linked');
+      const chat = store.getChat(resolved.thread);
+      assert.ok(chat);
+      assert.equal(chat.mcpEventsSubscribed, undefined);
+      assert.throws(
+        () => {
+          store.changeActivityControlWithEvents({
+            chat: resolved.thread,
+            createdRevision: chat.createdRevision,
+            action: 'steer',
+            instruction: 'Should be rejected',
+          });
+        },
+        new RegExp(
+          formatUnsupportedSteeringMessage(unsupportedHost).replace(
+            /[.*+?^${}()|[\]\\]/gu,
+            '\\$&',
+          ),
+          'u',
+        ),
+      );
+
+      // Dynamically subscribing unlocks steering for that client.
+      if (unsupportedHost === 'Claude') {
+        const secret = `whsec_${btoa('0123456789abcdef0123456789abcdef')}`;
+        store.subscribeEvent({
+          id: 'sub_claude_dynamic',
+          name: mcpEventName,
+          activity_key: key,
+          owner_app: 'app-claude',
+          url: 'https://hooks.example.test/claude',
+          secret,
+        });
+        assert.equal(store.getChat(resolved.thread)?.mcpEventsSubscribed, true);
+        const dynamicSteer = store.changeActivityControlWithEvents({
+          chat: resolved.thread,
+          createdRevision: chat.createdRevision,
+          action: 'steer',
+          instruction: 'Now allowed after subscribing',
+        });
+        assert.ok(dynamicSteer.emitted);
+        assert.equal(dynamicSteer.emitted.subscriptions.length, 1);
+      }
+    }
+
+    // Connect a ChatGPT agent and verify steering goes ONLY through MCP Events (zero tool-output injection).
     const connected = z
       .object({
         result: z.object({
@@ -692,10 +788,11 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
         }),
       })
       .parse(
-        await rpc('tools/call', {
-          name: 'connect',
-          arguments: { task: 'Research pharma' },
-        }),
+        await rpc(
+          'tools/call',
+          { name: 'connect', arguments: { task: 'Research pharma' } },
+          'ChatGPT',
+        ),
       );
     const { activity_id } = z
       .object({ activity_id: z.uuid() })
@@ -711,64 +808,74 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
     assert.ok(chat);
 
     // Steer from Monitor
-    store.changeActivityControlWithEvents({
+    const steered = store.changeActivityControlWithEvents({
       chat: resolved.thread,
       createdRevision: chat.createdRevision,
       action: 'steer',
       instruction: 'Switch to fintech jobs',
     });
+    assert.ok(steered.emitted);
+    const directiveId = steered.emitted.occurrence.data.directive_id;
 
-    // Mutating tool (click) pauses before Chrome with input: not_sent + user_directive
-    const clickRes = z
-      .object({
-        result: z.object({
-          isError: z.literal(true),
-          content: z.array(
-            z.object({ type: z.literal('text'), text: z.string() }),
-          ),
-        }),
-      })
-      .parse(
-        await rpc('tools/call', {
-          name: 'click',
-          arguments: {
-            browser: browserId,
-            activity_id,
-            tab: 1,
-            label: 'Submit',
-          },
-        }),
-      );
-    assert.equal(clickCalls.length, 0);
-    const pausedPayload = z
-      .object({
-        code: z.literal('activity-directive-pending'),
-        input: z.literal('not_sent'),
-        user_directive: z.object({
-          directive_id: z.uuid(),
-          instruction: z.literal('Switch to fintech jobs'),
-        }),
-      })
-      .parse(JSON.parse(clickRes.result.content[0]?.text ?? '{}'));
-    assert.equal(store.getChat(resolved.thread)?.directive?.state, 'delivered');
-
-    // Subsequent read-only call proceeds normally after delivery
-    await rpc('tools/call', {
-      name: 'see_page',
-      arguments: { browser: browserId, activity_id, tab: 1, mode: 'text' },
-    });
-    assert.equal(seeCalls.length, 1);
-
-    // Acknowledge via update_activity
-    await rpc('tools/call', {
-      name: 'update_activity',
-      arguments: {
-        activity_id,
-        directive_id: pausedPayload.user_directive.directive_id,
-        directive_reply: 'Switched to fintech jobs',
-        task: 'Search fintech jobs',
+    // Browser tools (click, see_page, get_activity) NEVER pause or inject user_directive into tool output.
+    const clickRaw = await rpc(
+      'tools/call',
+      {
+        name: 'click',
+        arguments: {
+          browser: browserId,
+          activity_id,
+          tab: 1,
+          label: 'Submit',
+        },
       },
-    });
+      'ChatGPT',
+    );
+    assert.equal(clickCalls.length, 1);
+    assert.doesNotMatch(
+      JSON.stringify(clickRaw),
+      /user_directive|activity-directive-pending|Switch to fintech jobs/u,
+    );
+
+    const seeRaw = await rpc(
+      'tools/call',
+      {
+        name: 'see_page',
+        arguments: { browser: browserId, activity_id, tab: 1, mode: 'text' },
+      },
+      'ChatGPT',
+    );
+    assert.equal(seeCalls.length, 1);
+    assert.doesNotMatch(
+      JSON.stringify(seeRaw),
+      /user_directive|activity-directive-pending|Switch to fintech jobs/u,
+    );
+
+    const lookupRaw = await rpc(
+      'tools/call',
+      { name: 'get_activity', arguments: { activity_id } },
+      'ChatGPT',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(lookupRaw),
+      /user_directive|activity-directive-pending|Switch to fintech jobs/u,
+    );
+    assert.equal(store.getChat(resolved.thread)?.directive?.state, 'pending');
+
+    // Acknowledge via update_activity after receiving the MCP Event.
+    await rpc(
+      'tools/call',
+      {
+        name: 'update_activity',
+        arguments: {
+          activity_id,
+          directive_id: directiveId,
+          directive_reply: 'Switched to fintech jobs',
+          task: 'Search fintech jobs',
+        },
+      },
+      'ChatGPT',
+    );
     const finalChat = store.getChat(resolved.thread);
     assert.ok(finalChat);
     assert.ok(finalChat.directive);
@@ -779,11 +886,12 @@ void test('MCP endpoint exposes SEP-3415 events/list & events/poll and delivers 
   }
 });
 
-void test('connect returns canonical agent_label/agent_index matching Monitor order and user_directive carries roster on get_activity and tool calls', async () => {
+void test('connect returns canonical agent_label/agent_index matching Monitor order and MCP Events carry the canonical roster', async () => {
   const account = 'acct-canonical-roster';
   const { store, close } = createMemoryStore(account);
   try {
     const browserId = crypto.randomUUID();
+    const clickCalls: number[] = [];
 
     async function callTool(name: string, args: Record<string, unknown>) {
       const request = new Request('https://mcp.example.test/mcp', {
@@ -809,10 +917,35 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
             Promise.resolve({ browsers: [], browser_updates: [] }),
           tabs: () => Promise.resolve([]),
         },
-        () => Promise.resolve(makeOperations({})),
+        () =>
+          Promise.resolve(
+            makeOperations({
+              click: () => {
+                clickCalls.push(1);
+                return Promise.resolve({
+                  mode: 'text' as const,
+                  url: 'https://example.test',
+                  title: 'Example',
+                  text: 'Clicked',
+                  scope: 'loaded_top_document' as const,
+                  limited_by: 'none' as const,
+                  omitted_subtrees: {
+                    hidden: 0,
+                    chrome: 0,
+                    embedded_documents: 0,
+                    graphics: 0,
+                  },
+                });
+              },
+            }),
+          ),
         'https://mcp.example.test/monitor/',
         (input: TrackingRequest) => Promise.resolve(store.track(input)),
         undefined,
+        undefined,
+        false,
+        undefined,
+        'ChatGPT',
       );
       const raw = await response.text();
       const dataLine = raw
@@ -884,7 +1017,7 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
     const snapshot = store.snapshot([]);
     const members: Member[] = [...snapshot.chats].reverse().map((chat) => ({
       chat,
-      agent: { name: 'Claude', filter: 'Claude', family: 'claude' },
+      agent: { name: 'ChatGPT', filter: 'ChatGPT', family: 'openai' },
       status: 'live',
       helpRequest: null,
       now: 'Working',
@@ -905,47 +1038,22 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
       ],
     );
 
-    // Steer Main from Monitor and fetch via get_activity (no events/poll required).
+    // Steer Main from Monitor: roster is delivered ONLY in the MCP Event payload (not get_activity).
     const mainThread = numbered[0]?.member.chat.id;
     const sub2Thread = numbered[2]?.member.chat.id;
     assert.ok(mainThread);
     assert.ok(sub2Thread);
     const mainChat = store.getChat(mainThread);
     assert.ok(mainChat);
-    store.changeActivityControlWithEvents({
+    const steered = store.changeActivityControlWithEvents({
       chat: mainThread,
       createdRevision: mainChat.createdRevision,
       action: 'steer',
       instruction: 'Have Agent 2 switch to car detailing',
     });
-
-    const mainLookup = await callTool('get_activity', {
-      activity_id: mainRes.activity_id,
-    });
-    const rosterSchema = z.array(
-      z.object({
-        index: z.int().nonnegative(),
-        label: z.string(),
-        thread: z.string(),
-        role: z.enum(['main', 'subagent']),
-        task: z.string(),
-      }),
-    );
-    const lookupParsed = z
-      .object({
-        agent_index: z.literal(0),
-        agent_label: z.literal('Main'),
-        reminder: z.string(),
-        user_directive: z.object({
-          directive_id: z.uuid(),
-          instruction: z.literal('Have Agent 2 switch to car detailing'),
-          roster: rosterSchema,
-        }),
-      })
-      .parse(mainLookup.payload);
-
+    assert.ok(steered.emitted);
     assert.deepEqual(
-      lookupParsed.user_directive.roster.map((entry) => ({
+      steered.emitted.occurrence.data.roster.map((entry) => ({
         index: entry.index,
         label: entry.label,
         thread: entry.thread,
@@ -960,51 +1068,44 @@ void test('connect returns canonical agent_label/agent_index matching Monitor or
         task: item.member.chat.task,
       })),
     );
-    assert.match(
-      lookupParsed.reminder,
-      /forward_directives.*user_directive\.roster/u,
-    );
 
-    // Main forwards to Agent 2 using the exact thread ID from user_directive.roster.
+    const mainLookup = await callTool('get_activity', {
+      activity_id: mainRes.activity_id,
+    });
+    assert.equal(mainLookup.payload['agent_index'], 0);
+    assert.equal(mainLookup.payload['agent_label'], 'Main');
+    assert.equal(mainLookup.payload['user_directive'], undefined);
+
+    // Main acknowledges and forwards to Agent 2 using the exact thread ID from the MCP Event roster.
     await callTool('update_activity', {
       activity_id: mainRes.activity_id,
-      directive_id: lookupParsed.user_directive.directive_id,
+      directive_id: steered.emitted.occurrence.data.directive_id,
       directive_reply: 'Forwarded car detailing to Agent 2',
       forward_directives: [
         { thread: sub2Thread, instruction: 'Switch to car detailing' },
       ],
     });
 
-    // Agent 2 pauses on its next mutating browser call, receives first-person reply guidance
-    // (and does NOT receive Main/sibling roster thread IDs).
+    const sub2Directive = store.getChat(sub2Thread)?.directive;
+    assert.ok(sub2Directive);
+    assert.equal(sub2Directive.state, 'pending');
+    assert.equal(sub2Directive.instruction, 'Switch to car detailing');
+
+    // Agent 2's browser calls proceed normally without tool-output directive injection.
     const sub2Click = await callTool('click', {
       browser: browserId,
       activity_id: sub2Res.activity_id,
       tab: 1,
       label: 'Search',
     });
-    assert.equal(sub2Click.isError, true);
-    const sub2Paused = z
-      .object({
-        code: z.literal('activity-directive-pending'),
-        agent_index: z.literal(2),
-        agent_label: z.literal('Agent 2'),
-        reminder: z.string(),
-        user_directive: z.object({
-          directive_id: z.uuid(),
-          instruction: z.literal('Switch to car detailing'),
-          roster: rosterSchema.optional(),
-        }),
-      })
-      .parse(sub2Click.payload);
-    assert.equal(sub2Paused.user_directive.roster, undefined);
-    assert.match(sub2Paused.reminder, /first-person directive_reply/u);
-    assert.match(sub2Paused.reminder, /Changing directions to/u);
+    assert.equal(sub2Click.isError, false);
+    assert.equal(clickCalls.length, 1);
+    assert.equal(sub2Click.payload['user_directive'], undefined);
 
-    // Agent 2 acknowledges in first person.
+    // Agent 2 acknowledges via update_activity.
     await callTool('update_activity', {
       activity_id: sub2Res.activity_id,
-      directive_id: sub2Paused.user_directive.directive_id,
+      directive_id: sub2Directive.id,
       directive_reply: 'Changing directions to car detailing',
       task: 'Research car detailing',
     });
@@ -1454,7 +1555,8 @@ void test('security invariants: OAuth app isolation, subscription caps, sub-agen
         kind: 'connect',
         activity: rootKey,
         task: 'Main task',
-        agent: 'Claude',
+        agent: 'ChatGPT',
+        usage_client: 'ChatGPT',
         chat_url: null,
         native: null,
       },
@@ -1471,7 +1573,8 @@ void test('security invariants: OAuth app isolation, subscription caps, sub-agen
         activity: subKey,
         parent_activity: rootKey,
         task: 'Sub task',
-        agent: 'Claude',
+        agent: 'ChatGPT',
+        usage_client: 'ChatGPT',
         chat_url: null,
         native: null,
       },
@@ -1590,7 +1693,8 @@ void test('security invariants: OAuth app isolation, subscription caps, sub-agen
       kind: 'connect',
       activity: root2Key,
       task: 'Stopped task',
-      agent: 'Claude',
+      agent: 'ChatGPT',
+      usage_client: 'ChatGPT',
       chat_url: null,
       native: null,
     });
@@ -1682,15 +1786,16 @@ void test('ChatGPT MCP Events wire compatibility: capabilities.events, delivery:
       }),
     });
 
-    // 1. Legacy initialize includes top-level capabilities.events: {} alongside extension.
-    const init = capabilitiesSchema.parse(
-      await rpc('initialize', {
-        protocolVersion: '2025-11-25',
-        capabilities: {},
-        clientInfo: { name: 'chatgpt-connector', version: '1.0' },
-      }),
-    );
+    // 1. Legacy initialize includes top-level capabilities.events: {} alongside extension
+    //    and contains zero tool-output user_directive steering instructions.
+    const initRaw = await rpc('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'chatgpt-connector', version: '1.0' },
+    });
+    const init = capabilitiesSchema.parse(initRaw);
     assert.deepEqual(init.result.capabilities.events, {});
+    assert.doesNotMatch(JSON.stringify(initRaw), /user_directive/u);
 
     // 2. Modern MCP 2.0 server/discover also includes top-level capabilities.events: {}.
     const discover = capabilitiesSchema.parse(

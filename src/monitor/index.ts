@@ -72,6 +72,8 @@ export {
   activityDirectiveReplySchema,
   activityDirectiveSchema,
   type ActivityDirective,
+  hostSupportsMcpEvents,
+  formatUnsupportedSteeringMessage,
   monitorPath,
   retentionMs,
   browserDataDeletePath,

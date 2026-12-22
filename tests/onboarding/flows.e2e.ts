@@ -881,3 +881,174 @@ for (const [order, provider] of [
     },
   );
 }
+
+function scheduleExtensionReload(): void {
+  setTimeout(() => {
+    chrome.runtime.reload();
+  }, 25);
+}
+
+void it(
+  'local CLI onboarding stays on /local-cli, opens local-cli.html#enable, and recovers across extension reload',
+  { timeout: 60000 },
+  async (t) => {
+    const context = await chromium.launchPersistentContext('', {
+      channel: 'chromium',
+      headless: true,
+      ...(process.env['CHROME_PATH']
+        ? { executablePath: process.env['CHROME_PATH'] }
+        : {}),
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: [
+        '--host-resolver-rules=MAP ' + new URL(origin).hostname + ' 127.0.0.1',
+        '--no-proxy-server',
+        '--enable-unsafe-extension-debugging',
+        '--enable-extensions',
+        '--ignore-certificate-errors-spki-list=' + local.spki,
+      ],
+    });
+    await context.tracing.start({ screenshots: true, snapshots: true });
+    t.after(async () => {
+      try {
+        await mkdir('output/onboarding', { recursive: true });
+        await context.tracing.stop({
+          path: 'output/onboarding/local-cli.zip',
+        });
+      } finally {
+        await context.close();
+      }
+    });
+    context.setDefaultTimeout(15000);
+    const browser = context.browser();
+    assert.ok(browser);
+    const cdp = await browser.newBrowserCDPSession();
+
+    // 1. Open hosted /local-cli before installing the extension -> shows install prompt.
+    //    Enable Developer mode on chrome://extensions first so Chrome allows an
+    //    unpacked extension to stay enabled across chrome.runtime.reload() (matching
+    //    Web Store extensions and real unpacked installs).
+    const extensionsAdmin = await context.newPage();
+    await extensionsAdmin.goto('chrome://extensions');
+    await extensionsAdmin.locator('#devMode').click();
+    await extensionsAdmin.close();
+
+    const localCliPage = await context.newPage();
+    await localCliPage.goto(origin + '/local-cli');
+    await localCliPage
+      .getByRole('heading', { name: 'Local CLI access' })
+      .waitFor();
+    await localCliPage.locator('#local-cli-install').waitFor({
+      state: 'visible',
+    });
+
+    // 2. Install the optional-permission onboarding extension -> reloads /local-cli without
+    //    opening /signin, and /local-cli automatically opens local-cli.html#enable (1-click handoff).
+    const workerPromise = context.waitForEvent('serviceworker');
+    const extensionPageOpened = context.waitForEvent('page');
+    await cdp.send('Extensions.loadUnpacked', {
+      path: path.resolve('dist/onboarding/extension'),
+    });
+    const extension = await workerPromise;
+    const extensionPage = await extensionPageOpened;
+    await extensionPage.waitForURL(
+      (url) =>
+        url.protocol === 'chrome-extension:' &&
+        url.pathname === '/local-cli.html' &&
+        url.hash === '#enable',
+    );
+    assert.equal(
+      context.pages().some((page) => page.url().startsWith(`${origin}/signin`)),
+      false,
+      'Installing with /local-cli open must not redirect to /signin',
+    );
+
+    // 3. Extension confirmation tab focuses Enable Local CLI; worker starts without connectNative.
+    await extensionPage.locator('#local-cli-controls').waitFor({
+      state: 'visible',
+    });
+    assert.equal(
+      await extensionPage.locator('#local-cli-badge').textContent(),
+      'Disabled',
+    );
+    assert.equal(
+      await extensionPage.evaluate(
+        () => document.activeElement?.id === 'local-cli-enable',
+      ),
+      true,
+      'Fallback page focuses Enable Local CLI on #enable',
+    );
+    const workerState = await extension.evaluate(() => ({
+      optional:
+        chrome.runtime
+          .getManifest()
+          .optional_permissions?.includes('nativeMessaging') === true,
+      connectNativeType: typeof chrome.runtime.connectNative,
+    }));
+    assert.deepEqual(workerState, {
+      optional: true,
+      connectNativeType: 'undefined',
+    });
+
+    // 4. Returning to /local-cli and reloading in the same tab session shows Disabled controls
+    //    without auto-opening a second confirmation tab, while clicking Enable manually still works.
+    const pagesBeforeReload = context.pages().length;
+    await localCliPage.bringToFront();
+    await localCliPage.locator('#local-cli-controls').waitFor({
+      state: 'visible',
+    });
+    assert.equal(
+      await localCliPage.locator('#local-cli-badge').textContent(),
+      'Disabled',
+    );
+    await localCliPage.reload();
+    await localCliPage.locator('#local-cli-controls').waitFor({
+      state: 'visible',
+    });
+    await delay(400);
+    assert.equal(
+      context.pages().length,
+      pagesBeforeReload,
+      'Reloading /local-cli must not auto-open a second confirmation tab',
+    );
+    await localCliPage
+      .getByRole('button', { name: 'Enable Local CLI', exact: true })
+      .click();
+    await delay(300);
+    assert.equal(
+      extensionPage.isClosed(),
+      false,
+      'Existing confirmation tab remains open after manual Enable click',
+    );
+
+    // 5. Reloading the extension (the recovery path used when connectNative is unbound after grant)
+    //    closes local-cli.html cleanly, restarts the worker without opening /signin, and leaves
+    //    /local-cli connected via auto-poll with no manual refresh.
+    const extensionPageClosed = extensionPage.waitForEvent('close');
+    const restartedWorkerPromise = context.waitForEvent('serviceworker');
+    await localCliPage.bringToFront();
+    await extension.evaluate(scheduleExtensionReload);
+    await extensionPageClosed;
+    const restartedWorker = await restartedWorkerPromise;
+    await delay(1_800);
+    assert.equal(
+      context.pages().some((page) => page.url().startsWith(`${origin}/signin`)),
+      false,
+      'Extension reload must not open /signin',
+    );
+    assert.equal(
+      await localCliPage.locator('#local-cli-controls').isVisible(),
+      true,
+      'Hosted /local-cli stays on controls across reload without flashing install',
+    );
+    assert.equal(
+      await localCliPage.locator('#local-cli-badge').textContent(),
+      'Disabled',
+    );
+    assert.equal(
+      await restartedWorker.evaluate(
+        () => chrome.runtime.getManifest().version.length > 0,
+      ),
+      true,
+    );
+  },
+);
