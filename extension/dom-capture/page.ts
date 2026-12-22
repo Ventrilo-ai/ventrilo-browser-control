@@ -5693,7 +5693,11 @@ export async function inspectDocument(
         );
       requireBatchLifetime(capture);
       const previous = capture.nodes.get(command.elementId)?.node;
-      if (previous === undefined || !ofNode(previous, 'isConnected'))
+      if (
+        previous === undefined ||
+        !ofNode(previous, 'isConnected') ||
+        ofNode(previous, 'ownerDocument') !== document
+      )
         throw new StaleSourceReferenceError(
           "The previous step's target left the page. The key was not sent.",
         );
@@ -5732,6 +5736,15 @@ export async function inspectDocument(
       throw new Error(
         'Native select menus require browser input that this key path does not support.',
       );
+    // Adoption into another document preserves isConnected. No later part
+    // of a key may follow the recipient there, even its release.
+    function requireKeyDocument(): void {
+      if (ofNode(recipient, 'ownerDocument') !== document)
+        throw new StaleSourceReferenceError(
+          'The key target changed documents. Remaining events were not sent.',
+        );
+    }
+    requireKeyDocument();
     requireOrdinaryInput(hit);
     requireOrdinaryInput(recipient);
     requireEnabled(recipient);
@@ -5789,6 +5802,7 @@ export async function inspectDocument(
       withFieldFocus(toFocus, () => {
         focusElement(toFocus);
       });
+      requireKeyDocument();
       if (
         !ofNode(recipient, 'isConnected') ||
         (isTextControl(recipient) && focusedElement() !== recipient) ||
@@ -5805,6 +5819,7 @@ export async function inspectDocument(
       requireOrdinaryInput(liveEditor);
     const ownsFocus = focusedElement() === recipient;
     function sendKey(event: KeyboardEvent): boolean {
+      requireKeyDocument();
       return withFieldFocus(recipient, () => dispatch(recipient, event));
     }
     let allowed = sendKey(new KeyboardEvent('keydown', init));
@@ -5819,6 +5834,7 @@ export async function inspectDocument(
         new KeyboardEvent('keypress', { ...init, charCode: 13 }),
       );
     resolveStyle();
+    requireKeyDocument();
     // A handler that moved focus or removed the control took the key over.
     if (
       allowed &&

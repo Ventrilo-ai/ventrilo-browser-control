@@ -499,6 +499,9 @@ class UnsupportedEditingSurfaceError extends Error {}
 class StaleSourceReferenceError extends Error {}
 
 class FakeSensitiveElement {
+  get ownerDocument(): object {
+    return sensitiveDocument;
+  }
   readonly #localName: string;
   readonly #attrs: Readonly<Record<string, string>>;
   #isContentEditable: boolean;
@@ -607,6 +610,12 @@ class FakeSensitiveElement {
   }
 }
 
+const sensitiveDocument = {
+  body: new FakeSensitiveElement('body'),
+  designMode: 'off',
+  execCommand: () => true,
+};
+
 function sensitiveComputedStyle(el: FakeSensitiveElement): {
   readonly getPropertyValue: (name: string) => string;
 } {
@@ -690,7 +699,6 @@ function createPressKeySecurityHarness(
   let focused: FakeSensitiveElement | null = null;
   const inputState = { invoked: false };
   const events: string[] = [];
-  const body = new FakeSensitiveElement('body');
 
   const attachDispatch = (node: FakeSensitiveElement): void => {
     const existing = node.onDispatch;
@@ -728,11 +736,7 @@ function createPressKeySecurityHarness(
     window: {
       dispatchEvent: () => true,
     },
-    document: {
-      body,
-      designMode: 'off',
-      execCommand: () => true,
-    },
+    document: sensitiveDocument,
     inputState,
     owned: () => undefined,
     requireBatchLifetime: () => undefined,

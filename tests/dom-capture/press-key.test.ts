@@ -29,6 +29,10 @@ class Page {
   readonly commands: string[] = [];
   readonly events: string[] = [];
   editing = true;
+  execCommand(command: string): boolean {
+    this.commands.push(command);
+    return this.editing;
+  }
 }
 
 class Node {
@@ -51,7 +55,9 @@ class Node {
   // Descendants, for contains().
   readonly inside = new Set<Node>();
   readonly page: Page;
+  ownerDocument: Page;
   constructor(page: Page) {
+    this.ownerDocument = page;
     this.page = page;
   }
   contains(other: Node): boolean {
@@ -193,13 +199,7 @@ function fixture(hit: Node, page: Page) {
         },
       },
       identify: (node: Node) => node.identity,
-      document: {
-        body: page.body,
-        execCommand: (command: string) => {
-          page.commands.push(command);
-          return page.editing;
-        },
-      },
+      document: page,
       inputState,
       owned: () => capture,
       requireBatchLifetime: () => undefined,
@@ -536,4 +536,19 @@ void it('follows focus a batch click moved only within the clicked control', () 
   page.focused = menuItem;
   press({ key: 'Escape', follow: true });
   assert.deepEqual(seen, [inner, wrapper, wrapper, wrapper]);
+});
+
+void it('stops a key when a handler adopts its recipient into another document', () => {
+  for (const changedAt of ['keydown', 'keypress']) {
+    const page = new Page();
+    const { field, form } = searchForm(page);
+    field.handler = (event) => {
+      if (event.type === changedAt) field.ownerDocument = new Page();
+    };
+    const { press, inputState } = fixture(field, page);
+    assert.throws(() => press({ key: 'Enter' }), /changed documents/);
+    assert.equal(inputState.invoked, true);
+    assert.equal(form.submits, 0);
+    assert.equal(page.events.at(-1), `${changedAt}:Enter:13`);
+  }
 });
