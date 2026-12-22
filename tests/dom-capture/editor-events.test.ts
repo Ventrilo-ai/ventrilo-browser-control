@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+import {
+  pressKeyInputSchema,
+  runStepsInputSchema,
+} from '../../src/browser-bridge/index.ts';
+import { compilePageFunctions, directMembers } from './page-functions.ts';
+
+const source = compilePageFunctions([
+  'editingProxy',
+  'editorTarget',
+  'editorEvent',
+]);
+class Editor {
+  isConnected = true;
+  isContentEditable = true;
+  role = 'textbox';
+  ownerDocument: object | null = null;
+  sensitive = false;
+}
+class Frame {
+  contentDocument: object | null = null;
+}
+class Other {
+  disabled = true;
+}
+class Transfer {
+  readonly contents = new Map<string, string>();
+  setData(type: string, text: string) {
+    this.contents.set(type, text);
+  }
+}
+class InputEventRecord {
+  readonly type: string;
+  readonly init: KeyboardEventInit & { clipboardData?: Transfer };
+  constructor(
+    type: string,
+    init: KeyboardEventInit & { clipboardData?: Transfer },
+  ) {
+    this.type = type;
+    this.init = init;
+  }
+}
+function fixture() {
+  const realm = {
+    HTMLElement: Editor,
+    KeyboardEvent: InputEventRecord,
+    ClipboardEvent: InputEventRecord,
+    DataTransfer: Transfer,
+  };
+  const hit = { isConnected: true };
+  const frame = new Frame();
+  const editor = new Editor();
+  const doc = {
+    URL: 'about:blank',
+    designMode: 'off',
+    defaultView: realm,
+    activeElement: editor,
+  };
+  frame.contentDocument = doc;
+  editor.ownerDocument = doc;
+  const events: InputEventRecord[] = [];
+  const binding = {
+    hitIdentity: 1,
+    hitFingerprint: 'same',
+    untilMs: Date.now() + 10_000,
+    x: 2,
+    y: 3,
+    focusIdentity: 2,
+    proxy: { editor: 3, canvas: 4 },
+  };
+  const state: { invoked: boolean; focus: object; masked: boolean } = {
+    invoked: false,
+    focus: frame,
+    masked: false,
+  };
+  const invoke: unknown = runInNewContext(
+    source +
+      '\n(key => editorEvent({captureId:"view",x:2,y:3,editorClick:binding}, hit, key))',
+    {
+      ...directMembers,
+      window: realm,
+      hit,
+      HTMLSelectElement: Other,
+      HTMLIFrameElement: Frame,
+      attributeOf: (node: Editor) => node.role,
+      binding,
+      editorCanvas: () => 4,
+      identify: (node: object) =>
+        node === hit ? 1 : node === frame ? 2 : node === editor ? 3 : 0,
+      activationState: () => 'same',
+      focusedElement: () => state.focus,
+      editableHost: () => null,
+      keyOwner: () => hit,
+      requireOrdinaryInput: (node: Editor) => {
+        if (node.sensitive) throw new Error('Sensitive');
+      },
+      requireEnabled: () => undefined,
+      hasSensitiveEditableDescendant: () => false,
+      isCssMaskedEditable: () => state.masked,
+      SensitiveFieldError: Error,
+      StaleSourceReferenceError: Error,
+      inputState: state,
+      consumeInputCapture: () => undefined,
+      resolveStyle: () => undefined,
+      dispatch: (target: object, event: InputEventRecord) => {
+        assert.equal(target, state.focus === frame ? editor : hit);
+        events.push(event);
+        return true;
+      },
+    },
+  );
+  if (typeof invoke !== 'function')
+    throw new Error('Missing editor event function');
+  const send = (key: object): void => {
+    Reflect.apply(invoke, undefined, [key]);
+  };
+  return { send, events, frame, editor, doc, state, binding, hit };
+}
+
+void it('limits shortcuts to one alphanumeric key and keeps batch defaults distinct', () => {
+  const point = { view: crypto.randomUUID(), x: 2, y: 3 };
+  for (const key of [
+    { shortcut: 'T' },
+    { shortcut: 'ab' },
+    { shortcut: 'a', paste: 'x' },
+    { paste: '' },
+    { paste: 'x', html: true },
+    'a',
+  ])
+    assert.equal(
+      pressKeyInputSchema.safeParse({ ...point, key }).success,
+      false,
+    );
+  assert.equal(
+    runStepsInputSchema.safeParse({
+      view: point.view,
+      steps: [
+        { action: 'click', x: 2, y: 3 },
+        { action: 'key', key: { shortcut: 't' } },
+      ],
+    }).success,
+    false,
+  );
+});
+
+void it('dispatches a canvas shortcut at the pictured owner without moving focus', () => {
+  const { send, events, state, hit } = fixture();
+  state.focus = hit;
+  send({ shortcut: 't' });
+  assert.deepEqual(
+    events.map((e) => [e.type, e.init.key, e.init.code]),
+    [
+      ['keydown', 't', 'KeyT'],
+      ['keyup', 't', 'KeyT'],
+    ],
+  );
+});
+
+void it('delivers a chord and a single uncancelled plain paste to the bound editing realm', () => {
+  const { send, events } = fixture();
+  send({ shortcut: 'b', meta: true, focused_editor: true });
+  send({ paste: 'a<b>c' });
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ['keydown', 'keyup', 'paste'],
+  );
+  assert.equal(events[0]?.init.metaKey, true);
+  assert.equal(events[0].init.code, 'KeyB');
+  assert.deepEqual(
+    events[2]?.init.clipboardData?.contents,
+    new Map([['text/plain', 'a<b>c']]),
+  );
+});
+
+void it('refuses stale and sensitive editor routes before dispatch', () => {
+  type Fixture = ReturnType<typeof fixture>;
+  const mutations: ((f: Fixture) => void)[] = [
+    (f) => {
+      f.state.focus = f.hit;
+    },
+    (f) => {
+      f.editor.isConnected = false;
+    },
+    (f) => {
+      f.frame.contentDocument = null;
+    },
+    (f) => {
+      f.doc.activeElement = new Editor();
+      f.doc.activeElement.ownerDocument = f.doc;
+    },
+    (f) => {
+      f.doc.URL = 'https://example.test/';
+    },
+    (f) => {
+      f.doc.designMode = 'on';
+    },
+    (f) => {
+      f.binding.untilMs = 0;
+    },
+    (f) => {
+      f.binding.hitFingerprint = 'changed';
+    },
+    (f) => {
+      f.binding.proxy.canvas = 5;
+    },
+    (f) => {
+      f.binding.y = 4;
+    },
+    (f) => {
+      f.editor.sensitive = true;
+    },
+    (f) => {
+      f.state.masked = true;
+    },
+    (f) => {
+      f.editor.isContentEditable = false;
+    },
+    (f) => {
+      f.editor.role = 'button';
+    },
+  ];
+  for (const mutate of mutations) {
+    const f = fixture();
+    mutate(f);
+    assert.throws(() => {
+      f.send({ paste: 'hello' });
+    }, /matching focused editor|Sensitive|manual entry/);
+    assert.equal(f.events.length, 0);
+    assert.equal(f.state.invoked, false);
+  }
+});

@@ -2554,10 +2554,24 @@ whose events still bubble to document handlers. A focusable recipient that does
 not own focus is focused first; if that changes the hit or the layers at the
 point, the key is not sent and the outcome is reported uncertain because focus
 has moved. Selects, frames and disabled or inert targets are refused before
-input. The supported keys are Bridge's `PAGE_KEYS`: Enter, Escape, Backspace,
+input. The string keys are Bridge's `PAGE_KEYS`: Enter, Escape, Backspace,
 Delete, the four arrows, Home, End, PageUp and PageDown, each sent as `keydown`,
 `keypress` for Enter only, and `keyup`, with the legacy `keyCode`/`which` pages
 still read.
+
+Standalone `press_key` also accepts an event object on an extension advertising
+`editor-events`. A lowercase letter or digit shortcut, optionally with
+modifiers, dispatches keydown and keyup on the pictured owner without taking
+focus or emulating a native default. A shortcut with `focused_editor: true` or a
+`{paste: text}` event requires the pictured editing host to own focus. For
+canvas editors a completed standalone click can also bind a same-origin
+about:blank frame's focused editable textbox. It must own focus before and after
+the click and at dispatch. The binding rechecks the original point, target
+state, identities, lifetime and sensitive-entry policy. Paste supplies one
+plain-text event in the editor's realm. It never accesses the system clipboard
+or retries an uncancelled event. Dispatch establishes no application effect.
+Check the returned page. Cached callers and batch keys keep their original
+string contract.
 
 Key events are untrusted, like click's, so Chrome performs no default action for
 them. After an uncancelled `keydown` whose recipient still owns focus, Capture

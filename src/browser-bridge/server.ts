@@ -169,6 +169,7 @@ import {
   openLinkWithoutTabCapability,
   navigateTabDetailsCapability,
   tabStatesCapability,
+  editorEventsCapability,
   semanticActionsCapability,
   pageStatusCapability,
   videoToolsCapability,
@@ -417,6 +418,7 @@ function parseCapabilityTags(raw: string | null): string[] {
       capability === openLinkWithoutTabCapability ||
       capability === navigateTabDetailsCapability ||
       capability === tabStatesCapability ||
+      capability === editorEventsCapability ||
       capability === semanticActionsCapability ||
       capability === pageStatusCapability ||
       capability === videoToolsCapability
@@ -3488,6 +3490,21 @@ export class AccountBridge {
       return withInvitation(
         this.#error(
           'The connected browser extension does not support video commands yet. Update and reload the extension.',
+          409,
+          'dispatch',
+          'unsupported-browser-capability',
+          'not-attempted',
+        ),
+      );
+
+    if (
+      request.type === 'press_key' &&
+      typeof request.key !== 'string' &&
+      !capabilities.has(editorEventsCapability)
+    )
+      return withInvitation(
+        this.#error(
+          'Page shortcuts and focused paste require an updated browser extension. Update and reload the extension.',
           409,
           'dispatch',
           'unsupported-browser-capability',
