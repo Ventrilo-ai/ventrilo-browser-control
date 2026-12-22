@@ -282,9 +282,9 @@ void it('permits the initial frame body to yield to a textbox but refuses editor
     },
   );
   if (typeof accepts !== 'function') throw new Error('Missing focus test');
-  function permits(prior: object | null): unknown {
+  const permits = (prior: object | null): unknown => {
     return Reflect.apply(accepts, undefined, [{ body }, prior, editor]);
-  }
+  };
   assert.equal(permits(body), true);
   assert.equal(permits(editor), true);
   assert.equal(permits(null), false);
