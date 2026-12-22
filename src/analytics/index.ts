@@ -50,7 +50,7 @@ export function usageClient(name: unknown): UsageClient {
   return agentHost(name) ?? 'other';
 }
 
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   return (
     host === 'localhost' ||
     host === '127.0.0.1' ||

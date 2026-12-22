@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, readdir, rm, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
@@ -26,7 +27,9 @@ import {
   captureFilePattern,
   ensureOwnerOnlyDir,
   localCliEnableUrl,
+  npxCommand,
   openExternalUrl,
+  quoteShellPath,
   resolveVentriloPaths,
   writeExclusiveOwnerFile,
 } from './paths.ts';
@@ -72,10 +75,14 @@ async function formatNotRunningError(
       cause === undefined ? undefined : { cause },
     );
   }
+  const homeFlag =
+    homeDir === resolveVentriloPaths().homeDir
+      ? ''
+      : ` --home ${quoteShellPath(homeDir)}`;
   return new Error(
     [
-      'Local Chrome Native Messaging host is not installed.',
-      '1. Install the host: npx @ventrilo-ai/browser-control init',
+      'Local CLI host missing or registered for another home.',
+      `1. Install the host: ${npxCommand} -y @ventrilo-ai/browser-control init${homeFlag}`,
       `2. Enable Local CLI in Chrome: ${localCliEnableUrl}`,
     ].join('\n'),
     cause === undefined ? undefined : { cause },
@@ -285,9 +292,25 @@ function exchangeOnSocket(
         finish({ kind: 'connect-unavailable', cause });
         return;
       }
+      if (!connected && (cause.code === 'EPERM' || cause.code === 'EACCES')) {
+        finish({
+          kind: 'error',
+          error: new Error(
+            `${cause.message}. Local bridge access was denied. Check whether the agent sandbox or OS blocks this connection. Chrome's status is unknown.`,
+            { cause },
+          ),
+        });
+        return;
+      }
       finish({ kind: 'error', error: cause });
     });
   });
+}
+
+/** A successful status reply came through the local bridge, even while paused. */
+export function formatNativeStatus(raw: unknown): Record<string, unknown> {
+  const status = z.looseObject({ extensionId: z.string().min(1) }).parse(raw);
+  return { ...status, localCliConnected: true };
 }
 
 /** Send a single mutually-authenticated action to the local Chrome Native Messaging host over IPC (no TCP port). */
@@ -314,18 +337,32 @@ export async function sendNativeAction(
         });
 
   let lastConnectCause: unknown;
-  for (const candidate of candidates) {
-    const endpointState = await verifyPosixSocketEndpoint(candidate);
-    if (endpointState === 'missing') continue;
-    const outcome = await exchangeOnSocket(candidate, nativeToken, action);
-    switch (outcome.kind) {
-      case 'ok':
-        return outcome.value;
-      case 'error':
-        throw outcome.error;
-      case 'connect-unavailable':
-        lastConnectCause = outcome.cause;
+  // Chrome can launch the host after the first CLI process starts. Only
+  // missing/refused sockets reach the next pass. Never repeat an exchange.
+  for (const waitMs of [0, 100, 200, 400, 500]) {
+    if (waitMs > 0) {
+      if (
+        !(await isNativeHostManifestInstalled({
+          homeDir: paths.homeDir,
+          manifestPathsOverride: options.manifestPathsOverride,
+        }))
+      )
         break;
+      await delay(waitMs);
+    }
+    for (const candidate of candidates) {
+      const endpointState = await verifyPosixSocketEndpoint(candidate);
+      if (endpointState === 'missing') continue;
+      const outcome = await exchangeOnSocket(candidate, nativeToken, action);
+      switch (outcome.kind) {
+        case 'ok':
+          return outcome.value;
+        case 'error':
+          throw outcome.error;
+        case 'connect-unavailable':
+          lastConnectCause = outcome.cause;
+          break;
+      }
     }
   }
   throw await formatNotRunningError(

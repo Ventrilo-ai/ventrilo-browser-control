@@ -10,18 +10,18 @@ $script:VentriloInteractive = $MyInvocation.InvocationName -eq ''
 & {
   $ErrorActionPreference = 'Stop'
 
-  $Version = if ($env:VENTRILO_VERSION) { $env:VENTRILO_VERSION } else { '1.0.5' }
+  $Version = if ($env:VENTRILO_VERSION) { $env:VENTRILO_VERSION } else { '0.1.0' }
   $Package = if ($env:VENTRILO_PACKAGE) { $env:VENTRILO_PACKAGE } else { '@ventrilo-ai/browser-control' }
 
   $semverPattern = '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?\z'
-  if ($Version -notcmatch $semverPattern) {
-    Write-Host 'Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 1.0.5).' -ForegroundColor Red
+  if ($Version -cnotmatch $semverPattern) {
+    Write-Host 'Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 0.1.0).' -ForegroundColor Red
     if (-not $script:VentriloInteractive) { exit 1 }
     return
   }
 
   $packagePattern = '\A(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*\z'
-  if ($Package.Length -gt 214 -or $Package.Contains('..') -or ($Package -notcmatch $packagePattern)) {
+  if ($Package.Length -gt 214 -or $Package.Contains('..') -or ($Package -cnotmatch $packagePattern)) {
     Write-Host 'Invalid VENTRILO_PACKAGE: expected a valid npm package name (e.g. @ventrilo-ai/browser-control).' -ForegroundColor Red
     if (-not $script:VentriloInteractive) { exit 1 }
     return
@@ -42,10 +42,8 @@ Then re-run this script or run:
     return
   }
 
-  $major = [int](& node.exe -p 'Number(process.versions.node.split(".")[0])')
-  $minor = [int](& node.exe -p 'Number(process.versions.node.split(".")[1])')
-  if ($major -lt 22 -or ($major -eq 22 -and $minor -lt 12)) {
-    $current = & node.exe -v
+  $current = & node.exe -p process.versions.node
+  if ([version]$current -lt [version]'22.12.0') {
     Write-Host @"
 Node.js >= 22.12.0 is required (found $current).
 Upgrade Node.js via WinGet or https://nodejs.org/:

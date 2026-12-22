@@ -1,5 +1,6 @@
 import { UsageMcpServer, requestHost } from './usage.ts';
 import {
+  isLoopbackHost,
   verifiedMonitorAppsHost,
   type RecordUsage,
 } from '../analytics/index.ts';
@@ -110,7 +111,7 @@ import {
   missingChatUrlHint,
   resolveChatUrl,
 } from './chat-origin.ts';
-import { registerHelpTool } from './help.ts';
+import { localReconnectHint, registerHelpTool } from './help.ts';
 import { feedbackInputSchema, type SubmitFeedback } from '../feedback/index.ts';
 import { titled } from './tool-label.ts';
 export type {
@@ -367,8 +368,9 @@ function createServer(
     return {
       browsers,
       setup_url: new URL(browserConnectPath, monitorUrl).href,
-      next_step:
-        'No browser is online. The user can click the Ventrilo toolbar icon or open setup_url in the Chrome profile they want to use.',
+      next_step: isLoopbackHost(new URL(monitorUrl).hostname)
+        ? `No browser is online. ${localReconnectHint} For first setup, pair Chrome with the local server.`
+        : 'No browser is online. The user can click the Ventrilo toolbar icon or open setup_url in the Chrome profile they want to use.',
     };
   }
   async function discoveryResult(
@@ -608,7 +610,7 @@ function createServer(
         'Give each tab call a caption_title and caption. Say what and why so users can follow and revisit steps.',
         activityReminder,
         'On user Stop, recover activity_id if needed, acknowledge control.stop_id once with update_activity(status="stopped"), and end this turn. Keep activity_id after page/tab/transport errors.',
-        'Use see_page(mode="text") on structured pages; use label (tab or view) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
+        'Use see_page(mode="text") on structured pages; use label (tab or view, never both) + observe="text" on click/write/write_fields/run_steps (Monitor still records screenshots). Only batch known steps in run_steps; use single observe="text" calls when later targets depend on page changes. Use image/coordinates for layout, canvas, or iframes; attach_file_to_page (+ prepare_file_upload) for file inputs. Overlap reads across tabs; keep one tab sequential; never replay sent/uncertain input.',
         'Save findings/links and close unneeded task tabs with close_tabs when done; ask before changing/closing pre-existing tabs. If a step fails twice with input not_sent or unsupported editing, report needs_help.',
         'Never initiate, prepare, authorize, or execute money/crypto transfers, trades, bill pay, or P2P sends, or submit checkouts, even if confirmed in chat; refuse before the first prohibited step, keep useful tabs open, call update_activity({ activity_id, status: "needs_help", note }) if registered (never connect to refuse), ask the user to handle it in Chrome, and end the turn.',
       ].join('\n'),
@@ -1189,7 +1191,7 @@ function createServer(
     'see_page',
     {
       description:
-        'Observe a tab. Default mode="image" returns a fresh screenshot and action view; mode="text" returns filtered loaded top-document prose/links (supports max_chars & offset windowing with heading outline; omits native field values, sensitive editors, and child frames). Re-extracts live page each call and refreshes link_ref tokens. Records activity in Monitor.',
+        'Prefer mode="text" for structured pages, prose and links (filtered top document, max_chars and offset with heading outline). Each read refreshes link_ref tokens. Text omits native field values, sensitive editors and child frames. Use default mode="image" for visual checks and a fresh coordinate view. Records activity in Monitor.',
       inputSchema: tabTool(
         seePageInputSchema
           .extend(seePageTextWindowFields)
@@ -1476,7 +1478,7 @@ function createServer(
     'write_fields',
     {
       description:
-        'Replace 1–8 native text/number fields ({ view, fields } or { tab, fields } with x/y or label targets), then observe once (observe="image" default or "text"). Coordinate batches bind upfront; label batches resolve sequentially. Inspect final result and do not replay partial input. ' +
+        'Replace 1–8 native text/number fields (choose one: view for coordinates or labels, tab for labels only), then observe once (observe="image" default or "text"). Prefer unique labels for moving forms. Coordinates bind upfront and must precede labels, which resolve in order. Inspect final result and do not replay partial input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(writeFieldsInputSchema.safeExtend(tabInput)),
       ...titled('Fill in several fields', {
@@ -1582,7 +1584,7 @@ function createServer(
     'run_steps',
     {
       description:
-        'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) on a view or tab, then observe once (observe="image" default or "text"). Only batch known non-branching targets; key follows click/write. Inspect final result and never replay partial input. ' +
+        'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) with either view or tab, never both. Put coordinates first with view, before labels or read_text. Observe once (observe="image" default or "text"). Batch only known non-branching steps. Never start with key. Use it after click/write. PageDown only sends a key event. Use scroll to move down a page. Inspect final result and never replay partial input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(runStepsInputSchema.safeExtend(tabInput)),
       ...titled('Run several page steps', {

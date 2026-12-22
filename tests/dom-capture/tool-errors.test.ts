@@ -196,6 +196,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     loading?: ReadonlySet<number>;
     onPageCommand?: (command: unknown) => void | Promise<void>;
     observations: number;
+    missingHelperProbes?: number;
     installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
     endMonitor?: (documentId: string) => void;
@@ -255,6 +256,10 @@ function captureFixture(t: TestContext, includeChild = false) {
     assert.ok(
       typeof command === 'object' && command !== null && 'type' in command,
     );
+    if (state.missingHelperProbes !== undefined) {
+      state.missingHelperProbes++;
+      return { type: 'page-helper-missing' };
+    }
     const parentTitle =
       documentId === 'destination' ? 'Destination' : 'Parent page';
     switch (command.type) {
@@ -674,6 +679,19 @@ async function advanceUntilSettled<T>(
   }
   return work;
 }
+
+void it('requests an extension reload if the installed page helper still mismatches', async (t) => {
+  const { state, seePage, renders } = captureFixture(t);
+  state.missingHelperProbes = 0;
+  await assert.rejects(
+    seePage({ tab, mode: 'text' }),
+    /Reload Ventrilo in chrome:\/\/extensions/u,
+  );
+  assert.equal(state.missingHelperProbes, 2);
+  assert.deepEqual(renders, []);
+  delete state.missingHelperProbes;
+  assert.equal((await seePage({ tab, mode: 'text' })).mode, 'text');
+});
 
 void it('reports a fixed capture error for failed and malformed scheduler replies', async (t) => {
   const { state, seePage, renders, warnings } = captureFixture(t);
@@ -1814,6 +1832,18 @@ void it('yields behind queued agent images without dispatching a stale monitor d
   assert.ok(Date.now() - started >= 4900);
   await advanceUntilSettled(t, Promise.all([images, monitor]));
   assert.equal(f.renders.length, 5);
+});
+
+void it('does not release a Monitor lease when both helper probes missed', async (t) => {
+  const f = monitorFixture(t);
+  f.state.missingHelperProbes = 0;
+  await advanceUntilSettled(
+    t,
+    assert.rejects(f.captureMonitorObservation(tab), /Reload Ventrilo/u),
+  );
+  assert.equal(f.state.missingHelperProbes, 2);
+  assert.deepEqual(f.monitorLeases, []);
+  assert.deepEqual(f.ended, []);
 });
 
 void it('skips cleanup if a missing helper never received the lease', async (t) => {

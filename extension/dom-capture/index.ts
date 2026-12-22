@@ -714,14 +714,17 @@ async function sourceCommand(
       throw new Error('The pictured document did not return one result.');
     return result.result;
   }
-  async function run(): Promise<PageResult> {
-    if (!cleanup) await requireDocumentAccess(tab, source.documentId);
-    let raw = await invokeInstalled();
-    if (
+  function missingHelper(raw: unknown): boolean {
+    return (
       typeof raw === 'object' &&
       raw !== null &&
       Reflect.get(raw, 'type') === 'page-helper-missing'
-    ) {
+    );
+  }
+  async function run(): Promise<PageResult> {
+    if (!cleanup) await requireDocumentAccess(tab, source.documentId);
+    let raw = await invokeInstalled();
+    if (missingHelper(raw)) {
       // A missing helper confirms the probe never ran the command.
       if (options?.monitorLease) options.monitorLease.dispatched = false;
       await inject(
@@ -736,6 +739,15 @@ async function sourceCommand(
         options?.untilMs,
       );
       raw = await invokeInstalled();
+      // An unpacked update can leave Chrome running an older service worker.
+      if (missingHelper(raw)) {
+        if (options?.monitorLease) options.monitorLease.dispatched = false;
+        throw failure(
+          'The Ventrilo page helper is unavailable. Reload Ventrilo in chrome://extensions (or turn it off and on), then refresh this tab.',
+          'content-refresh-required',
+          'not-attempted',
+        );
+      }
     }
     return parsePageResult(raw, (page) => pageTextSchema.parse(page));
   }
