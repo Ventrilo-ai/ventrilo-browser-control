@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { HistoryEntry, MonitorChat } from '../../src/monitor/index.ts';
+import {
+  formatUnsupportedSteeringMessage,
+  type HistoryEntry,
+  type MonitorChat,
+} from '../../src/monitor/index.ts';
+import type { MonitorStore } from '../../extension/agents/state.ts';
+import type { MonitorSurface } from '../../extension/agents/surface.ts';
 import {
   buildTeam,
   numberFamilyAgents,
@@ -14,19 +20,31 @@ async function loadGridModules() {
   return withMonitorTsxHooks(async () => {
     const { camGridDimensions, SecurityCamGrid } =
       await import('../../extension/agents/security-cam.tsx');
-    const { buildFeedItems, StreamChatPanel } =
-      await import('../../extension/agents/stream-chat.tsx');
+    const {
+      buildFeedItems,
+      SteerComposer,
+      steeringSupportFor,
+      StreamChatPanel,
+    } = await import('../../extension/agents/stream-chat.tsx');
     return {
       camGridDimensions,
       SecurityCamGrid,
       buildFeedItems,
+      SteerComposer,
+      steeringSupportFor,
       StreamChatPanel,
     };
   });
 }
 
-const { camGridDimensions, SecurityCamGrid, buildFeedItems, StreamChatPanel } =
-  await loadGridModules();
+const {
+  camGridDimensions,
+  SecurityCamGrid,
+  buildFeedItems,
+  SteerComposer,
+  steeringSupportFor,
+  StreamChatPanel,
+} = await loadGridModules();
 
 const now = new Date(2026, 10, 18, 12).getTime();
 
@@ -149,7 +167,7 @@ void it('merges chronological step messages across family agents with caption pr
   const items = buildFeedItems(numbered, frames);
   assert.deepEqual(
     items.map((item) => ({
-      entryId: item.entryId,
+      entryId: item.kind === 'step' ? item.entryId : null,
       author: item.author,
       colorSlot: item.colorSlot,
       isMain: item.isMain,
@@ -198,8 +216,16 @@ void it('merges chronological step messages across family agents with caption pr
   );
   const capped = buildFeedItems(numbered, manyFrames);
   assert.equal(capped.length, 120);
-  assert.equal(capped[0]?.entryId, 'f-010');
-  assert.equal(capped.at(-1)?.entryId, 'f-129');
+  const firstCapped = capped[0];
+  const lastCapped = capped.at(-1);
+  assert.equal(
+    firstCapped?.kind === 'step' ? firstCapped.entryId : null,
+    'f-010',
+  );
+  assert.equal(
+    lastCapped?.kind === 'step' ? lastCapped.entryId : null,
+    'f-129',
+  );
 });
 
 void it('renders read-only Security Cam tiles and Live Chat rows without steering controls', () => {
@@ -262,6 +288,137 @@ void it('renders read-only Security Cam tiles and Live Chat rows without steerin
   assert.match(chatHtml, /Agent 1/);
   assert.match(chatHtml, /Sorted hotels by rating/);
   assert.doesNotMatch(chatHtml, /stream-chat-composer/);
-  assert.doesNotMatch(chatHtml, /stream-chat-callout/);
+  assert.doesNotMatch(chatHtml, /data-kind="directive"/);
   assert.doesNotMatch(chatHtml, /data-state=/);
+});
+
+void it('enables Monitor chat composer for ChatGPT and subscribed clients, and disables with client-specific notice for unsupported clients', () => {
+  const surface: MonitorSurface = { kind: 'web' };
+  const store: Pick<MonitorStore, 'changeActivityControl'> = {
+    changeActivityControl: () => Promise.resolve(),
+  };
+
+  const chatgpt = numberFamilyAgents(
+    membersOf([
+      makeChat({
+        id: 'chatgpt-main',
+        agent: 'ChatGPT',
+        host: 'ChatGPT',
+      }),
+    ]),
+  );
+  assert.deepEqual(steeringSupportFor(chatgpt), {
+    supported: true,
+    subscribed: false,
+  });
+  const chatgptHtml = renderToStaticMarkup(
+    createElement(SteerComposer, {
+      numbered: chatgpt,
+      defaultTarget: { kind: 'agent', chatId: 'chatgpt-main' },
+      online: true,
+      surface,
+      store,
+      onBannerChange: () => undefined,
+      allowMentions: false,
+    }),
+  );
+  assert.match(chatgptHtml, /class="stream-chat-input"/);
+  assert.match(chatgptHtml, /placeholder="Message ChatGPT…"/);
+  assert.doesNotMatch(chatgptHtml, /stream-chat-card-unsupported/);
+  assert.doesNotMatch(chatgptHtml, /<input[^>]*disabled/);
+
+  const subscribedClaude = numberFamilyAgents(
+    membersOf([
+      makeChat({
+        id: 'claude-sub',
+        agent: 'Claude',
+        host: 'Claude',
+        mcpEventsSubscribed: true,
+      }),
+    ]),
+  );
+  assert.deepEqual(steeringSupportFor(subscribedClaude), {
+    supported: true,
+    subscribed: true,
+  });
+  const subscribedHtml = renderToStaticMarkup(
+    createElement(SteerComposer, {
+      numbered: subscribedClaude,
+      defaultTarget: { kind: 'agent', chatId: 'claude-sub' },
+      online: true,
+      surface,
+      store,
+      onBannerChange: () => undefined,
+      allowMentions: false,
+    }),
+  );
+  assert.match(subscribedHtml, /class="stream-chat-input"/);
+  assert.match(subscribedHtml, /placeholder="Message Claude…"/);
+  assert.doesNotMatch(subscribedHtml, /stream-chat-card-unsupported/);
+  assert.doesNotMatch(subscribedHtml, /<input[^>]*disabled/);
+
+  const unsupportedClients: readonly {
+    readonly host: MonitorChat['host'];
+    readonly agent: string | null;
+    readonly expectedClient: string;
+  }[] = [
+    {
+      host: 'Antigravity',
+      agent: 'Antigravity',
+      expectedClient: 'Antigravity',
+    },
+    { host: 'Claude', agent: 'Claude', expectedClient: 'Claude' },
+    {
+      host: 'Claude Code',
+      agent: 'Claude Code',
+      expectedClient: 'Claude Code',
+    },
+    { host: 'Codex', agent: 'Codex', expectedClient: 'Codex' },
+    { host: 'Gemini', agent: 'Gemini', expectedClient: 'Gemini' },
+    { host: null, agent: 'Custom', expectedClient: 'Custom' },
+    { host: null, agent: null, expectedClient: 'This AI app' },
+  ];
+
+  for (const client of unsupportedClients) {
+    const numbered = numberFamilyAgents(
+      membersOf([
+        makeChat({
+          id: `unsupported-${client.expectedClient.toLowerCase().replace(/\s+/gu, '-')}`,
+          agent: client.agent,
+          host: client.host,
+        }),
+      ]),
+    );
+    const expectedMessage = formatUnsupportedSteeringMessage(
+      client.expectedClient,
+    );
+    assert.deepEqual(steeringSupportFor(numbered), {
+      supported: false,
+      clientName: client.expectedClient,
+      message: expectedMessage,
+    });
+    const html = renderToStaticMarkup(
+      createElement(SteerComposer, {
+        numbered,
+        defaultTarget: {
+          kind: 'agent',
+          chatId: numbered[0]?.member.chat.id ?? '',
+        },
+        online: true,
+        surface,
+        store,
+        onBannerChange: () => undefined,
+        allowMentions: false,
+      }),
+    );
+    assert.match(html, /stream-chat-card-unsupported/);
+    assert.match(html, /data-disabled=""/);
+    assert.match(html, /data-unsupported=""/);
+    assert.match(
+      html,
+      /<p[^>]*class="stream-chat-input-unsupported"[^>]*aria-disabled="true"/,
+    );
+    assert.ok(html.includes(expectedMessage));
+    assert.doesNotMatch(html, /<input[^>]*class="stream-chat-input"/);
+  }
 });

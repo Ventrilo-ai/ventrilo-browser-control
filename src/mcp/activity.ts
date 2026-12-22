@@ -143,6 +143,12 @@ export function withActivity(
     options.mode === 'full'
       ? {
           ...(activityId === undefined ? {} : { activity_id: activityId }),
+          ...(binding.agent_index === undefined
+            ? {}
+            : { agent_index: binding.agent_index }),
+          ...(binding.agent_label === undefined
+            ? {}
+            : { agent_label: binding.agent_label }),
           ...(monitorUrl === undefined ? {} : { monitor_url: monitorUrl }),
           ...(binding.chat_link_note === undefined
             ? {}

@@ -16,9 +16,10 @@ import {
 import type { HistoryEntry } from '../../../src/monitor/index.ts';
 import { BackIcon, PauseIcon, PlayIcon } from '../icons.tsx';
 import { imageCacheGeneration } from '../images.ts';
+import { stepsOf } from '../player.ts';
 import type { MonitorSurface } from '../surface.ts';
 import type { Steps } from '../tape.tsx';
-import type { Member, TaskAgents } from '../team.ts';
+import { isMainAgent, type Member, type TaskAgents } from '../team.ts';
 import { renderTimelapseFrame } from './canvas.ts';
 import {
   DownloadSplitButton,
@@ -35,6 +36,7 @@ import {
   ratioSpecs,
   sampleTimelapseFrame,
   type TimelapseExportFormat,
+  type TimelapseLayoutMode,
   type TimelapseSettings,
 } from './model.ts';
 
@@ -110,6 +112,8 @@ export function TimelapseStudio({
   surface,
   visible,
   onClose,
+  initialMode,
+  viewedAgent,
 }: {
   readonly member: Member;
   readonly family: TaskAgents | null;
@@ -119,11 +123,43 @@ export function TimelapseStudio({
   readonly surface: MonitorSurface;
   readonly visible: boolean;
   readonly onClose: () => void;
+  readonly initialMode?: TimelapseLayoutMode | undefined;
+  readonly viewedAgent?: Member | undefined;
 }): ReactElement {
-  const agents = useMemo(
+  const hasMultiAgents = family !== null && family.agents.length > 1;
+  const [layoutMode, setLayoutMode] = useState<TimelapseLayoutMode>(
+    () => initialMode ?? (hasMultiAgents ? 'grid' : 'single'),
+  );
+  const effectiveMode: TimelapseLayoutMode = hasMultiAgents
+    ? layoutMode
+    : 'single';
+  const targetAgent = viewedAgent ?? member;
+  const allAgents = useMemo(
     () => buildTimelapseAgents(member, family?.agents ?? null),
     [member, family],
   );
+  const subAgentIds = useMemo(
+    () =>
+      (family?.agents ?? [])
+        .filter((agent) => !isMainAgent(agent))
+        .map((agent) => agent.chat.id),
+    [family],
+  );
+  const singleAgents = useMemo(() => {
+    const existing = allAgents.find(
+      (agent) => agent.id === targetAgent.chat.id,
+    );
+    return existing !== undefined
+      ? [existing]
+      : buildTimelapseAgents(targetAgent, null);
+  }, [allAgents, targetAgent]);
+  const modeAgents = effectiveMode === 'grid' ? allAgents : singleAgents;
+  const modeTaskTitle =
+    effectiveMode === 'single' ? targetAgent.chat.task : member.chat.task;
+  const modeMainAgentName =
+    effectiveMode === 'single' ? targetAgent.agent.name : member.agent.name;
+  const modeMainId =
+    effectiveMode === 'grid' ? member.chat.id : targetAgent.chat.id;
   // Freeze step membership once history settles so live agents do not shift
   // the user's trims mid-edit, while letting the live reel refresh metadata
   // (e.g. a running step finishing with final action/view data under its ID).
@@ -175,10 +211,23 @@ export function TimelapseStudio({
     return added;
   }, [snapshot, steps.frames]);
 
-  const timeline = useMemo(
+  const modeFrames = useMemo(
     () =>
-      buildTimelapseTimeline(activeFrames, agents, member.chat.id, settings),
-    [activeFrames, agents, member.chat.id, settings],
+      effectiveMode === 'grid' || !hasMultiAgents
+        ? activeFrames
+        : stepsOf(activeFrames, targetAgent.chat.id, subAgentIds),
+    [
+      effectiveMode,
+      hasMultiAgents,
+      activeFrames,
+      targetAgent.chat.id,
+      subAgentIds,
+    ],
+  );
+
+  const timeline = useMemo(
+    () => buildTimelapseTimeline(modeFrames, modeAgents, modeMainId, settings),
+    [modeFrames, modeAgents, modeMainId, settings],
   );
   const includedEntries = useMemo(
     () => timeline.includedSteps.map((step) => step.entry),
@@ -206,11 +255,24 @@ export function TimelapseStudio({
 
   const activeEntryId = sampledUi.displaySegment?.step.entry.id ?? null;
   const previousEntryId = sampledUi.previousStep?.entry.id ?? null;
+  const gridVisualOptions = useMemo(
+    () =>
+      effectiveMode === 'grid'
+        ? {
+            layoutMode: 'grid' as const,
+            timeline,
+            elapsedSec,
+            agents: allAgents,
+          }
+        : undefined,
+    [effectiveMode, timeline, elapsedSec, allAgents],
+  );
   const visualStore = useTimelapseVisuals(
-    activeFrames,
+    modeFrames,
     includedEntries,
     activeEntryId,
     previousEntryId,
+    gridVisualOptions,
   );
   const exportBusy = exportJob.kind !== 'idle';
   const canDownload = surface.downloadFile !== undefined;
@@ -223,6 +285,27 @@ export function TimelapseStudio({
   const unavailableCount = visualStore.unavailable.unavailableIds.length;
   const allIncludedUnavailable =
     includedEntries.length > 0 && unavailableCount >= includedEntries.length;
+  const [warmupTimedOut, setWarmupTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (effectiveMode !== 'grid' || visualStore.gridWarmupReady) {
+      setWarmupTimedOut(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setWarmupTimedOut(true);
+    }, 3_000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [effectiveMode, visualStore.gridWarmupReady]);
+
+  const waitingForGridWarmup =
+    effectiveMode === 'grid' &&
+    !visualStore.gridWarmupReady &&
+    !warmupTimedOut &&
+    !allIncludedUnavailable &&
+    includedEntries.length > 0;
 
   // Move focus into Studio on entry so keyboard users do not lose focus when
   // WatchView unmounts the invoking button.
@@ -320,6 +403,13 @@ export function TimelapseStudio({
     };
   }, [visible, exportBusy, onClose]);
 
+  function switchLayoutMode(next: TimelapseLayoutMode): void {
+    if (next === layoutMode) return;
+    elapsedRef.current = 0;
+    setElapsedSec(0);
+    setLayoutMode(next);
+  }
+
   function updateSettings(patch: Partial<TimelapseSettings>): void {
     onSettingsChange((prev) => ({ ...prev, ...patch }));
   }
@@ -389,15 +479,17 @@ export function TimelapseStudio({
         elapsedSec: atSec,
         timeline,
         settings,
-        taskTitle: member.chat.task,
-        mainAgentName: member.agent.name,
-        agentCount: agents.length,
+        taskTitle: modeTaskTitle,
+        mainAgentName: modeMainAgentName,
+        agentCount: modeAgents.length,
         visuals: visualStore.visuals,
+        layoutMode: effectiveMode,
+        agents: modeAgents,
       });
     }
 
-    if (!playing) {
-      drawFrame(pausedElapsedSec);
+    if (!playing || waitingForGridWarmup) {
+      drawFrame(waitingForGridWarmup ? elapsedRef.current : pausedElapsedSec);
       return undefined;
     }
 
@@ -434,13 +526,15 @@ export function TimelapseStudio({
   }, [
     visible,
     playing,
+    waitingForGridWarmup,
     pausedElapsedSec,
     timeline,
     settings,
     visualStore.visuals,
-    member.chat.task,
-    member.agent.name,
-    agents.length,
+    modeTaskTitle,
+    modeMainAgentName,
+    effectiveMode,
+    modeAgents,
   ]);
 
   function cancelExport(): void {
@@ -458,7 +552,7 @@ export function TimelapseStudio({
       activeJobRef.current !== null ||
       downloadFile === undefined ||
       waitingInitialHistory ||
-      activeFrames.length === 0 ||
+      modeFrames.length === 0 ||
       allIncludedUnavailable
     ) {
       return;
@@ -486,9 +580,11 @@ export function TimelapseStudio({
         format,
         timeline,
         settings,
-        taskTitle: member.chat.task,
-        mainAgentName: member.agent.name,
-        agentCount: agents.length,
+        taskTitle: modeTaskTitle,
+        mainAgentName: modeMainAgentName,
+        agentCount: modeAgents.length,
+        layoutMode: effectiveMode,
+        agents: modeAgents,
         resolveVisual: visualStore.resolveExportVisual,
         signal: job.controller.signal,
         onProgress: (progress) => {
@@ -528,8 +624,14 @@ export function TimelapseStudio({
   const exportDisabled =
     !canDownload ||
     waitingInitialHistory ||
-    activeFrames.length === 0 ||
+    modeFrames.length === 0 ||
     allIncludedUnavailable;
+
+  let loadNote: string | null = null;
+  if (waitingInitialHistory) loadNote = 'Loading step history…';
+  else if (waitingForGridWarmup) loadNote = 'Loading cameras…';
+  else if (effectiveMode === 'single' && visualStore.pendingActiveCount > 0)
+    loadNote = 'Loading screenshots…';
 
   return (
     <div className="tl-studio" role="region" aria-label="Share timelapse">
@@ -548,17 +650,13 @@ export function TimelapseStudio({
             ref={headingRef}
             tabIndex={-1}
             className="tl-header-title"
-            title={member.chat.task}
+            title={modeTaskTitle}
           >
-            {member.chat.task}
+            {modeTaskTitle}
           </h1>
-          {waitingInitialHistory || visualStore.pendingActiveCount > 0 ? (
-            <span className="tl-load-note">
-              {waitingInitialHistory
-                ? 'Loading step history…'
-                : 'Loading screenshots…'}
-            </span>
-          ) : null}
+          {loadNote === null ? null : (
+            <span className="tl-load-note">{loadNote}</span>
+          )}
           {newStepCount > 0 ? (
             <button
               type="button"
@@ -573,6 +671,36 @@ export function TimelapseStudio({
             </button>
           ) : null}
         </div>
+        {hasMultiAgents ? (
+          <div
+            className="tl-segmented"
+            role="group"
+            aria-label="Timelapse layout"
+          >
+            <button
+              type="button"
+              disabled={exportBusy}
+              aria-pressed={effectiveMode === 'grid'}
+              data-selected={effectiveMode === 'grid' ? '' : undefined}
+              onClick={() => {
+                switchLayoutMode('grid');
+              }}
+            >
+              Grid ({String(allAgents.length)})
+            </button>
+            <button
+              type="button"
+              disabled={exportBusy}
+              aria-pressed={effectiveMode === 'single'}
+              data-selected={effectiveMode === 'single' ? '' : undefined}
+              onClick={() => {
+                switchLayoutMode('single');
+              }}
+            >
+              Single
+            </button>
+          </div>
+        ) : null}
       </header>
 
       {!canDownload ? (
@@ -763,7 +891,7 @@ export function TimelapseStudio({
             settings={settings}
             activeKey={sampledUi.segment?.key ?? null}
             thumbnails={visualStore.thumbnails}
-            hasMulti={agents.length > 1}
+            hasMulti={effectiveMode === 'grid' && modeAgents.length > 1}
             onSeekSec={seekTo}
             onToggleSkip={toggleSkipStep}
             onRestoreAll={() => {

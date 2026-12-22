@@ -8,6 +8,7 @@ import {
   activityNoteSchema,
   activityReportSchema,
   activityStatusSchema,
+  activityDirectiveReplySchema,
   activityKey,
   type AgentHost,
   browserConnectPath,
@@ -17,6 +18,13 @@ import {
   agentIdentitySchema,
   stepCaptionSchema,
 } from '../monitor/index.ts';
+import {
+  isMcpDiscoveryBody,
+  registerMcpEvents,
+  withEventsCapabilityResponse,
+  type McpEventsBackend,
+} from './events.ts';
+export type { McpEventsBackend } from './events.ts';
 import {
   allowsMonitorAppRequest,
   monitorLink,
@@ -341,6 +349,8 @@ function createServer(
   fallbackHost: AgentHost | null = null,
   attachmentAllowedHosts: readonly string[] = [],
   browserSetupUrl?: string,
+  eventsBackend?: McpEventsBackend,
+  ownerApp?: string,
 ): McpServer {
   function browserCatalog({
     browsers,
@@ -839,7 +849,7 @@ function createServer(
     'update_activity',
     {
       description:
-        'Report a change to the task, its status, or its originating chat_url. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop. End this turn after reporting any of those outcomes. On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
+        'Report a change to the task, its status, or its originating chat_url, or acknowledge a ventrilo.monitor.directive MCP Event. Use needs_help when the user must act, done when the task is complete, or stopped to acknowledge the user’s Stop, then end this turn. When acknowledging a ventrilo.monitor.directive event, confirm its directive_id with a short first-person directive_reply (for example, "Changing directions to …"). On a later request in the same chat, admitted work marks the same activity working. Routine browser steps require no update.',
       inputSchema: z
         .strictObject({
           activity_id: activityIdSchema,
@@ -852,6 +862,17 @@ function createServer(
             .describe(
               'With stopped, copy control.stop_id exactly from the activity snapshot.',
             ),
+          directive_id: z
+            .uuid()
+            .optional()
+            .describe(
+              'Acknowledge a ventrilo.monitor.directive MCP Event by copying its directive_id.',
+            ),
+          directive_reply: activityDirectiveReplySchema
+            .optional()
+            .describe(
+              'With directive_id, a short first-person confirmation of the new direction you are taking, such as "Changing directions to …" (shown with a green check on Monitor).',
+            ),
           note: activityNoteSchema
             .optional()
             .describe(
@@ -859,23 +880,43 @@ function createServer(
             ),
         })
         .refine(
-          ({ task, status, chat_url }) =>
+          ({ task, status, chat_url, directive_id }) =>
             task !== undefined ||
             status !== undefined ||
-            chat_url !== undefined,
-          { error: 'Supply a changed task, status, or chat_url.' },
+            chat_url !== undefined ||
+            directive_id !== undefined,
+          {
+            error: 'Supply a changed task, status, chat_url, or directive_id.',
+          },
         )
         .refine(
-          ({ status, stop_id, task, chat_url }) =>
+          ({
+            status,
+            stop_id,
+            task,
+            chat_url,
+            directive_id,
+            directive_reply,
+          }) =>
             status === 'stopped'
               ? stop_id !== undefined &&
                 task === undefined &&
-                chat_url === undefined
+                chat_url === undefined &&
+                directive_id === undefined &&
+                directive_reply === undefined
               : stop_id === undefined,
           {
             error:
               'A Stop acknowledgment requires stop_id and cannot edit the task or chat_url.',
             path: ['stop_id'],
+          },
+        )
+        .refine(
+          ({ directive_id, directive_reply }) =>
+            directive_reply === undefined || directive_id !== undefined,
+          {
+            error: 'directive_reply requires directive_id.',
+            path: ['directive_reply'],
           },
         )
         .refine(
@@ -938,7 +979,8 @@ function createServer(
       if (
         args.task === undefined &&
         report === undefined &&
-        chatLink.url === null
+        chatLink.url === null &&
+        args.directive_id === undefined
       )
         return withActivity(
           { content: [] },
@@ -956,6 +998,12 @@ function createServer(
           ...(report === undefined ? {} : { report }),
           ...(chatLink.url === null ? {} : { chat_url: chatLink.url }),
           ...(args.stop_id === undefined ? {} : { stop_id: args.stop_id }),
+          ...(args.directive_id === undefined
+            ? {}
+            : { directive_id: args.directive_id }),
+          ...(args.directive_reply === undefined
+            ? {}
+            : { directive_reply: args.directive_reply }),
         });
       } catch (cause) {
         const error = new Error(
@@ -1723,6 +1771,11 @@ function createServer(
         }),
     );
   }
+  if (eventsBackend !== undefined)
+    registerMcpEvents(server, account, eventsBackend, {
+      ownOrigin: new URL(monitorUrl).origin,
+      ownerApp,
+    });
   return server;
 }
 
@@ -1731,6 +1784,10 @@ export interface McpRequestOptions {
   readonly appDomain?: string | null;
   /** Optional comma-separated attachment CDN host allowlist override. */
   readonly attachmentAllowedHosts?: unknown;
+  /** Optional MCP Events (io.modelcontextprotocol/events) backend. */
+  readonly events?: McpEventsBackend;
+  /** Authenticated OAuth app connection key isolating events per connected app. */
+  readonly ownerApp?: string | undefined;
 }
 
 async function readMcpRequestBody(
@@ -1810,11 +1867,11 @@ export async function handleMcpRequest(
       ? null
       : verifiedMonitorAppsHost(fallbackHost, options?.appDomain);
   const peekedBody =
-    verifiedAppsHost === null
+    verifiedAppsHost === null && options?.events === undefined
       ? ({ ok: false } as const)
       : await readMcpRequestBody(request);
   const route = new URL(request.url).pathname === '/mcp/' ? '/mcp/' : '/mcp';
-  return createMcpHandler(
+  const response = await createMcpHandler(
     (ctx) => {
       const activeMonitor =
         verifiedAppsHost !== null &&
@@ -1839,6 +1896,8 @@ export async function handleMcpRequest(
         fallbackHost,
         attachmentAllowedHosts,
         monitor?.browserSetupUrl,
+        options?.events,
+        options?.ownerApp,
       );
     },
     {
@@ -1852,4 +1911,12 @@ export async function handleMcpRequest(
     request,
     peekedBody.ok ? { parsedBody: peekedBody.value } : undefined,
   );
+  if (
+    options?.events !== undefined &&
+    peekedBody.ok &&
+    isMcpDiscoveryBody(peekedBody.value)
+  ) {
+    return await withEventsCapabilityResponse(response);
+  }
+  return response;
 }
