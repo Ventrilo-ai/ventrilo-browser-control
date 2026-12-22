@@ -146,12 +146,12 @@ function fixture(
     isTopLayer: () => options.surface === 'modal' && changed,
     resetMeasurements: () => undefined,
     isComposedAncestor: () => options.surface !== 'reparented',
-    visibleReferenceRects: (node: object) =>
-      node === source
-        ? [handleBox]
-        : node === edge
-          ? [{ ...edgeBox, x: options.edge === 'moved' ? 13.9 : 14 }]
-          : [rect],
+    visibleReferenceRects: (node: object) => {
+      if (node === source) return [handleBox];
+      if (node === edge)
+        return [{ ...edgeBox, x: options.edge === 'moved' ? 13.9 : 14 }];
+      return [rect];
+    },
     inputState: state,
     consumeInputCapture: () => undefined,
     requireEnabled: () => undefined,
