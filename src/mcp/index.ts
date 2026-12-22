@@ -1515,7 +1515,7 @@ function createServer(
     'press_key',
     {
       description:
-        'Send one key (Enter, Escape, Backspace, Delete, Arrow*, Home, End, PageUp/Down) to the pictured control and observe (observe="image" default or "text"). Performs Enter/Backspace/Delete natively; other keys dispatch untrusted events only. For app shortcuts on a pictured canvas use key={shortcut:"t"} or {shortcut:"b",meta:true} (a-z, 0-9, optional ctrl/alt/shift/meta). For a custom editor click its visible text first, then use the same point with focused_editor:true on a shortcut, or key={paste:"text"} to send plain text at its selection. Events only. Verify the effect before more input. Use write to replace ordinary fields. ' +
+        'Send one key (Enter, Escape, Backspace, Delete, Arrow*, Home, End, PageUp/Down) to the pictured control and observe (observe="image" default or "text"). Performs Enter/Backspace/Delete natively; other keys dispatch untrusted events only. Before creating a separate canvas object, clear any active text or object selection by clicking empty space and verify deselection. Send the shortcut at a blank point with view, x, y. Use key={shortcut:"t"} or {shortcut:"b",meta:true} (a-z, 0-9, optional ctrl/alt/shift/meta). For a custom editor click its visible text first, then use the same point with focused_editor:true on a shortcut, or key={paste:"text"} to send plain text at its selection. Events only. Verify selection or formatting visually. If a shortcut has no effect, use the visible editor controls. Use write to replace ordinary fields. ' +
         financialTransactionGuard,
       inputSchema: tabTool(pressKeyInputSchema.extend(tabInput)),
       ...titled('Press a key', {
