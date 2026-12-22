@@ -3432,10 +3432,12 @@ export async function inspectDocument(
     let eventsMs = 0;
     const hit = pointReference(command).node;
     const initialFocus = focusedElement();
-    const priorProxy =
+    const priorFrame =
       initialFocus instanceof HTMLIFrameElement && command.popupEvents !== null
-        ? editingProxy(initialFocus)
+        ? initialFocus.contentDocument
         : null;
+    const priorActive =
+      priorFrame === null ? null : ofDocument(priorFrame, 'activeElement');
     let transition: ClickTransition | null =
       command.popupEvents !== null && writeHost(hit) === null
         ? {
@@ -3609,18 +3611,24 @@ export async function inspectDocument(
     // specific pair without retaining nodes or looking for hidden inputs.
     if (
       transition !== null &&
-      priorProxy !== null &&
+      priorFrame !== null &&
       initialFocus instanceof HTMLIFrameElement &&
       focusedElement() === initialFocus &&
-      editingProxy(initialFocus)?.editor === priorProxy.editor
+      initialFocus.contentDocument === priorFrame
     ) {
-      resolveStyle();
-      const canvas = editorCanvas(hit, x, y);
-      if (canvas !== undefined)
-        transition = {
-          ...transition,
-          proxy: { canvas, editor: identify(priorProxy.editor) },
-        };
+      const proxy = editingProxy(initialFocus);
+      if (
+        proxy !== null &&
+        acceptsEditorFocus(priorFrame, priorActive, proxy.editor)
+      ) {
+        resolveStyle();
+        const canvas = editorCanvas(hit, x, y);
+        if (canvas !== undefined)
+          transition = {
+            ...transition,
+            proxy: { canvas, editor: identify(proxy.editor) },
+          };
+      }
     }
     return {
       type: 'clicked',
@@ -5605,6 +5613,21 @@ export async function inspectDocument(
 
   // Only the already focused, accessible initial blank document can act
   // as a proxy. A navigated frame must use normal pictured frame routing.
+  function acceptsEditorFocus(
+    doc: Document,
+    previous: Element | null,
+    editor: Element,
+  ): boolean {
+    // A frame that owns focus may still have its body as the default active
+    // element until a canvas click places a caret. Never follow a replacement.
+    return (
+      previous === editor ||
+      (previous !== null &&
+        previous === ofDocument(doc, 'body') &&
+        !matchesSelector(previous, '[contenteditable],[role="textbox"]'))
+    );
+  }
+
   function editingProxy(frame: HTMLIFrameElement) {
     const doc = frame.contentDocument;
     if (
@@ -5647,6 +5670,14 @@ export async function inspectDocument(
     );
     const [canvas] = canvases;
     if (canvas === undefined || canvases.length !== 1) return undefined;
+    const container = ofNode(canvas.node, 'parentElement');
+    if (
+      container === null ||
+      container === ofDocument(document, 'body') ||
+      container === ofDocument(document, 'documentElement') ||
+      !Node.prototype.contains.call(container, hit)
+    )
+      return undefined;
     return identify(canvas.node);
   }
 

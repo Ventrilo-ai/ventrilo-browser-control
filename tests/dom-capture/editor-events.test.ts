@@ -236,8 +236,9 @@ void it('refuses stale and sensitive editor routes before dispatch', () => {
 });
 
 void it('requires one visible canvas beneath a non-control click for frame routing', () => {
+  const container = { contains: () => true };
   class Canvas {
-    visible = true;
+    parentElement = container;
   }
   const layers: { node: Canvas }[] = [];
   const hit = { control: false };
@@ -246,6 +247,9 @@ void it('requires one visible canvas beneath a non-control click for frame routi
     {
       hit,
       HTMLCanvasElement: Canvas,
+      ...directMembers,
+      document: {},
+      Node: { prototype: container },
       withinBudget: () => undefined,
       parentOf: () => null,
       identify: () => 5,
@@ -260,6 +264,31 @@ void it('requires one visible canvas beneath a non-control click for frame routi
   hit.control = true;
   assert.equal(Reflect.apply(canvas, undefined, []), undefined);
   hit.control = false;
+  container.contains = () => false;
+  assert.equal(Reflect.apply(canvas, undefined, []), undefined);
+  container.contains = () => true;
   layers.push({ node: new Canvas() });
   assert.equal(Reflect.apply(canvas, undefined, []), undefined);
+});
+
+void it('permits the initial frame body to yield to a textbox but refuses editor replacement', () => {
+  const body = { editable: false };
+  const editor = { editable: true };
+  const accepts: unknown = runInNewContext(
+    compilePageFunctions(['acceptsEditorFocus']) + ';acceptsEditorFocus',
+    {
+      ...directMembers,
+      matchesSelector: (target: { editable: boolean }) => target.editable,
+    },
+  );
+  if (typeof accepts !== 'function') throw new Error('Missing focus test');
+  function permits(prior: object | null): unknown {
+    return Reflect.apply(accepts, undefined, [{ body }, prior, editor]);
+  }
+  assert.equal(permits(body), true);
+  assert.equal(permits(editor), true);
+  assert.equal(permits(null), false);
+  assert.equal(permits({ editable: true }), false);
+  body.editable = true;
+  assert.equal(permits(body), false);
 });
