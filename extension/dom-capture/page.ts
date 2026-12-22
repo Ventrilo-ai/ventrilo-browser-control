@@ -5843,7 +5843,7 @@ export async function inspectDocument(
       focusedElement() === recipient
     )
       withFieldFocus(recipient, () => {
-        keyDefault(recipient, command.key);
+        keyDefault(recipient, init.key);
       });
     if (ofNode(recipient, 'isConnected'))
       sendKey(new KeyboardEvent('keyup', init));
