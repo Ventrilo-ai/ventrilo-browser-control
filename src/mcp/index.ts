@@ -1298,7 +1298,7 @@ function createServer(
     'drag',
     {
       description:
-        'Drag a pictured object or resize handle from (x,y) to (to_x,to_y) in the current image view. Keep the straight path inside the top page, clear of frames. Sends page pointer/mouse events without a click. Inspect the returned image for movement or snapping. Native drag-and-drop and trusted input are unsupported. Never replay uncertain input. ' +
+        'Drag a pictured object or resize handle from (x,y) to (to_x,to_y) in the current image view. Exit text editing first. To move an object, prefer its move handle when visible. Dragging through editable text can enter edit mode. Keep the straight path inside the top page, clear of frames. Sends page pointer/mouse events without a click. Inspect the returned image for movement or snapping. Native drag-and-drop and trusted input are unsupported. Never replay uncertain input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(dragInputSchema.extend(tabInput)),
       ...titled('Drag on a page', {
