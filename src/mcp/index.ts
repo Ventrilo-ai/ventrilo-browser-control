@@ -1409,7 +1409,7 @@ function createServer(
     'write',
     {
       description:
-        'Replace an editable field (native text/number or contenteditable, including shadow DOM) by coordinates ({ view, x, y }) or unique label/placeholder ({ tab|view, label }) and observe (observe="image" default or "text"). For a field that reformats on focus, click first and write from the new view. Never uses system clipboard. Inspect for acceptance and do not replay uncertain input. ' +
+        'Replace text in a native text/number field or contenteditable, including shadow DOM. Coordinates require {view,x,y}. For a unique label/placeholder use {tab,label} or {view,label}. If focus reformats the value, click separately first. Use the returned view to write, or run_steps with write then Enter if needed. Choose observe="image" (default) or "text". Never uses the system clipboard. Verify acceptance and never replay uncertain input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(writeInputSchema.safeExtend(tabInput)),
       ...titled('Fill in a field', {
@@ -1534,7 +1534,7 @@ function createServer(
     'run_steps',
     {
       description:
-        'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) on a view or tab, then observe once (observe="image" default or "text"). Use view for x/y steps (bound upfront, before any label or read_text) or tab for labels. Key follows click/write/key. Use standalone write for rich text. If activation changes a field, click separately, then use the new view for write + key (e.g. Enter). Verify acceptance and never replay partial input. ' +
+        'Run 1–8 steps ({action:"click"|"write"|"key"|"read_text"}). Pass view or tab. Only view accepts coordinates, bound upfront before labels or read_text. If focus reformats a field, click it in a separate call. On the returned view, batch write → Enter (if needed) → click next field. Write that field on the next view. Key follows click/write/key. Use standalone write for rich text. Observe once (observe="image" default or "text"). Verify acceptance and never replay partial input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(runStepsInputSchema.safeExtend(tabInput)),
       ...titled('Run several page steps', {
