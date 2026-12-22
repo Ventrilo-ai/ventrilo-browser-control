@@ -48,6 +48,7 @@ async function runStubbedPair(
 void describe('CLI pairing response validation', () => {
   const validCode = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v';
   const expiresAt = Date.now() + 60_000;
+  const browserUrl = `${localOrigin}/signin?pair=1#code=${validCode}`;
 
   void it('refuses to send the access key when /signin/verify-server fails or is unsupported', async () => {
     let pairCalls = 0;
@@ -99,7 +100,7 @@ void describe('CLI pairing response validation', () => {
     assert.equal(pairCalls, 0);
   });
 
-  void it('accepts exact localOrigin /signin URLs with matching ?code= or #code=', async () => {
+  void it('marks validated pairing links and keeps the code in the browser fragment', async () => {
     const queryUrl = `${localOrigin}/signin?code=${validCode}`;
     const queryResult = await runStubbedPair({
       code: validCode,
@@ -107,7 +108,7 @@ void describe('CLI pairing response validation', () => {
       url: queryUrl,
     });
     assert.deepEqual(queryResult, {
-      url: queryUrl,
+      url: browserUrl,
       expiresAt,
       opened: false,
     });
@@ -119,7 +120,7 @@ void describe('CLI pairing response validation', () => {
       url: hashUrl,
     });
     assert.deepEqual(hashResult, {
-      url: hashUrl,
+      url: browserUrl,
       expiresAt,
       opened: false,
     });
@@ -135,7 +136,7 @@ void describe('CLI pairing response validation', () => {
       delivery: 'fragment',
     });
     assert.deepEqual(result, {
-      url: hashUrl,
+      url: browserUrl,
       expiresAt,
       opened: false,
     });

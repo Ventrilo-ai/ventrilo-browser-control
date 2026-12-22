@@ -19,6 +19,7 @@ import {
   nativeHostName,
   resolveNativeSocketCandidates,
   uninstallNativeHostManifests,
+  windowsChromeHostRegistered,
 } from '../../cli/native-messaging.ts';
 import {
   dataDirOwnershipMarker,
@@ -456,6 +457,18 @@ void describe('CLI platform hardening: Windows opener, safe remove, manifest sco
         }
         return Promise.resolve({ stdout: '', stderr: '' });
       };
+      const manifest = `C:\\Users\\Alice\\HOME-A\\native-host\\${nativeHostName}.json`;
+      assert.equal(
+        await windowsChromeHostRegistered(manifest, winRunner),
+        true,
+      );
+      assert.equal(
+        await windowsChromeHostRegistered(
+          manifest.replace('HOME-A', 'other-home'),
+          winRunner,
+        ),
+        false,
+      );
       const winRemoved = await uninstallNativeHostManifests({
         homeDir: 'C:\\Users\\Alice\\home-a',
         platform: 'win32',

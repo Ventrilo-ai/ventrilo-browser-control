@@ -542,13 +542,25 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
         ),
       );
 
-      // 2. Manifest installed for THIS homeDir, host not running -> direct enable URL.
-      await writeFile(
-        manifestFile,
-        `${JSON.stringify({ path: join(homeDir, 'native-host', 'run.sh') })}\n`,
-        'utf8',
+      // A manifest alone is not useful if the launcher has gone missing.
+      const launcher = join(
+        homeDir,
+        'native-host',
+        process.platform === 'win32' ? 'run.cmd' : 'run.sh',
       );
+      await writeFile(manifestFile, JSON.stringify({ path: launcher }), 'utf8');
       await ensureNativeToken(homeDir);
+      await assert.rejects(
+        sendNativeAction(
+          { type: 'tabs' },
+          { homeDir, manifestPathsOverride: [manifestFile] },
+        ),
+        /init --home '.*ventrilo-cli-errors-.*home'/u,
+      );
+
+      // 2. Manifest and launcher installed for this home -> direct enable URL.
+      await mkdir(join(homeDir, 'native-host'), { recursive: true });
+      await writeFile(launcher, '');
       await assert.rejects(
         sendNativeAction(
           { type: 'tabs' },
@@ -585,6 +597,11 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
           /non-owner permissions/u,
         );
       }
+      await writeFile(resolveVentriloPaths(homeDir).nativeTokenPath, 'invalid');
+      await assert.rejects(
+        ensureNativeToken(homeDir),
+        /move this file aside.*same home/u,
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -68,23 +68,28 @@ function parseSteps(
   return parsed.data.steps;
 }
 
-function printHelp(): void {
-  console.log(`Ventrilo Browser Control CLI
-
-Usage:
-  ventrilo-browser-control <command> [options]
-
+function printHelp(command?: string): void {
+  const header =
+    'Ventrilo Browser Control CLI\nUsage: ventrilo-browser-control';
+  if (command === 'init') {
+    console.log(`${header} init [--no-open] [--home <dir>]
+Install the Chrome Web Store extension and Enable Local CLI in one profile at ${localCliEnableUrl}.
+Use --no-open to choose the profile yourself. Verify with tabs.`);
+    return;
+  }
+  console.log(`${header} <command> [options]`);
+  if (!command) {
+    console.log(`
 Choose one route:
-  Direct CLI: run init, install the Chrome Web Store extension, then enable Local CLI
-  in one profile at ${localCliEnableUrl}. Verify with tabs.
-  Local MCP: setup for OAuth, live Monitor and Replay. Follow its printed steps.
-  The status and tabs commands below check only the direct CLI.
-
-Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP ports):
-  init                                    Register Chrome Native Messaging host for the CWS / local extension
-  status                                  Show local Chrome Native Messaging bridge status
+  init    Direct CLI. Enable Local CLI in one Chrome profile, then check tabs.
+  setup   Local MCP with Monitor and Replay. Follow the printed steps.`);
+  }
+  if (!command || isDirectCommand(command)) {
+    console.log(`
+Direct CLI:
+  status                                  Check the Local CLI bridge
   tabs                                    List open Chrome tabs as JSON
-  see <tab> [--mode image|text] [--out f] Capture a tab (default: image -> PNG file + view ID; or text)
+  see <tab> [--mode image|text] [--out f] Read text or save a PNG and view ID (default)
   click <view> <x> <y> [--out f]          Click pictured coordinates in a view
   write <view> <x> <y> <text> [--out f]   Replace an editable field in a view
   scroll <view> <x> <y> <dir> [--out f]   Scroll up|down|left|right at coordinates
@@ -93,11 +98,10 @@ Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP por
   close <tab...>                          Close one or more tab IDs
   press-key <view> <x> <y> <key>          Press Enter|Escape|Backspace|Delete|Arrow* at coordinates
   run-steps <view> <steps-json>           Run 1-8 known click/write/key/read_text steps
-
-Working with a page:
-  Match a familiar tab first. Use see <tab> --mode text for reading (field values omitted).
-  For actions run see <tab>, inspect image_path and use the latest view ID.
-  In run-steps, unique labels resolve in order on visible top-page controls.
+  Match a familiar tab first. For reading use see <tab> --mode text (field values omitted).
+  For actions use see <tab>, inspect image_path and use the latest view ID.`);
+    if (command === 'run-steps') {
+      console.log(`  In run-steps, unique labels resolve in order on visible top-page controls.
   Batch writes need native fields. Stop before navigation or waiting for a new control.
     ventrilo-browser-control ${batchExample}
   For ambiguous or missing labels, use pictured x/y. Put coordinates before labels or read_text.
@@ -106,26 +110,33 @@ Working with a page:
   If stopped, inspect page.image_path. Verify sent or unknown input before continuing.
   A not_sent step did not send input.
   Resume only unfinished work with page.view.
-  If the view is missing or stale, run see <tab> again. Verify the final result on the page.
-
-Local Loopback Server & MCP Commands (Miniflare 5 on http://127.0.0.1:47821):
-  setup       Extract the local Chrome extension, generate ~/.ventrilo/access-key, and print pinned MCP configs
-  start       Start the local Ventrilo server on http://127.0.0.1:47821
-  pair        Mint a 60-second one-time pairing link and open it in Chrome
-  mcp-stdio   Bridge stdio MCP clients to http://127.0.0.1:47821/mcp via OAuth 2.1
-  verify      Verify a Chrome Web Store CRX3 against an expected build ZIP
-  remove      Remove ~/.ventrilo local data, access key, Native Messaging manifests, and extracted extension
-
-Options:
-  --home <dir>            Override ~/.ventrilo state directory
-  --extension-dir <dir>   Override extracted extension directory
-  --mode <image|text>     Mode for \`see\` (default: image)
-  --out <file.png>        Output PNG path for image commands
-  --open                  Open extension folder after setup
-  --no-open               Do not open browser automatically during init or pair
-  --rotate-key            Regenerate ~/.ventrilo/access-key during setup
-  -v, --version           Print CLI version
-  -h, --help              Show this help message`);
+  If the view is missing or stale, run see <tab> again. Verify the final result on the page.`);
+    } else {
+      console.log(
+        '  See run-steps --help for examples and how to resume a partial batch.',
+      );
+    }
+  }
+  if (!command || (isLifecycleCommand(command) && command !== 'remove')) {
+    console.log(`
+Local MCP:
+  setup [--open]       Prepare the unpacked extension and print client settings
+  start [--pair]       Run the local server. Add --pair for first sign-in.
+  pair                 Sign in to a running server
+  mcp-stdio            Let an MCP client start or reuse the local server
+  --extension-dir <dir>  Override the unpacked folder for setup, start or mcp-stdio
+  --open                 Open the extension folder after setup
+  --rotate-key           Replace the access key during setup
+  --no-open              Choose the Chrome profile yourself for init, start --pair or pair`);
+  }
+  if (!command || command === 'remove') {
+    console.log(`
+  remove      Clear both local modes including keys, captures and host registration
+  verify      Check the Web Store package against a build ZIP
+  -v, --version          Show CLI version
+  -h, --help             Show command help`);
+  }
+  console.log('  --home <dir>           Override ~/.ventrilo');
 }
 
 const DIRECT_COMMANDS = [
@@ -217,7 +228,9 @@ async function runDirectAction(
     }
     case 'see': {
       const tab = parseIntArg(positionals[0], 'tab');
-      const mode = options.mode === 'text' ? 'text' : 'image';
+      const mode = options.mode ?? 'image';
+      if (mode !== 'text' && mode !== 'image')
+        throw new Error('Use see <tab> --mode text or --mode image.');
       const result = await sendNativeAction(
         { type: 'see_page', tab, mode },
         target,
@@ -351,6 +364,20 @@ async function runDirectAction(
   }
 }
 
+async function pairChrome(
+  homeDir: string | undefined,
+  noOpen: boolean,
+): Promise<void> {
+  const result = await runPair({ homeDir, open: !noOpen });
+  if (result.opened) {
+    console.log('Sign-in opened in your default browser.');
+  } else {
+    console.log(
+      `Open this private link in Chrome within 60 seconds:\n${result.url}`,
+    );
+  }
+}
+
 async function run(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   if (command === undefined || command === '--help' || command === '-h') {
@@ -377,6 +404,7 @@ async function run(): Promise<void> {
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h', default: false },
+      pair: { type: 'boolean', default: false },
       home: { type: 'string' },
       'extension-dir': { type: 'string' },
       mode: { type: 'string' },
@@ -389,9 +417,11 @@ async function run(): Promise<void> {
   });
 
   if (values.help) {
-    printHelp();
+    printHelp(command);
     return;
   }
+  if (values.pair && command !== 'start')
+    throw new Error('Use --pair with start.');
 
   if (resolved.kind === 'direct') {
     await runDirectAction(resolved.name, positionals, {
@@ -413,33 +443,24 @@ async function run(): Promise<void> {
         values.home === undefined
           ? ''
           : ` --home ${quoteShellPath(values.home)}`;
-      console.log('Ventrilo local Native Messaging host installed.');
-      console.log(`  Launcher:  ${result.launcherPath}`);
-      console.log(`  IPC:       ${result.socketPath} (zero open TCP ports)`);
-      for (const path of result.manifestPaths) {
-        console.log(`  Manifest:  ${path}`);
-      }
-      console.log(`  Enable UI: ${result.enableUrl}`);
-      console.log('');
-      if (process.platform === 'linux')
+      console.log('Local CLI host installed.');
+      if (homeFlag)
+        console.log(`Append${homeFlag} to CLI commands copied from Chrome.`);
+      if (
+        process.platform === 'linux' &&
+        !result.manifestPaths.some((path) => path.includes('/chromium/'))
+      )
         console.log(
-          'Using Chromium? If its manifest is missing above, launch Chromium once and rerun init.',
+          'Using Chromium? Launch it once and rerun init to register the host.',
         );
-      console.log('Next steps:');
       console.log(
-        '  Install or reuse Ventrilo Browser Control from the Chrome Web Store in one profile.',
+        `${result.opened ? 'Opened in your default browser' : 'Open in Chrome'}: ${result.enableUrl}`,
       );
       console.log(
-        `  1. Enable Local CLI in Chrome: ${result.enableUrl}${result.opened ? ' (opened in browser)' : ''}`,
+        'Install the Store extension if needed, then choose Enable Local CLI and allow access.',
       );
       console.log(
-        `  2. Check for a familiar tab:    ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
-      );
-      console.log(
-        `  3. Read its title and text:    ${npxCommand} -y @ventrilo-ai/browser-control see <tab> --mode text${homeFlag}`,
-      );
-      console.log(
-        '     Replace <tab> with its number. For actions, omit --mode text and use the returned view.',
+        `Check for a familiar tab with ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
       );
       return;
     }
@@ -472,8 +493,6 @@ async function run(): Promise<void> {
         extensionDir: values['extension-dir'],
         skipExtensionCheck: values['skip-extension-check'],
       });
-      console.log(`Ventrilo local server listening at ${server.url}`);
-      console.log('Press Ctrl+C to stop.');
       const stop = (): void => {
         void server.stop().finally(() => {
           process.exit(0);
@@ -481,20 +500,26 @@ async function run(): Promise<void> {
       };
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
+      console.log(
+        `Ventrilo local server listening at ${server.url}. Keep this terminal open.`,
+      );
+      if (values.pair) {
+        try {
+          await pairChrome(values.home, values['no-open']);
+        } catch (cause) {
+          await server.stop();
+          throw cause;
+        }
+        console.log(
+          'Choose Connect this browser if prompted, then add Ventrilo to your MCP client.',
+        );
+      }
       await new Promise(() => undefined);
       return;
     }
-    case 'pair': {
-      const result = await runPair({
-        homeDir: values.home,
-        open: !values['no-open'],
-      });
-      console.log(`One-time pairing link (valid 60s): ${result.url}`);
-      if (!result.opened && !values['no-open']) {
-        console.log('Open the URL above in Chrome to finish signing in.');
-      }
+    case 'pair':
+      await pairChrome(values.home, values['no-open']);
       return;
-    }
     case 'mcp-stdio': {
       await runMcpStdio({
         homeDir: values.home,

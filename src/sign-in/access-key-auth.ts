@@ -138,7 +138,7 @@ export function accessKeySignInPage(options: {
   const hasRecentSession = sessionStamp !== undefined;
   const title = browser ? 'Connect this browser' : 'Sign in to Ventrilo';
   let intro = loopback
-    ? 'Run <code>ventrilo pair</code> in your terminal to sign in, or enter your local access key below.'
+    ? 'Run <code>npx -y @ventrilo-ai/browser-control pair --no-open</code> and open the link in this Chrome profile, or enter your local access key.'
     : 'Enter your self-hosted access key to sign in.';
   if (browser) {
     if (hasRecentSession)
@@ -146,7 +146,7 @@ export function accessKeySignInPage(options: {
         'You’re signed in. AI apps you approve can see and use pages in this Chrome profile.';
     else if (loopback)
       intro =
-        'AI apps you approve can see and use pages in this Chrome profile. Run <code>ventrilo pair</code> or enter your local access key to continue.';
+        'AI apps you approve can see and use pages in this Chrome profile. Run <code>npx -y @ventrilo-ai/browser-control pair --no-open</code> and open the link here, or enter your local access key.';
     else
       intro =
         'AI apps you approve can see and use pages in this Chrome profile. Enter your access key to continue.';

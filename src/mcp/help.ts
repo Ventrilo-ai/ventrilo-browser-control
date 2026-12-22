@@ -74,7 +74,7 @@ interface HelpTopicDefinition {
 }
 
 export const localReconnectHint =
-  'After a local server restart, keep the client open and retry browsers({}) after 5 seconds, then once more after another 25 seconds if empty. If still empty, automatic reconnect can take over a minute. Ask the user to choose Reconnect in Monitor in the paired Chrome profile to retry sooner.';
+  'After a local server restart, keep the client open and retry browsers({}) briefly while Chrome reconnects. If still offline, choose Reconnect in Monitor in the paired profile.';
 
 const helpTopics = {
   file_uploading: {

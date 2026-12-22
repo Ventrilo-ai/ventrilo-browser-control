@@ -60,8 +60,31 @@ void describe('CLI help flags and subcommand dispatch', () => {
       assert.equal(result.code, 0, flag);
       assert.match(result.stdout, /Ventrilo Browser Control CLI/u);
       assert.match(result.stdout, /Usage:/u);
+      assert.match(result.stdout, /Monitor and Replay/u);
+      assert.match(result.stdout, /run-steps --help/u);
+      assert.doesNotMatch(result.stdout, /steps\[\]\.input/u);
       assert.equal(result.stderr, '');
     }
+  });
+
+  void it('keeps each setup command focused on its own route', async () => {
+    const direct = await runCli(['init', '--help']);
+    assert.equal(direct.code, 0);
+    assert.match(direct.stdout, /Enable Local CLI.*\/local-cli/u);
+    assert.doesNotMatch(direct.stdout, /mcp-stdio|run-steps/u);
+    const local = await runCli(['setup', '--help']);
+    assert.equal(local.code, 0);
+    assert.match(local.stdout, /start \[--pair\]/u);
+    assert.doesNotMatch(local.stdout, /Chrome Web Store|run-steps/u);
+    const invalid = await runCli(['setup', '--pair']);
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /Use --pair with start/u);
+  });
+
+  void it('rejects mistyped text mode before taking a screenshot', async () => {
+    const result = await runCli(['see', '42', '--mode', 'txt']);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--mode text or --mode image/u);
   });
 
   void it('shows a batch example and distinguishes partial input from completion', async () => {
@@ -77,7 +100,7 @@ void describe('CLI help flags and subcommand dispatch', () => {
     });
     assert.match(example, /"action":"write".*"label":.*"action":"click"/u);
     assert.match(result.stdout, /"action":"key","key":"Enter"/u);
-    assert.match(result.stdout, /Monitor and Replay/u);
+    assert.doesNotMatch(result.stdout, /mcp-stdio/u);
     assert.match(result.stdout, /steps\[\]\.input/u);
     assert.match(result.stdout, /page\.view/u);
   });

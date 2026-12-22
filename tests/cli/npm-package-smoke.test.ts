@@ -192,33 +192,26 @@ void describe('CLI package build, setup, extension integrity, and installers', (
       assert.doesNotMatch(summary, /@latest/u);
       assert.match(
         summary,
-        /second terminal[\s\S]* pair[\s\S]*Connect this browser/u,
+        /Load unpacked[\s\S]*start --pair[\s\S]*codex mcp add ventrilo --url http:\/\/127\.0\.0\.1:47821\/mcp/u,
       );
-      assert.match(summary, /list connected browsers/u);
-      assert.match(summary, /Click Reload/u);
-      assert.match(summary, /access key, close it.*pair command/u);
-      assert.ok(
-        summary.includes(
-          'codex mcp add ventrilo --url http://127.0.0.1:47821/mcp',
-        ),
-      );
-      assert.match(summary, /codex mcp login ventrilo/u);
-      assert.ok(summary.includes('http://127.0.0.1:47821/monitor/'));
-      assert.match(summary, /paired profile and choose Reconnect/u);
+      assert.match(summary, /--no-open/u);
       assert.match(summary, /same Ventrilo home share one approval/u);
-      assert.match(summary, /see_page.*finish the task/u);
-      assert.match(summary, /completed task to replay/u);
-      assert.match(summary, /Ctrl\+C.*before launching the client/u);
-      assert.match(summary, /short sessions or multiple clients/u);
-      assert.match(summary, /server stops when the client exits/u);
+      assert.match(summary, /Replay.*\/monitor\//u);
+      assert.doesNotMatch(
+        summary,
+        /second terminal|Ctrl\+C|access-key|5 seconds/u,
+      );
 
       const custom = formatSetupSummary({
         ...first,
         extensionDir: join(homeDir, 'other folder'),
       });
       const runner = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-      assert.ok(custom.includes(`${runner} -y ${first.packageSpec} start`));
-      assert.ok(custom.includes(`${runner} -y ${first.packageSpec} pair`));
+      assert.ok(
+        custom.includes(
+          `${runner} -y ${first.packageSpec} start --pair --home '${homeDir}'`,
+        ),
+      );
       assert.ok(
         custom.includes(`--extension-dir '${join(homeDir, 'other folder')}'`),
       );

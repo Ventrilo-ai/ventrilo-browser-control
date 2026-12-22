@@ -148,6 +148,10 @@ export function mountLocalCliControls(
   const controlsSection = document.getElementById('local-cli-controls');
   const badge = document.getElementById('local-cli-badge');
   const summary = document.getElementById('local-cli-summary');
+  const next = document.getElementById('local-cli-next');
+  const nextTitle = document.getElementById('local-cli-next-title');
+  const checkProfile = document.getElementById('local-cli-check-profile');
+  const command = document.getElementById('local-cli-command');
   const enableRaw = document.getElementById('local-cli-enable');
   const resumeRaw = document.getElementById('local-cli-resume');
   const disableRaw = document.getElementById('local-cli-disable');
@@ -241,6 +245,17 @@ export function mountLocalCliControls(
     }
     if (summary !== null) summary.textContent = view.summary;
 
+    if (next && nextTitle && checkProfile && command) {
+      next.hidden = !current.granted || current.stopped;
+      checkProfile.hidden = !current.connected;
+      nextTitle.textContent = current.connected
+        ? 'Check the connected profile'
+        : 'Install the local host once';
+      command.textContent = current.connected
+        ? 'npx -y @ventrilo-ai/browser-control tabs'
+        : 'npx -y @ventrilo-ai/browser-control init --no-open';
+    }
+
     enableButton.hidden = current.granted;
     resumeButton.hidden = !(current.granted && current.stopped);
     disableButton.hidden = !(current.granted && current.optional);
@@ -292,8 +307,7 @@ export function mountLocalCliControls(
     } else {
       reconnectNullReplies = 0;
     }
-    const hadStatus = current !== null;
-    const wasConnected = current?.connected === true;
+    const previous = current;
     current = loaded;
     if (current !== null && current.granted && current.connected) {
       awaitingExtensionReconnect = false;
@@ -303,21 +317,22 @@ export function mountLocalCliControls(
     }
     if (clearError && current !== null) showError('');
     render();
-    if (
-      hadStatus &&
-      !wasConnected &&
-      current?.granted === true &&
-      current.connected
+    if (current?.granted && current.stopped) {
+      if (announceChange || previous?.stopped === false)
+        announce('Local CLI is currently stopped in Chrome.');
+    } else if (
+      current?.granted &&
+      current.connected &&
+      previous !== null &&
+      (!previous.connected || previous.stopped)
     ) {
       announce('Local CLI enabled and connected.');
     } else if (announceChange && current !== null) {
-      let text = 'Local CLI access is disabled.';
-      if (current.granted) {
-        text = current.stopped
-          ? 'Local CLI is currently stopped in Chrome.'
-          : 'Local CLI access is enabled.';
-      }
-      announce(text);
+      announce(
+        current.granted
+          ? 'Local CLI access is enabled.'
+          : 'Local CLI access is disabled.',
+      );
     }
     schedulePollIfNeeded();
   }

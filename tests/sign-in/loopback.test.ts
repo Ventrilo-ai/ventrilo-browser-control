@@ -316,6 +316,57 @@ void it('enforces single-use atomic consumption, 60-second expiry, and key-rotat
   );
 });
 
+void it('lets a pairing link refresh a signed-in session too old to enroll Chrome', async () => {
+  const key = generateAccessKey();
+  const { call, env } = createLoopbackSignInFixture(key);
+  const keyFingerprint = accessKeyFingerprint(key);
+  const { cookie } = await createSession(env.OAUTH_KV, {
+    account: selfHostOwnerAccount,
+    email: null,
+    keyFingerprint,
+    authTime: Math.floor(Date.now() / 1000) - 301,
+  });
+  const headers = { Cookie: cookie.split(';')[0] ?? '' };
+  const get = (path: string) =>
+    call(new Request(localLoopbackOrigin + path, { headers }));
+  assert.match(
+    await (await get('/connect-browser')).text(),
+    /name="accessKey"/u,
+  );
+  assert.equal((await get('/signin')).status, 302);
+
+  // The browser keeps #code out of the HTTP request. Only a successful
+  // redemption can make the current sign-in fresh enough to enroll.
+  const page = await get('/signin?pair=1');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /data-loopback/u);
+  assert.ok(html.includes(`data-return-to="${localLoopbackOrigin}/setup"`));
+  assert.doesNotMatch(html, /data-browser-connect/u);
+  const { code } = await mintLoopbackPairingCode(env.OAUTH_KV, keyFingerprint);
+  const redeemed = await call(
+    new Request(localLoopbackOrigin + accessKeySignInPath, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        Origin: localLoopbackOrigin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ pairingCode: code }),
+    }),
+  );
+  assert.equal(redeemed.status, 200);
+  const fresh = redeemed.headers.get('Set-Cookie')?.split(';')[0];
+  assert.ok(fresh);
+  headers.Cookie = fresh;
+  const connect = await (await get('/connect-browser')).text();
+  assert.match(connect, /data-session-stamp="[a-f0-9]{64}"/u);
+  assert.match(connect, /Connect this browser<\/button>/u);
+  const paired = await get('/signin?pair=1');
+  assert.equal(paired.status, 302);
+  assert.equal(paired.headers.get('Location'), `${localLoopbackOrigin}/setup#`);
+});
+
 void it('reads #code= with ?code= fallback and strips the pairing code from browser history', async () => {
   const key = generateAccessKey();
   const { call } = createLoopbackSignInFixture(key);
@@ -327,6 +378,11 @@ void it('reads #code= with ?code= fallback and strips the pairing code from brow
   const script = await scriptResponse.text();
 
   for (const [href, expectedCode, expectedHistory] of [
+    [
+      `${localLoopbackOrigin}/signin?pair=1#code=pair-code`,
+      'pair-code',
+      `${localLoopbackOrigin}/signin?pair=1`,
+    ],
     [
       `${localLoopbackOrigin}/signin?return=%2Fmonitor%2F#code=frag-code-123&keep=1`,
       'frag-code-123',
@@ -481,7 +537,9 @@ void it('enforces loopback Host allowlist, rejects [::1] and non-canonical http,
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get('X-Content-Type-Options'), 'nosniff');
   const html = await allowed.text();
-  assert.match(html, /ventrilo pair/u);
+  assert.ok(
+    html.includes('npx -y @ventrilo-ai/browser-control pair --no-open'),
+  );
 
   // Loopback HTTP responses must not emit HSTS.
   assert.equal(allowed.headers.get('Strict-Transport-Security'), null);
@@ -994,10 +1052,6 @@ void it('serves the no-login /local-cli enablement page and script without cooki
   assert.match(html, /src="\/local-cli\/page\.js"/u);
   assert.match(
     html,
-    /<button type="button" class="secondary" command="--copy" commandfor="local-cli-init-cmd">Copy<\/button>/u,
-  );
-  assert.match(
-    html,
     /<p id="local-cli-error" class="cli-error" role="alert"><\/p>/u,
   );
   // Live regions must sit outside #local-cli-controls so they remain mounted when controls are hidden.
@@ -1013,6 +1067,13 @@ void it('serves the no-login /local-cli enablement page and script without cooki
     readFile('ui/local-cli.css', 'utf8'),
     readFile('extension/local-cli.css', 'utf8'),
   ]);
+  for (const markup of [html, extHtml]) {
+    assert.match(markup, /id="local-cli-next" hidden/u);
+    assert.match(markup, /id="local-cli-check-profile"/u);
+    assert.match(markup, /id="local-cli-next-title"/u);
+    assert.match(markup, /<code id="local-cli-command"><\/code>/u);
+    assert.match(markup, /command="--copy"\s+commandfor="local-cli-command"/u);
+  }
   assert.match(
     extHtml,
     /<\/div>\s*<\/div>\s*<p id="local-cli-feedback" class="cli-feedback" role="status"><\/p>\s*<p id="local-cli-error" class="cli-error" role="alert"><\/p>/u,
@@ -1198,6 +1259,10 @@ function installLocalCliDom(
     ['local-cli-controls', controls],
     ['local-cli-badge', badge],
     ['local-cli-summary', summary],
+    ['local-cli-next', new MockDomHTMLElement()],
+    ['local-cli-next-title', new MockDomHTMLElement()],
+    ['local-cli-check-profile', new MockDomHTMLElement()],
+    ['local-cli-command', new MockDomHTMLElement()],
     ['local-cli-enable', new MockDomButtonElement()],
     ['local-cli-resume', new MockDomButtonElement()],
     ['local-cli-disable', new MockDomButtonElement()],
@@ -1435,6 +1500,12 @@ void it('preserves /local-cli action errors across refresh, handles initial load
   );
   assert.equal(controls.hidden, false);
 
+  const nextStep = dom.elements.get('local-cli-next');
+  const command = dom.elements.get('local-cli-command');
+  const checkProfile = dom.elements.get('local-cli-check-profile');
+  assert.ok(nextStep && command && checkProfile);
+  assert.equal(nextStep.hidden, true);
+
   // Action failure error persists after refreshStatus() AND repeats append \u00A0 for VoiceOver.
   enableButton.dispatch('click');
   await flushUiMicrotasks();
@@ -1500,10 +1571,12 @@ void it('preserves /local-cli action errors across refresh, handles initial load
   for (const entry of dom.winListeners.get('focus') ?? []) entry();
   await flushUiMicrotasks();
   assert.equal(badge.textContent, 'Stopped in Chrome');
+  assert.match(feedback.textContent, /currently stopped/u);
   assert.equal(badge.dataset['tone'], 'warn');
   assert.equal(enableButton.hidden, true);
   assert.equal(resumeButton.hidden, false);
   assert.equal(disableButton.hidden, false);
+  assert.equal(nextStep.hidden, true);
 
   // Required (built-in non-optional) state hides Enable, Resume, and Disable and appends built-in note.
   loadQueue.push(() =>
@@ -1519,6 +1592,12 @@ void it('preserves /local-cli action errors across refresh, handles initial load
   await flushUiMicrotasks();
   assert.equal(badge.textContent, 'Enabled (waiting for local host)');
   assert.match(summary.textContent, /Built-in permission/u);
+  assert.equal(nextStep.hidden, false);
+  assert.equal(checkProfile.hidden, true);
+  assert.equal(
+    command.textContent,
+    'npx -y @ventrilo-ai/browser-control init --no-open',
+  );
   assert.equal(enableButton.hidden, true);
   assert.equal(resumeButton.hidden, true);
   assert.equal(disableButton.hidden, true);
@@ -1549,6 +1628,11 @@ void it('preserves /local-cli action errors across refresh, handles initial load
   slowFirst.resolve(baseStatus);
   await flushUiMicrotasks();
   assert.equal(badge.textContent, 'Enabled & connected');
+
+  assert.equal(nextStep.hidden, false);
+  assert.equal(checkProfile.hidden, false);
+  assert.equal(command.textContent, 'npx -y @ventrilo-ai/browser-control tabs');
+  assert.equal(disableButton.hidden, false);
 
   // Rejected loadStatus() inside focus listener keeps current status visible and surfaces error.
   loadQueue.push(() => Promise.reject(new Error('Extension worker crashed.')));
@@ -1687,11 +1771,11 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   const copyButton = new MockDomButtonElement();
   const copyTip = new MockDomHTMLElement();
   const codeTarget = new MockDomHTMLElement();
-  codeTarget.innerText = '  npx @ventrilo-ai/browser-control init  ';
+  codeTarget.innerText = '  npx -y @ventrilo-ai/browser-control tabs  ';
   copyButton.setAttribute('command', '--copy');
-  copyButton.setAttribute('commandfor', 'local-cli-init-cmd');
+  copyButton.setAttribute('commandfor', 'local-cli-command');
   copyButton.nextElementSibling = copyTip;
-  nativeDom.elements.set('local-cli-init-cmd', codeTarget);
+  nativeDom.elements.set('local-cli-command', codeTarget);
 
   wireCopyCommands();
   const commandListeners = nativeDom.docListeners.get('command') ?? [];
@@ -1710,7 +1794,7 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   await flushUiMicrotasks();
   nativeDom.flushFrames();
   assert.deepEqual(nativeDom.clipboardWrites, [
-    'npx @ventrilo-ai/browser-control init',
+    'npx -y @ventrilo-ai/browser-control tabs',
   ]);
   assert.equal(copyButton.hasAttribute('data-copied'), true);
   assert.equal(copyButton.hasAttribute('data-failed'), false);
@@ -1759,12 +1843,12 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   const fbLabel = new MockDomHTMLElement();
   const fbTip = new MockDomHTMLElement();
   const fbCode = new MockDomHTMLElement();
-  fbCode.innerText = 'npx @ventrilo-ai/browser-control init';
+  fbCode.innerText = 'npx -y @ventrilo-ai/browser-control init --no-open';
   fbButton.setAttribute('command', '--copy');
-  fbButton.setAttribute('commandfor', 'local-cli-init-cmd');
+  fbButton.setAttribute('commandfor', 'local-cli-command');
   fbButton.nextElementSibling = fbTip;
   fbLabel.parentElement = fbButton;
-  fallbackDom.elements.set('local-cli-init-cmd', fbCode);
+  fallbackDom.elements.set('local-cli-command', fbCode);
 
   wireCopyCommands();
   assert.equal(fallbackDom.docListeners.get('command'), undefined);
@@ -1777,7 +1861,7 @@ void it('wires Invoker Commands capture listener and click fallback for copy but
   await flushUiMicrotasks();
   fallbackDom.flushFrames();
   assert.deepEqual(fallbackDom.clipboardWrites, [
-    'npx @ventrilo-ai/browser-control init',
+    'npx -y @ventrilo-ai/browser-control init --no-open',
   ]);
   assert.equal(fbButton.hasAttribute('data-copied'), true);
   assert.equal(fbTip.textContent, 'Copied');

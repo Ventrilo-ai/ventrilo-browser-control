@@ -444,7 +444,7 @@ void test('only a local empty inventory suggests waiting for Chrome to reconnect
       .parse(JSON.parse(result.content[0]?.text ?? ''));
     assert.equal(catalog.setup_url, origin + '/connect-browser');
     assert.equal(
-      catalog.next_step.includes('retry browsers({}) after 5 seconds'),
+      catalog.next_step.includes('retry browsers({})'),
       origin === 'http://127.0.0.1:47821',
     );
   }

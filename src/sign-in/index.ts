@@ -2003,15 +2003,24 @@ export function createSignIn<Env extends SignInEnvironment>(
                 return authorized.response;
               const session =
                 authorized.state === 'authorized' ? authorized.session : null;
+              const pairing =
+                auth.mode === 'access-key' &&
+                origin === localLoopbackOrigin &&
+                url.search === '?pair=1';
               const returnTo = signInReturn(
-                url.searchParams.get('return'),
+                pairing ? '/setup' : url.searchParams.get('return'),
                 origin,
               );
               if (
                 session !== null &&
                 (await acceptedSession(env.OAUTH_KV, request, keyFingerprint))
-              )
-                return Response.redirect(returnTo, 302);
+              ) {
+                if (!pairing) return Response.redirect(returnTo, 302);
+                // A stale session needs the page to redeem #code. A fresh
+                // session can continue without carrying the fragment forward.
+                if (recentAuthentication(session.authTime))
+                  return Response.redirect(`${returnTo}#`, 302);
+              }
               if (auth.mode === 'access-key')
                 return new Response(
                   accessKeySignInPage({

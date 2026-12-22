@@ -26,7 +26,9 @@ import {
   captureFilePattern,
   ensureOwnerOnlyDir,
   localCliEnableUrl,
+  npxCommand,
   openExternalUrl,
+  quoteShellPath,
   resolveVentriloPaths,
   writeExclusiveOwnerFile,
 } from './paths.ts';
@@ -72,10 +74,14 @@ async function formatNotRunningError(
       cause === undefined ? undefined : { cause },
     );
   }
+  const homeFlag =
+    homeDir === resolveVentriloPaths().homeDir
+      ? ''
+      : ` --home ${quoteShellPath(homeDir)}`;
   return new Error(
     [
-      'Local Chrome Native Messaging host is not installed.',
-      '1. Install the host: npx @ventrilo-ai/browser-control init',
+      'Local CLI host missing or registered for another home.',
+      `1. Install the host: ${npxCommand} -y @ventrilo-ai/browser-control init${homeFlag}`,
       `2. Enable Local CLI in Chrome: ${localCliEnableUrl}`,
     ].join('\n'),
     cause === undefined ? undefined : { cause },
