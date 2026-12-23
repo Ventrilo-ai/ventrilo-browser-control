@@ -58,6 +58,7 @@ import {
   authorizeBrowserSession,
   retireBrowserSession,
   readAppGrantStates,
+  readExchangedAppGrants,
   recordAppGrantExchange,
   hasConnectedAppGrant,
   appOnboardingReceipt,
@@ -743,6 +744,8 @@ const signIn = createSignIn<WorkerEnvironment>({
     readRevokedApps(env.BROWSER_BRIDGES, account),
   readAppGrantStates: (env, account, ids) =>
     readAppGrantStates(env.BROWSER_BRIDGES, account, ids),
+  readExchangedAppGrants: (env, account, ids) =>
+    readExchangedAppGrants(env.BROWSER_BRIDGES, account, ids),
   recordAppGrantExchange: (env, account, id, onboarding, onConnected, optOut) =>
     recordAppGrantExchange(
       env.BROWSER_BRIDGES,

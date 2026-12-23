@@ -1870,18 +1870,26 @@ expired certificates are never reused. A newly rotated key may need up to the
 cooldown interval before it can be verified. This is an isolate-local work
 bound, not a fleet-wide request rate limit.
 
-Setup and app authorization share a Sign out footer.
+App authorization has a Sign out footer; Setup has the same form in its top bar.
 
 `/setup` checks for the configured extension and its current account grant. Its
 enrollment check is bound to the account that rendered the page and works while
 the socket is offline. A browser that finishes setup on its own stays on
-`/setup`, where the page reveals the illustrated Claude and ChatGPT guides.
-Monitor Access opens the same guides directly, even from a profile that has not
-enrolled. When an AI app started setup, explicit browser enrollment resumes the
-pending app authorization. App authorization shows the client, account, access
-details and Connect/Cancel controls. Approving an AI app does not enroll a
-browser. A Connect page open longer than its ten-minute approval reloads itself
-once installation is detected.
+`/setup`, where the page reveals the illustrated Claude and ChatGPT guides. Both
+guides have five steps and share one position, so the top bar switches apps in
+place. The last step's Finish setup reads the connected apps and either shows
+the connected panel or says the app is not connected yet. Monitor Access opens
+the same guides directly, even from a profile that has not enrolled. While a
+guide is open it listens on the Monitor's live channel and reads the connected
+apps; an app that was not connected when the page loaded and has since used its
+access replaces the guide with the connected panel. Approvals that were never
+exchanged keep the guide. Monitor's first-task Home shows the same confirmation,
+and both take their starter prompts from Monitor's `first-task.ts`. When an AI
+app started setup, explicit browser enrollment resumes the pending app
+authorization. App authorization shows the client, account, access details and
+Connect/Cancel controls. Approving an AI app does not enroll a browser. A
+Connect page open longer than its ten-minute approval reloads itself once
+installation is detected.
 
 Approval sends the original tab to the registered callback. During initial
 onboarding (when the account has no active connected AI app grants yet),
@@ -1906,9 +1914,10 @@ notice links to `/setup`.
 Browser names can be edited or reset in Monitor Settings → Browsers. An empty
 browser list links to Setup for the Chrome profile that opens it. Sign-in
 required and Remove explain how to reconnect from the toolbar in the affected
-profile. Sign-in, setup and authorization stay light regardless of system
-preference. Monitor Settings → Appearance chooses System, Light or Dark per
-device; System follows the device, or ChatGPT's theme inside ChatGPT.
+profile. Sign-in, Connect this browser and the extension-removed page follow the
+system's light or dark preference; setup and authorization stay light. Monitor
+Settings → Appearance chooses System, Light or Dark per device; System follows
+the device, or ChatGPT's theme inside ChatGPT.
 
 Each build target also fixes the extension's identity. `extension-defines.ts`
 owns the production and developer manifest keys (public keys only; unpacked

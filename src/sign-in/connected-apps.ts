@@ -96,6 +96,7 @@ async function appFromGrant(
   oauth: Pick<OAuthHelpers, 'lookupClient'>,
   grant: GrantSummary,
   state: AppGrantState | undefined,
+  exchanged = false,
 ): Promise<ConnectedApp> {
   const snapshot = appMetadataSchema.safeParse(grant.metadata).data;
   const clientUrl = URL.parse(grant.clientId);
@@ -120,6 +121,7 @@ async function appFromGrant(
     publisherHost,
     connectedAt: grant.createdAt * 1000,
     lastUsedAt: state?.lastUsedAt ?? null,
+    ...(exchanged ? { exchanged: true } : {}),
     revoked: state?.revoked ?? false,
   };
 }
@@ -130,15 +132,27 @@ export async function readConnectedApps(
   account: string,
   readStates: (ids: readonly string[]) => Promise<readonly AppGrantState[]>,
   history: readonly ConnectedApp[] = [],
+  readExchanged?: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
 ): Promise<{ apps: ConnectedApp[] }> {
   const apps: ConnectedApp[] = [];
   for await (const grants of activeGrantPages(oauth, account)) {
     if (grants.length === 0) continue;
-    const states = await readStates(grants.map(({ id }) => id));
+    const ids = grants.map(({ id }) => id);
+    const [states, exchangedIds] = await Promise.all([
+      readStates(ids),
+      readExchanged === undefined
+        ? Promise.resolve(new Set<string>())
+        : readExchanged(ids),
+    ]);
     const statesById = new Map(states.map((state) => [state.id, state]));
     const entries = await Promise.all(
       grants.map((grant) =>
-        appFromGrant(oauth, grant, statesById.get(grant.id)),
+        appFromGrant(
+          oauth,
+          grant,
+          statesById.get(grant.id),
+          grant.expiresAt !== undefined || exchangedIds.has(grant.id),
+        ),
       ),
     );
     apps.push(...entries);

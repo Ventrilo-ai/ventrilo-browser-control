@@ -17,6 +17,7 @@ export {
   type UnwrappedExclusionUrl,
 } from './page-exclusions.ts';
 export { activityKey } from './identity.ts';
+export { appStartUrls, starterPrompts } from './first-task.ts';
 export {
   appConnectionsQuery,
   connectedAppsPath,

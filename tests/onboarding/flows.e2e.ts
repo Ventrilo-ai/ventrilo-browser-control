@@ -30,6 +30,7 @@ import { verifyFileAttachment } from './attachment.ts';
 import { startClient, firstRead, callback } from './client.ts';
 import { localWorker, origin, project } from './worker.ts';
 
+const guideTitle = 'Which AI app do you want to connect to your browser?';
 const local = localWorker();
 before(async () => {
   await local.ready();
@@ -531,7 +532,9 @@ async function observeDelayedConnection(
   );
   const changesBeforeExchange = changes;
   return async () => {
-    await monitor.getByText('You’re all set', { exact: true }).waitFor();
+    await monitor
+      .getByRole('heading', { name: 'Ventrilo is connected', exact: true })
+      .waitFor();
     assert.ok(changes > changesBeforeExchange);
     assert.ok(setupReads > initialReads);
     assert.equal(documentLoads, 1);
@@ -602,6 +605,7 @@ for (const [order, provider] of [
       const tab = await context.newPage();
       await tab.goto(url);
       const endpoint = new URL('/mcp', origin);
+      let setup: Page | undefined;
       let page = context.pages()[0];
       assert.ok(page);
       if (order === 'extension') {
@@ -630,27 +634,29 @@ for (const [order, provider] of [
             exact: true,
           })
           .click();
-        const guide = page.getByRole('heading', {
-          name: 'Add Ventrilo to your AI app',
-        });
+        const guide = page.getByRole('heading', { name: guideTitle });
         await page.waitForURL(origin + '/setup');
         await guide.waitFor();
         await page.reload();
         await guide.waitFor();
         assert.equal(page.url(), origin + '/setup');
-        await page.getByRole('button', { name: 'Select Continue' }).click();
+        await page.getByRole('button', { name: 'Check the URL' }).click();
         assert.equal(
           await page
             .getByRole('img', {
               name: /^Claude’s Add custom connector dialog/u,
             })
             .getAttribute('src'),
-          '/assets/setup-claude-continue.jpg',
+          '/assets/guide-claude-continue.jpg',
         );
-        await page.getByRole('radio', { name: 'ChatGPT' }).check();
+        const apps = page.getByRole('group', { name: 'AI app' });
+        await apps.getByRole('button', { name: 'ChatGPT' }).click();
+        await page
+          .getByRole('button', { name: 'Sign in and open Plugins' })
+          .click();
         assert.equal(
           await page
-            .getByRole('link', { name: 'Add to ChatGPT' })
+            .getByRole('link', { name: 'Open ChatGPT Plugins' })
             .getAttribute('href'),
           'https://chatgpt.com/plugins',
         );
@@ -659,11 +665,12 @@ for (const [order, provider] of [
           await page
             .getByRole('img', { name: /ChatGPT’s Add custom MCP server form/u })
             .getAttribute('src'),
-          '/assets/setup-chatgpt-form.jpg',
+          '/assets/guide-chatgpt-form.jpg',
         );
+        await page.getByRole('button', { name: 'Choose your AI app' }).click();
         await page.getByRole('radio', { name: 'Claude' }).check();
         await page
-          .getByRole('button', { name: 'Open Claude’s connector settings' })
+          .getByRole('button', { name: 'Continue with Claude' })
           .click();
         const picker = page.getByRole('link', { name: 'Add to Claude' });
         const href = await picker.getAttribute('href');
@@ -678,6 +685,7 @@ for (const [order, provider] of [
         );
         const handoff = context.waitForEvent('page');
         await picker.click();
+        setup = page;
         page = await handoff;
       }
       const oauth = await startClient(endpoint);
@@ -760,10 +768,43 @@ for (const [order, provider] of [
       const verifyPush = monitor
         ? await observeDelayedConnection(monitor)
         : undefined;
+      const connected = setup?.getByRole('heading', {
+        name: 'Ventrilo is connected',
+        exact: true,
+      });
+      if (setup && connected) {
+        // Approved but not exchanged: returning to setup keeps the guide.
+        const read = setup.waitForResponse(
+          (response) => new URL(response.url()).pathname === connectedAppsPath,
+        );
+        await setup.evaluate(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await read;
+        assert.equal(await connected.isVisible(), false);
+        await setup
+          .getByRole('button', { name: 'Connect and approve' })
+          .click();
+        await setup.getByRole('button', { name: 'Finish setup' }).click();
+        await setup
+          .getByText(/^Not connected yet\./u)
+          .filter({ visible: true })
+          .waitFor();
+        assert.equal(await connected.isVisible(), false);
+      }
       const client = await oauth.finish(callbackUrl);
       t.after(() => client.close());
       await verifyPush?.();
       await expectMonitorFocus(activeTab);
+      if (setup && connected) {
+        await setup.bringToFront();
+        await connected.waitFor();
+        assert.equal(
+          await setup.getByRole('button', { name: 'Finish setup' }).isVisible(),
+          false,
+        );
+        await setup.close();
+      }
       const landing = context
         .pages()
         .findLast((tab) => tab.url().startsWith(`${origin}/monitor/`));
@@ -802,7 +843,7 @@ for (const [order, provider] of [
         'the setup link is bound to the authorized account',
       );
       await landing
-        .getByRole('button', { name: 'Open Access settings' })
+        .getByRole('button', { name: 'Settings', exact: true })
         .click();
       await landing
         .getByRole('list', { name: 'Connected app connections' })
@@ -811,14 +852,8 @@ for (const [order, provider] of [
       await landing.getByRole('link', { name: 'Add an AI app' }).click();
       const guides = await openedGuides;
       await guides.waitForURL(new URL('/setup?view=apps', origin).href);
-      await guides
-        .getByRole('heading', { name: 'Add Ventrilo to your AI app' })
-        .waitFor();
-      await guides.getByRole('button', { name: 'Approve access' }).click();
-      await guides
-        .locator('.walk-nav')
-        .getByRole('link', { name: 'I’m done', exact: true })
-        .click();
+      await guides.getByRole('heading', { name: guideTitle }).waitFor();
+      await guides.getByRole('link', { name: 'Open Monitor' }).click();
       await guides.waitForURL(new URL('/monitor/', origin).href);
       await guides.close();
       await landing

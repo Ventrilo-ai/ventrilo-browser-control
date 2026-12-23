@@ -10,6 +10,7 @@ import {
   appSetupGuidesPath,
   isLoopbackHost,
   oauthAgentHost,
+  type AgentHost,
   type ConnectedApp,
 } from '../../src/monitor/index.ts';
 import { BrandMark } from './agent.tsx';
@@ -34,15 +35,23 @@ function needsSettingsRow(app: ConnectedApp): boolean {
   return !app.revoked || app.revokedAt === undefined;
 }
 
-function appHost(app: ConnectedApp) {
-  return oauthAgentHost(null, app.redirectHost, app.publisherHost);
+function verifiedPublisherHost(publisherHost: string | null): AgentHost | null {
+  if (publisherHost === null) return null;
+  return oauthAgentHost(null, publisherHost, publisherHost);
+}
+
+export function appHost(app: ConnectedApp): AgentHost | null {
+  const host = oauthAgentHost(app.name, app.redirectHost, app.publisherHost);
+  if (host !== null) return host;
+  if (isLoopbackHost(app.redirectHost ?? ''))
+    return verifiedPublisherHost(app.publisherHost);
+  return null;
 }
 
 export function appName(app: ConnectedApp, host = appHost(app)): string {
-  // Loopback registrations supply their own names. Never use those names for branding.
-  if (isLoopbackHost(app.redirectHost ?? '') && app.name)
-    return `${app.name} (unverified)`;
   if (host === 'Antigravity') return 'Google Antigravity';
+  if (isLoopbackHost(app.redirectHost ?? ''))
+    return host ?? app.name ?? app.publisherHost ?? 'Local AI app';
   return (
     host ??
     app.redirectHost ??
@@ -52,15 +61,26 @@ export function appName(app: ConnectedApp, host = appHost(app)): string {
   );
 }
 
-// Separate grants can have the same client name, host and last-used minute.
+/** Truthful origin/publisher summary for a connected app row. */
+export function appSourceLabel(app: ConnectedApp): string | null {
+  if (isLoopbackHost(app.redirectHost ?? '')) {
+    const publisher = verifiedPublisherHost(app.publisherHost);
+    if (publisher === 'Antigravity') return 'Google Antigravity · Local app';
+    if (publisher !== null) return `${publisher} · Local app`;
+    if (app.publisherHost !== null) return `${app.publisherHost} · Local app`;
+    return 'Local app · Self-registered';
+  }
+  return app.redirectHost ?? app.publisherHost;
+}
+
+// Separate grants can share a client name; disambiguate only when duplicates exist.
 export function connectionLabel(
   app: ConnectedApp,
   host = appHost(app),
+  disambiguate = false,
 ): string {
   const name = appName(app, host);
-  return isLoopbackHost(app.redirectHost ?? '')
-    ? `${name} · #${app.id.slice(-6)}`
-    : name;
+  return disambiguate ? `${name} (ID ${app.id.slice(-6)})` : name;
 }
 
 function time(value: number, dateOnly = false): ReactElement {
@@ -84,11 +104,13 @@ export type ConnectedAppRevocationMode =
 
 function RevokeAppDialog({
   selected,
+  disambiguate,
   pending,
   onDismiss,
   onConfirm,
 }: {
   readonly selected: ConnectedApp;
+  readonly disambiguate: boolean;
   readonly pending: boolean;
   readonly onDismiss: () => void;
   readonly onConfirm: (app: ConnectedApp) => void;
@@ -100,6 +122,7 @@ function RevokeAppDialog({
     if (dialog.current?.open === false) dialog.current.showModal();
   }, [selected.id]);
   const removeLabel = selected.revoked ? 'Finish removal' : 'Revoke access';
+  const label = connectionLabel(selected, appHost(selected), disambiguate);
   return (
     <dialog
       ref={dialog}
@@ -114,7 +137,7 @@ function RevokeAppDialog({
     >
       <h4 id={confirmationTitle} className="popup-title">
         {selected.revoked ? 'Finish removing ' : 'Revoke '}
-        <bdi>{connectionLabel(selected)}</bdi>
+        <bdi>{label}</bdi>
         {selected.revoked ? '?' : '’s access?'}
       </h4>
       <p id={confirmationDescription} className="popup-body">
@@ -233,10 +256,19 @@ function AppInventory({
     }
   }
 
+  const nameCounts = new Map<string, number>();
+  if (inventory.kind === 'loaded') {
+    for (const app of inventory.apps) {
+      const baseName = appName(app);
+      nameCounts.set(baseName, (nameCounts.get(baseName) ?? 0) + 1);
+    }
+  }
   const selected =
     revoke !== undefined && inventory.kind === 'loaded'
       ? inventory.apps.find((app) => app.id === selection?.id)
       : undefined;
+  const selectedDuplicate =
+    selected !== undefined && (nameCounts.get(appName(selected)) ?? 0) > 1;
   return (
     <>
       {inventory.kind === 'loading' ? <p>Checking connected AI apps…</p> : null}
@@ -259,7 +291,10 @@ function AppInventory({
         >
           {inventory.apps.map((app) => {
             const host = appHost(app);
-            const name = connectionLabel(app, host);
+            const name = appName(app, host);
+            const duplicate = (nameCounts.get(name) ?? 0) > 1;
+            const actionLabel = connectionLabel(app, host, duplicate);
+            const source = appSourceLabel(app);
 
             return (
               <li key={app.id} className="app-row" data-revoked={app.revoked}>
@@ -279,14 +314,15 @@ function AppInventory({
                       'Access blocked · Removal incomplete'
                     ) : (
                       <>
-                        {app.redirectHost ?? app.publisherHost}{' '}
-                        {app.redirectHost || app.publisherHost ? '· ' : ''}
-                        Connected {time(app.connectedAt, true)}
+                        {source}
+                        {source === null ? '' : ' · '}
+                        Connected {time(app.connectedAt, !duplicate)}
                         {app.lastUsedAt === null ? (
                           ''
                         ) : (
                           <> · Last used {time(app.lastUsedAt)}</>
                         )}
+                        {duplicate ? <> · ID {app.id.slice(-6)}</> : ''}
                       </>
                     )}
                   </p>
@@ -294,7 +330,7 @@ function AppInventory({
                 {revoke === undefined ? null : (
                   <button
                     type="button"
-                    aria-label={`${app.revoked ? 'Finish removal' : 'Revoke access'} for ${name}`}
+                    aria-label={`${app.revoked ? 'Finish removal' : 'Revoke access'} for ${actionLabel}`}
                     aria-haspopup="dialog"
                     onClick={() => {
                       setMessage('');
@@ -312,6 +348,7 @@ function AppInventory({
       {selected !== undefined && selection !== null ? (
         <RevokeAppDialog
           selected={selected}
+          disambiguate={selectedDuplicate}
           pending={selection.pending}
           onDismiss={() => {
             setSelection(null);

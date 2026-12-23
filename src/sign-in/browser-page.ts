@@ -136,6 +136,12 @@ async function waitForApp(
       signal: AbortSignal.timeout(5_000),
     });
     if (response.status === 204) {
+      const heading = status.previousElementSibling;
+      if (heading instanceof HTMLHeadingElement)
+        heading.textContent = 'Connected';
+      status.dataset['loading'] = '';
+      status.textContent = 'Opening Monitor…';
+      monitor.hidden = true;
       const result = await sendBrowserMessage({ type: 'open-monitor' });
       if (
         typeof result === 'object' &&
@@ -144,9 +150,12 @@ async function waitForApp(
         result.opened === true
       )
         location.replace(monitor.href);
-      else
+      else {
+        delete status.dataset['loading'];
+        monitor.hidden = false;
         status.textContent =
           'Your AI app is connected. Open Monitor to finish.';
+      }
       return;
     }
     if (response.status !== 404)
@@ -157,7 +166,10 @@ async function waitForApp(
     const remaining = deadline - now;
     if (remaining <= 0)
       throw new Error('AI app connection confirmation timed out.');
-    const interval = now - start < 10_000 ? 1_000 : 10_000;
+    const elapsed = now - start;
+    let interval = 10_000;
+    if (elapsed < 3_000) interval = 250;
+    else if (elapsed < 10_000) interval = 1_000;
     await new Promise<void>((resolve) =>
       setTimeout(resolve, Math.min(remaining, interval)),
     );

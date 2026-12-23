@@ -7,6 +7,7 @@ import {
   appOnboardingReceipt,
   hasConnectedAppGrant,
   readAppGrantStates,
+  readExchangedAppGrants,
   readRevokedApps,
   recordAppGrantExchange,
   revokeAppGrant,
@@ -166,7 +167,14 @@ void it('tracks use, revokes account grants only through a current hosted sessio
     ),
     true,
   );
-  // An overlapping second exchange does not confirm a second Monitor handoff.
+  assert.deepEqual(
+    await readExchangedAppGrants(namespace, account, [
+      chosen,
+      'unexchanged-grant',
+    ]),
+    new Set([chosen]),
+  );
+  // A subsequent or overlapping exchange also confirms its Monitor handoff.
   assert.equal(
     await recordAppGrantExchange(namespace, account, 'overlap-grant', {
       attempt: overlapAttempt,
@@ -182,7 +190,7 @@ void it('tracks use, revokes account grants only through a current hosted sessio
       overlapAttempt,
       'check-onboarding',
     ),
-    false,
+    true,
   );
   assert.equal(
     await revokeAppGrant(namespace, hostedActor, 'overlap-grant'),
@@ -412,7 +420,7 @@ void it('tracks use, revokes account grants only through a current hosted sessio
       lateOverlapAttempt,
       'check-onboarding',
     ),
-    false,
+    true,
   );
   assert.equal(
     await revokeAppGrant(namespace, hostedActor, 'late-overlap-grant'),
