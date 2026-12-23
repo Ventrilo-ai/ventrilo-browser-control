@@ -100,6 +100,7 @@ function fixture(
       | 'outside-path'
       | 'disabled'
       | 'disabled-on-down'
+      | 'during-up'
       | 'during-down';
   } = {},
 ) {
@@ -303,6 +304,8 @@ function fixture(
       events.push({ ...event, target: target.name });
       if (event.type === 'pointerdown' && options.change === 'during-down')
         changed = true;
+      if (event.type === 'pointerup' && options.change === 'during-up')
+        changed = true;
       if (event.type === 'pointermove' && options.follow)
         pending = event.clientX;
       return !(event.type === 'pointerdown' && options.cancelDown);
@@ -474,6 +477,28 @@ void it('never starts or releases mouse tracking if pointerdown replaced the tar
     fx.events.map((event) => event.type),
     ['pointerdown', 'pointercancel'],
   );
+});
+void it('releases the mouse once on the document if pointerup replaces the target', async () => {
+  const fx = fixture({ change: 'during-up' });
+  await assert.rejects(fx.run(), /drag path changed/);
+  assert.deepEqual(
+    fx.events
+      .filter(({ type }) =>
+        ['pointerup', 'pointercancel', 'mouseup'].includes(type),
+      )
+      .map(({ type, target, clientX, clientY, buttons }) => [
+        type,
+        target,
+        clientX,
+        clientY,
+        buttons,
+      ]),
+    [
+      ['pointerup', 'board', 22, 26, 0],
+      ['mouseup', 'document', 22, 26, 0],
+    ],
+  );
+  assert.ok(fx.events.every((event) => event.target !== 'overlay'));
 });
 
 void it('admits an unchanged subpixel interior hit only with matching captured geometry', async () => {
