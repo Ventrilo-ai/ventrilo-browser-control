@@ -33,6 +33,7 @@ async function loadSignIn() {
       accessKeySignInPath,
       loopbackPairPath,
       loopbackVerifyServerPath,
+      localCliPage,
       localCliPath,
     } = await import('../../src/sign-in/index.ts');
     const { mintLoopbackPairingCode, consumeLoopbackPairingCode } =
@@ -47,6 +48,7 @@ async function loadSignIn() {
       accessKeySignInPath,
       loopbackPairPath,
       loopbackVerifyServerPath,
+      localCliPage,
       localCliPath,
       mintLoopbackPairingCode,
       consumeLoopbackPairingCode,
@@ -67,6 +69,7 @@ export const {
   accessKeySignInPath,
   loopbackPairPath,
   loopbackVerifyServerPath,
+  localCliPage,
   localCliPath,
   mintLoopbackPairingCode,
   consumeLoopbackPairingCode,

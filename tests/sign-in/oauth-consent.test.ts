@@ -40,6 +40,7 @@ import {
   consentPageHeaders,
   createSignIn,
   getOAuthApi,
+  localCliPage,
   OAuthProvider,
 } from './load-sign-in.ts';
 import { testCertificate, testIdToken } from './test-certificate.ts';
@@ -1489,64 +1490,27 @@ void it('opens the guides without enrolling the current browser and keeps them o
   );
 });
 
-void it('renders one-command Claude Code and Codex guides with host-scoped server names on /setup', async () => {
+void it('renders the 2-card Claude and ChatGPT guides on /setup and serves /local-cli without missing hero-bg.jpg', async () => {
   const app = await fixture(() => Promise.resolve());
   const cookie = await app.session(displayedAccount);
-  const prodHtml = await (
+  const setupHtml = await (
     await app.fetch('/setup?view=apps', { headers: { Cookie: cookie } })
   ).text();
-  for (const family of ['Claude', 'ChatGPT']) {
+  for (const label of ['Claude', 'ChatGPT']) {
     assert.ok(
-      prodHtml.includes(`name="setup-app" value="${family}"`),
-      `expected ${family} choice on /setup`,
-    );
-    assert.ok(
-      prodHtml.includes(`data-family="${family}" data-step="1"`),
-      `expected ${family} route picker on /setup`,
+      setupHtml.includes(`name="setup-app" value="${label}"`),
+      `expected ${label} choice on /setup`,
     );
   }
-  assert.ok(
-    prodHtml.includes(
-      'claude mcp add --transport http --scope user ventrilo https://mcp.example.com/mcp &#38;&#38; claude mcp login ventrilo',
-    ),
-  );
-  assert.ok(
-    prodHtml.includes(
-      'codex mcp add ventrilo --url https://mcp.example.com/mcp</code>',
-    ),
-  );
-  assert.ok(
-    !prodHtml.includes(
-      'codex mcp add ventrilo --url https://mcp.example.com/mcp &#38;&#38; codex mcp login ventrilo',
-    ),
-  );
-  assert.ok(
-    prodHtml.includes('curl -fsSL https://claude.ai/install.sh | bash'),
-  );
-  assert.ok(prodHtml.includes('npm install -g @openai/codex'));
-  assert.ok(
-    prodHtml.includes('data-connected="localhost" data-app="Claude Code"'),
-  );
-  assert.ok(prodHtml.includes('data-connected="localhost" data-app="Codex"'));
+  assert.ok(setupHtml.includes('Step 1 of 5'));
+  assert.ok(!setupHtml.includes('data-route'));
 
-  const devHtml = await (
-    await app.fetch(
-      '/setup?view=apps',
-      { headers: { Cookie: cookie } },
-      undefined,
-      new URL('https://mcp-diagnostics.ventrilo.ai'),
-    )
-  ).text();
-  assert.ok(
-    devHtml.includes(
-      'claude mcp add --transport http --scope user ventrilo-diagnostics https://mcp-diagnostics.ventrilo.ai/mcp &#38;&#38; claude mcp login ventrilo-diagnostics',
-    ),
+  const localCliHtml = localCliPage(
+    { store: 'https://chromewebstore.google.com/detail/test' },
+    '',
   );
-  assert.ok(
-    devHtml.includes(
-      'codex mcp add ventrilo-diagnostics --url https://mcp-diagnostics.ventrilo.ai/mcp</code>',
-    ),
-  );
+  assert.ok(localCliHtml.includes('/assets/art-page-light.jpg'));
+  assert.ok(!localCliHtml.includes('/assets/hero-bg.jpg'));
 });
 
 void it('shares versioned account acceptance between setup and the original client authorization', async () => {

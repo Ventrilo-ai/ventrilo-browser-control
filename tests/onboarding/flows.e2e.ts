@@ -444,7 +444,7 @@ async function verifyReturningAppSkipsMonitor(
   try {
     await page.goto(second.authorization.href);
     await page
-      .getByRole('heading', { name: 'Connect Onboarding test?' })
+      .getByRole('heading', { name: 'Add Ventrilo to Onboarding test' })
       .waitFor();
     assert.equal(
       await page.locator('input[name="finish"][value="monitor"]').count(),
@@ -719,7 +719,7 @@ for (const [order, provider] of [
         await connect.click();
       }
       await page
-        .getByRole('heading', { name: 'Connect Onboarding test?' })
+        .getByRole('heading', { name: 'Add Ventrilo to Onboarding test' })
         .waitFor();
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
       await page.waitForURL((u) => u.origin + u.pathname === callback);

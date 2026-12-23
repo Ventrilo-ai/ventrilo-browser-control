@@ -50,36 +50,17 @@ if (guide) {
   const steps = [...guide.querySelectorAll('[data-step]')];
   const panels = [...guide.querySelectorAll('[data-connected]')];
   const switcher = document.querySelector('.switch');
-  const familyChoices = [...guide.querySelectorAll('[name=setup-app]')];
-  const routeChoices = [...guide.querySelectorAll('[data-route]')];
+  const choices = [...guide.querySelectorAll('[name=setup-app]')];
   const lists = [...rail.querySelectorAll('ol')];
-  let family = familyChoices.find((choice) => choice.checked).value;
-  let route = 'web';
+  let app = choices.find((choice) => choice.checked).value;
   let current = 0;
   let panel = null;
-  const activeApp = () =>
-    family === 'Claude'
-      ? (route === 'cli' ? 'Claude Code' : 'Claude')
-      : (route === 'cli' ? 'Codex' : 'ChatGPT');
-  const applyApp = (name) => {
-    if (name === 'Claude Code') { family = 'Claude'; route = 'cli'; }
-    else if (name === 'Claude') { family = 'Claude'; route = 'web'; }
-    else if (name === 'Codex') { family = 'ChatGPT'; route = 'cli'; }
-    else if (name === 'ChatGPT') { family = 'ChatGPT'; route = 'web'; }
-  };
   const totalFor = (name) => (lists.find((list) => list.dataset.app === name) ?? lists[0]).children.length;
-  const isLoopbackHost = (host) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
   const render = () => {
-    const app = activeApp();
     const total = totalFor(app);
     if (current >= total) current = total - 1;
-    for (const step of steps) {
-      const matchesTarget =
-        step.dataset.family !== undefined
-          ? step.dataset.family === family
-          : (step.dataset.app ?? app) === app;
-      step.hidden = panel !== null || Number(step.dataset.step) !== current || !matchesTarget;
-    }
+    for (const step of steps)
+      step.hidden = panel !== null || Number(step.dataset.step) !== current || (step.dataset.app ?? app) !== app;
     for (const item of panels) item.hidden = item !== panel;
     for (const list of lists) {
       list.hidden = list.dataset.app !== app;
@@ -94,13 +75,10 @@ if (guide) {
     const done = panel ? total : current + 1;
     rail.querySelector('[role=status]').textContent = panel ? total + ' of ' + total + ' complete' : 'Step ' + done + ' of ' + total;
     rail.querySelector('.progress').style.setProperty('--done', (done / total) * 100 + '%');
-    for (const name of guide.querySelectorAll('.rail-name')) name.textContent = current === 0 && panel === null ? family : app;
-    for (const name of guide.querySelectorAll('.family-name')) name.textContent = family;
     for (const name of guide.querySelectorAll('.app-name')) name.textContent = app;
-    for (const choice of familyChoices) choice.checked = choice.value === family;
-    for (const choice of routeChoices) choice.checked = choice.value === route;
+    for (const choice of choices) choice.checked = choice.value === app;
     switcher.hidden = panel === null && current === 0;
-    for (const button of switcher.children) button.setAttribute('aria-pressed', String(button.dataset.family === family));
+    for (const button of switcher.children) button.setAttribute('aria-pressed', String(button.dataset.app === app));
   };
   const show = (index, shownPanel = null) => {
     current = index;
@@ -108,10 +86,9 @@ if (guide) {
     render();
     (panel ?? steps.find((step) => !step.hidden)).querySelector('h1').focus();
   };
-  for (const choice of familyChoices) choice.addEventListener('change', () => { family = choice.value; render(); });
-  for (const choice of routeChoices) choice.addEventListener('change', () => { route = choice.value; render(); });
+  for (const choice of choices) choice.addEventListener('change', () => { app = choice.value; render(); });
   for (const button of switcher.children) button.addEventListener('click', () => {
-    family = button.dataset.family;
+    app = button.dataset.app;
     if (panel) show(1);
     else render();
   });
@@ -121,10 +98,6 @@ if (guide) {
     const at = Number(step.dataset.step);
     step.querySelector('.back')?.addEventListener('click', () => show(at - 1));
     step.querySelector('.next')?.addEventListener('click', () => show(at + 1));
-    step.querySelector('.switch-web')?.addEventListener('click', () => {
-      route = 'web';
-      show(2);
-    });
     // Opening the app moves on, so the next step is waiting when the user returns.
     step.querySelector('[target=_blank]')?.addEventListener('click', () => show(at + 1));
     step.querySelector('.finish')?.addEventListener('click', () => {
@@ -159,24 +132,16 @@ if (guide) {
     try {
       const before = await known;
       const apps = await usedApps();
-      const app = activeApp();
-      const chosen = panels.find((item) => item.dataset.app === app);
-      const matchesChosen = (redirectHost) =>
-        chosen?.dataset.connected === 'localhost'
-          ? isLoopbackHost(redirectHost)
-          : redirectHost === chosen?.dataset.connected;
+      const chosen = panels.find((item) => item.dataset.app === app)?.dataset.connected;
       const connected = apps.find(({ id }) => !before.has(id))
-        ?? (finishing ? apps.find(({ redirectHost }) => matchesChosen(redirectHost)) : undefined);
+        ?? (finishing ? apps.find(({ redirectHost }) => redirectHost === chosen) : undefined);
       if (connected) {
         before.add(connected.id);
         finishing = false;
         report('');
-        const next =
-          panels.find((item) => item.dataset.connected !== 'localhost' && item.dataset.connected === connected.redirectHost) ??
-          (isLoopbackHost(connected.redirectHost) && chosen?.dataset.connected === 'localhost' ? chosen : undefined) ??
-          panels.at(-1);
-        applyApp(next.dataset.app);
-        show(totalFor(activeApp()) - 1, next);
+        const next = panels.find((item) => item.dataset.connected === connected.redirectHost) ?? panels.at(-1);
+        app = next.dataset.app ?? app;
+        show(totalFor(app) - 1, next);
         return;
       }
       if (finishing) report('Not connected yet. Finish the steps in ' + app + '. This page updates when it connects.');

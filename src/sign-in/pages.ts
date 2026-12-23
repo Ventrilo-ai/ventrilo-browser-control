@@ -221,17 +221,6 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 .next{min-width:107px}
 .finish-status:empty{display:none}
 .step.choose{grid-template-columns:minmax(0,860px)}
-.step.single{grid-template-columns:minmax(0,620px)}
-.step.single .copy code{font:13px/1.5 var(--font-code)}
-.step li .install-hint{grid-column:2;border:1px solid var(--color-border);border-radius:var(--radius-md);padding:var(--space-10) var(--space-14);background:var(--color-surface);font-size:var(--text-sm);color:var(--color-subtle)}
-.install-hint summary{display:flex;align-items:center;justify-content:space-between;gap:var(--space-8);cursor:pointer;font-weight:500;color:var(--color-secondary);list-style:none}
-.install-hint summary::-webkit-details-marker{display:none}
-.install-hint summary::after{content:"";flex:none;width:7px;height:7px;margin-right:2px;border-right:1.5px solid var(--color-subtle);border-bottom:1.5px solid var(--color-subtle);transform:rotate(45deg);transition:transform .15s}
-.install-hint[open] summary::after{transform:rotate(-135deg)}
-.install-hint-body{display:grid;gap:var(--space-10);margin-top:var(--space-12);padding-top:var(--space-12);border-top:1px solid var(--color-border)}
-.install-hint-body .copy{margin:0}
-.install-hint-body p{margin:0;font-size:var(--text-sm);line-height:20px;color:var(--color-subtle)}
-.install-hint-body .switch-web{justify-self:start;padding:0;min-height:0;font-size:var(--text-sm);font-weight:500;color:var(--color-accent)}
 .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-16)}
 .choices label{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:var(--space-2) var(--space-8);align-items:center;padding:var(--space-16);border:1px solid var(--color-border);border-radius:12px;color:var(--color-secondary);font-weight:500;cursor:pointer}
 .choices label:has(:checked){border-color:var(--color-accent);background:var(--tint)}
@@ -715,7 +704,7 @@ body.local-cli-hosted *,body.local-cli-hosted *::before,body.local-cli-hosted *:
   inset:0;
   background:
     linear-gradient(155deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.16) 50%,rgba(245,243,255,.42) 100%),
-    url(/assets/hero-bg.jpg) center/cover no-repeat;
+    url(/assets/art-page-light.jpg) center/cover no-repeat;
 }
 .lc-mockup{
   position:relative;
@@ -891,7 +880,7 @@ const localCliPageStyles =
   );
 
 const localCliPreload = [
-  '<link rel="preload" href="/assets/hero-bg.jpg" as="image">',
+  '<link rel="preload" href="/assets/art-page-light.jpg" as="image">',
   '<link rel="preload" href="/assets/local-cli-monitor-preview.jpg" as="image">',
   '<link rel="preload" href="/assets/wordmark.svg" as="image">',
   ...['Regular', 'Medium', 'SemiBold'].map(
@@ -1013,13 +1002,11 @@ export const localCliPageHeaders: HeadersInit = {
   'X-Frame-Options': 'DENY',
 };
 
-type SetupApp = 'Claude' | 'ChatGPT' | 'Claude Code' | 'Codex';
+type SetupApp = 'Claude' | 'ChatGPT';
 
 const appMarks: Readonly<Record<SetupApp, string>> = {
   Claude: '<img src="/assets/mark-claude.svg" alt="">',
   ChatGPT: '<img src="/assets/sign-in-openai-blossom.svg" alt="">',
-  'Claude Code': '<img src="/assets/mark-claude.svg" alt="">',
-  Codex: '<img src="/assets/sign-in-openai-blossom.svg" alt="">',
 };
 
 interface GuideStep {
@@ -1030,8 +1017,8 @@ interface GuideStep {
   readonly instructions: readonly string[];
   /** Trusted markup for the link that opens the app; other steps show Next. */
   readonly open?: string;
-  /** Optional app screenshot served from `/assets/guide-<name>.jpg`. */
-  readonly image?: {
+  /** App screenshot served from `/assets/guide-<name>.jpg`. */
+  readonly image: {
     readonly name: string;
     readonly alt: string;
     readonly width: number;
@@ -1039,23 +1026,13 @@ interface GuideStep {
   };
 }
 
-function cliServerName(mcpUrl: string): string {
-  const host = URL.parse(mcpUrl)?.hostname.toLowerCase() ?? '';
-  const match = /^mcp-([a-z0-9-]+)\.ventrilo\.ai$/u.exec(host);
-  return match?.[1] === undefined ? 'ventrilo' : `ventrilo-${match[1]}`;
-}
-
 function copyField(id: string, value: string, label: string): string {
   return `<div class="copy"><code id="${id}">${escape(value)}</code><button type="button" class="icon" data-copy="${id}" aria-label="${escape(label)}"></button></div>`;
 }
 
-/** Choosing the app and route are steps 1–2 for every guide, so `setupScript` can switch in place. */
+/** Choosing the app is step 1 for every guide, so `setupScript` can switch apps in place. */
 function guideRail(app: SetupApp, steps: readonly GuideStep[]): string {
-  const items = [
-    'Choose your AI app',
-    'Choose setup',
-    ...steps.map(({ label }) => label),
-  ]
+  const items = ['Choose your AI app', ...steps.map(({ label }) => label)]
     .map(
       (label, index) =>
         `<li${index === 0 ? ' aria-current="step"' : ''}><button type="button">${escape(label)}</button></li>`,
@@ -1071,74 +1048,12 @@ function guideSteps(app: SetupApp, steps: readonly GuideStep[]): string {
       const next = last
         ? '<button type="button" class="finish">Finish setup</button>'
         : '<button type="button" class="next">Next</button>';
-      const shot =
-        image === undefined
-          ? ''
-          : `\n<img src="/assets/guide-${image.name}.jpg" alt="${escape(image.alt)}" width="${String(image.width)}" height="${String(image.height)}">`;
-      return `<section class="step${image === undefined ? ' single' : ''}" data-app="${app}" data-step="${String(index + 2)}" hidden><div><div>${last ? '<p class="eyebrow">Final step</p>' : ''}<h1 tabindex="-1">${escape(title)}</h1><p class="lead">${escape(lead)}</p></div>
+      return `<section class="step" data-app="${app}" data-step="${String(index + 1)}" hidden><div><div>${last ? '<p class="eyebrow">Final step</p>' : ''}<h1 tabindex="-1">${escape(title)}</h1><p class="lead">${escape(lead)}</p></div>
 <ol role="list">${instructions.map((item) => `<li>${item}</li>`).join('')}</ol>
-<div class="actions"><button type="button" class="ghost back">Back</button>${open ?? next}</div>${last ? '<p class="finish-status" role="status"></p>' : ''}</div>${shot}</section>`;
+<div class="actions">${open ?? `<button type="button" class="ghost back">Back</button>${next}`}</div>${last ? '<p class="finish-status" role="status"></p>' : ''}</div>
+<img src="/assets/guide-${image.name}.jpg" alt="${escape(image.alt)}" width="${String(image.width)}" height="${String(image.height)}"></section>`;
     })
     .join('\n');
-}
-
-function cliInstallHint(options: {
-  readonly cliName: string;
-  readonly webName: string;
-  readonly copyId: string;
-  readonly command: string;
-  readonly altNote: string;
-}): string {
-  return `<details class="install-hint"><summary>Don’t have ${escape(options.cliName)} installed?</summary><div class="install-hint-body"><p>Install ${escape(options.cliName)} first, then run the command above:</p>${copyField(options.copyId, options.command, `Copy ${options.cliName} install command`)}<p>${options.altNote}</p><button type="button" class="link switch-web">Use ${escape(options.webName)} on the web instead</button></div></details>`;
-}
-
-function claudeCodeGuide(links: SetupLinks): readonly GuideStep[] {
-  const name = cliServerName(links.mcp);
-  const command = `claude mcp add --transport http --scope user ${name} ${links.mcp} && claude mcp login ${name}`;
-  const install = cliInstallHint({
-    cliName: 'Claude Code',
-    webName: 'Claude',
-    copyId: 'claude-code-install-cmd',
-    command: 'curl -fsSL https://claude.ai/install.sh | bash',
-    altNote:
-      'macOS / Linux. On Windows PowerShell run <code>irm https://claude.ai/install.ps1 | iex</code>, or with Homebrew run <code>brew install --cask claude-code</code>.',
-  });
-  return [
-    {
-      label: 'Run command and approve',
-      title: 'Run one command in your terminal',
-      lead: 'Paste this into your terminal. Chrome opens right away to approve Ventrilo—and every run streams live in your Monitor.',
-      instructions: [
-        `<span><strong>Run in Terminal:</strong> adds Ventrilo and starts sign-in.</span>${copyField('claude-code-cmd', command, 'Copy Claude Code command')}${install}`,
-        'In the Ventrilo tab that opens, click “Connect”.',
-        'Come back to this tab—it updates automatically—or click “Finish setup”.',
-      ],
-    },
-  ];
-}
-
-function codexGuide(links: SetupLinks): readonly GuideStep[] {
-  const name = cliServerName(links.mcp);
-  const command = `codex mcp add ${name} --url ${links.mcp}`;
-  const install = cliInstallHint({
-    cliName: 'Codex',
-    webName: 'ChatGPT',
-    copyId: 'codex-install-cmd',
-    command: 'npm install -g @openai/codex',
-    altNote: `Or on macOS with Homebrew: <code>brew install --cask codex</code>. On older Codex versions, run <code>codex mcp login ${escape(name)}</code> if Chrome doesn’t open automatically.`,
-  });
-  return [
-    {
-      label: 'Run command and approve',
-      title: 'Run one command in your terminal',
-      lead: 'Paste this into your terminal. Chrome opens right away to approve Ventrilo—and every run streams live in your Monitor.',
-      instructions: [
-        `<span><strong>Run in Terminal:</strong> adds Ventrilo and starts sign-in.</span>${copyField('codex-cmd', command, 'Copy Codex command')}${install}`,
-        'In the Ventrilo tab that opens, click “Connect”.',
-        'Come back to this tab—it updates automatically—or click “Finish setup”.',
-      ],
-    },
-  ];
 }
 
 function claudeGuide(links: SetupLinks): readonly GuideStep[] {
@@ -1331,26 +1246,10 @@ ${localAppsSection(links.mcp, browser !== undefined)}</div>
   }
   const claude = claudeGuide(links);
   const chatgpt = chatgptGuide(links);
-  const claudeCode = claudeCodeGuide(links);
-  const codex = codexGuide(links);
-  type SetupFamily = 'Claude' | 'ChatGPT';
-  const switchTo = (family: SetupFamily) =>
-    `<button type="button" data-family="${family}" aria-pressed="${String(family === 'Claude')}">${appMarks[family]}${family}</button>`;
-  const familyChoice = (family: SetupFamily, text: string) =>
-    `<label><input type="radio" name="setup-app" value="${family}"${family === 'Claude' ? ' checked' : ''}>${appMarks[family]}${family}<span>${text}</span></label>`;
-  const routeStep = (options: {
-    readonly family: SetupFamily;
-    readonly webTitle: string;
-    readonly webDuration: string;
-    readonly webText: string;
-    readonly cliTitle: string;
-    readonly cliText: string;
-  }) => {
-    const group = `setup-route-${options.family.toLowerCase()}`;
-    return `<section class="step choose" data-family="${options.family}" data-step="1" hidden><div><div><h1 tabindex="-1">How do you use ${options.family}?</h1><p class="lead">Pick your setup route. Both stream runs live to your Monitor.</p></div>
-<div class="choices" role="radiogroup" aria-label="${options.family} setup route"><label><input type="radio" name="${group}" data-route value="web" checked>${appMarks[options.family]}${options.webTitle}<span>${options.webDuration}</span><span>${options.webText}</span></label><label><input type="radio" name="${group}" data-route value="cli">${appMarks[options.family]}${options.cliTitle}<span>~20 sec</span><span>${options.cliText}</span></label></div>
-<div class="actions"><button type="button" class="ghost back">Back</button><button type="button" class="next"><span>Continue with <span class="app-name">${options.family}</span></span></button></div></div></section>`;
-  };
+  const switchTo = (app: SetupApp) =>
+    `<button type="button" data-app="${app}" aria-pressed="${String(app === 'Claude')}">${appMarks[app]}${app}</button>`;
+  const choice = (app: SetupApp, duration: string, text: string) =>
+    `<label><input type="radio" name="setup-app" value="${app}"${app === 'Claude' ? ' checked' : ''}>${appMarks[app]}${app}<span>${duration}</span><span>${text}</span></label>`;
   return page(
     'Set up Ventrilo',
     `<header class="bar"><span class="brand" role="img" aria-label="Ventrilo"></span>
@@ -1358,36 +1257,15 @@ ${localAppsSection(links.mcp, browser !== undefined)}</div>
 <div class="account">${email === null ? '' : `<span>Signed in as ${escape(email)}</span>`}${signOutForm(browser === undefined ? appSetupGuidesPath : undefined, true)}</div></header>
 ${browser === undefined ? '' : extensionStep(browser.install, true)}
 <section id="setup-apps" aria-labelledby="setup-apps-title"${browser === undefined ? '' : ' hidden'}>
-<div class="rail"><h2 id="setup-apps-title">Connect <span class="rail-name">Claude</span></h2>${guideRail('Claude', claude)}${guideRail('ChatGPT', chatgpt)}${guideRail('Claude Code', claudeCode)}${guideRail('Codex', codex)}
-<div class="progress"><span role="status">Step 1 of ${String(claude.length + 2)}</span><i></i></div></div>
+<div class="rail"><h2 id="setup-apps-title">Connect <span class="app-name">Claude</span></h2>${guideRail('Claude', claude)}${guideRail('ChatGPT', chatgpt)}
+<div class="progress"><span role="status">Step 1 of ${String(claude.length + 1)}</span><i></i></div></div>
 <div class="stage"><section class="step choose" data-step="0"><div><div><h1 tabindex="-1">Which AI app do you want to connect to your browser?</h1><p class="lead">Pick one to start. You can connect others later.</p></div>
-<div class="choices" role="radiogroup" aria-label="AI app">${familyChoice('Claude', 'Claude on web & Desktop, or Claude Code.')}${familyChoice('ChatGPT', 'ChatGPT on web & Desktop, or Codex.')}</div>
-<div class="actions"><button type="button" class="next"><span>Continue with <span class="family-name">Claude</span></span></button><a class="button ghost" href="/monitor/">Already connected? Open Monitor</a></div></div></section>
-${routeStep({
-  family: 'Claude',
-  webTitle: 'Claude (Web & Desktop)',
-  webDuration: '~1 min',
-  webText:
-    'Works in claude.ai, Claude Desktop, and Claude Code via custom connector.',
-  cliTitle: 'Claude Code',
-  cliText: 'One command for Claude Code only (doesn’t add to claude.ai chat).',
-})}
-${routeStep({
-  family: 'ChatGPT',
-  webTitle: 'ChatGPT (Web & Desktop)',
-  webDuration: '~2 min',
-  webText: 'Works in chatgpt.com and ChatGPT Desktop via custom MCP plugin.',
-  cliTitle: 'Codex (CLI & app)',
-  cliText: 'One command for Codex only (doesn’t add to chatgpt.com chat).',
-})}
+<div class="choices" role="radiogroup" aria-label="AI app">${choice('Claude', '~1 min', 'Adds Ventrilo as a custom connector in claude.ai (works on web, Desktop & Claude Code).')}${choice('ChatGPT', '~2 min', 'Adds Ventrilo as a custom MCP plugin in chatgpt.com (works on web, Desktop & Codex).')}</div>
+<div class="actions"><button type="button" class="next"><span>Continue with <span class="app-name">Claude</span></span></button><a class="button ghost" href="/monitor/">Already connected? Open Monitor</a></div></div></section>
 ${guideSteps('Claude', claude)}
 ${guideSteps('ChatGPT', chatgpt)}
-${guideSteps('Claude Code', claudeCode)}
-${guideSteps('Codex', codex)}
 ${connectedPanel('Claude', 'claude.ai')}
 ${connectedPanel('ChatGPT', 'chatgpt.com')}
-${connectedPanel('Claude Code', 'localhost')}
-${connectedPanel('Codex', 'localhost')}
 ${connectedPanel(null, null)}</div></section>`,
     (browser === undefined ? '' : browser.meta + browserSetupScriptTag) +
       '<script type="module" src="/setup/page.js"></script>',
