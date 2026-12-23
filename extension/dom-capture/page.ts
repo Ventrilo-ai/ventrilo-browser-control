@@ -4288,14 +4288,18 @@ export async function inspectDocument(
 
   function hasSensitiveEditableDescendant(
     root: Element,
-    elementType = Element,
+    realm = globalThis,
   ): boolean {
     const stack: Node[] = Array.from(ofNode(root, 'childNodes'));
     while (stack.length > 0) {
       withinBudget();
       const node = stack.pop();
-      if (!(node instanceof elementType)) continue;
-      if (matchesSelector(node, fields.sensitive) || isCssMaskedEditable(node))
+      if (!(node instanceof realm.Element)) continue;
+      // Inherited editability has no attribute. Check it in the editor's realm.
+      if (
+        matchesSelector(node, fields.sensitive) ||
+        isCssMaskedEditable(node, undefined, realm.HTMLElement)
+      )
         return true;
       for (const child of ofNode(node, 'childNodes')) stack.push(child);
     }
@@ -5816,8 +5820,8 @@ export async function inspectDocument(
         requireOrdinaryInput(active);
         const { editor } = proxy;
         if (
-          hasSensitiveEditableDescendant(editor, proxy.realm.Element) ||
-          isCssMaskedEditable(editor)
+          hasSensitiveEditableDescendant(editor, proxy.realm) ||
+          isCssMaskedEditable(editor, undefined, proxy.realm.HTMLElement)
         )
           throw new SensitiveFieldError(
             'This editor requires manual entry in Chrome.',

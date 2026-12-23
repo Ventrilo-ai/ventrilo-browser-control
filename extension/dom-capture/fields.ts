@@ -74,7 +74,10 @@ export const fieldSelectors = {
   ].join(', '),
 } as const;
 
-function isEditableForTextSecurity(element: Element): boolean {
+function isEditableForTextSecurity(
+  element: Element,
+  htmlElementType: typeof HTMLElement,
+): boolean {
   const tag = ofElement(element, 'localName');
   if (tag === 'textarea') return true;
   if (tag === 'input') {
@@ -86,8 +89,8 @@ function isEditableForTextSecurity(element: Element): boolean {
     return !nonTextInputTypeSet.has(type);
   }
   if (
-    typeof HTMLElement === 'function' &&
-    element instanceof HTMLElement &&
+    typeof htmlElementType === 'function' &&
+    element instanceof htmlElementType &&
     ofHTMLElement(element, 'isContentEditable')
   )
     return true;
@@ -110,8 +113,9 @@ function isEditableForTextSecurity(element: Element): boolean {
 export function isCssMaskedEditable(
   element: Element,
   style?: CSSStyleDeclaration,
+  htmlElementType = globalThis.HTMLElement,
 ): boolean {
-  if (!isEditableForTextSecurity(element)) return false;
+  if (!isEditableForTextSecurity(element, htmlElementType)) return false;
   const computed =
     style ??
     (typeof getComputedStyle === 'function' ? getComputedStyle(element) : null);
