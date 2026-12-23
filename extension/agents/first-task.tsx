@@ -11,6 +11,7 @@ import {
 } from 'react';
 import {
   appStartUrls,
+  isLoopbackHost,
   starterPrompts,
   type AgentHost,
   type ConnectedApp,
@@ -158,8 +159,10 @@ export function FirstTask({
     };
   }, [report]);
 
-  const { connected, host } = connectedApp(connectedApps);
-  const startUrl = embedded || host === null ? undefined : appStartUrls[host];
+  const { connected, host, web } = connectedApp(connectedApps);
+  const displayHost = host === 'Antigravity' ? 'Google Antigravity' : host;
+  const startUrl =
+    embedded || !web || host === null ? undefined : appStartUrls[host];
 
   async function copy(prompt: string): Promise<void> {
     let result: CopyReport['result'] = 'copied';
@@ -195,11 +198,12 @@ export function FirstTask({
             </svg>
           </div>
           <h2 id={`${id}-title`}>
-            Ventrilo is connected{host === null ? '' : ` to ${host}`}
+            Ventrilo is connected
+            {displayHost === null ? '' : ` to ${displayHost}`}
           </h2>
           <p>
-            {host ?? 'Your AI app'} can now see and use pages in your browser
-            when you ask it to. Tasks show up here, live.
+            {displayHost ?? 'Your AI app'} can now see and use pages in your
+            browser when you ask it to. Tasks show up here, live.
           </p>
         </div>
       ) : (
@@ -226,7 +230,7 @@ export function FirstTask({
       )}
       <div className="first-task-starter">
         <div className="first-task-starter-head">
-          <h3>Try one in {host ?? 'your AI app'}</h3>
+          <h3>Try one in {displayHost ?? 'your AI app'}</h3>
           {startUrl === undefined ? null : (
             <a
               className="button primary"
@@ -234,7 +238,7 @@ export function FirstTask({
               target="_blank"
               rel="noreferrer"
             >
-              Start in {host}
+              Start in {displayHost}
               <OpenIcon />
             </a>
           )}
@@ -290,17 +294,23 @@ export type ConnectedAppsState =
       readonly connected?: boolean | undefined;
     };
 
-/** The newest active app, preferring one that has already used its access. */
+/** The newest active app, preferring one that has exchanged or used its access. */
 function connectedApp(state: ConnectedAppsState): {
   readonly connected: boolean;
   readonly host: AgentHost | null;
+  readonly web: boolean;
 } {
-  if (state.kind !== 'loaded') return { connected: false, host: null };
+  if (state.kind !== 'loaded')
+    return { connected: false, host: null, web: false };
   const active = state.apps.filter((app) => !app.revoked);
-  const app = active.find((app) => app.lastUsedAt !== null) ?? active[0];
+  const app =
+    active.find(
+      (item) => item.exchanged === true || item.lastUsedAt !== null,
+    ) ?? active[0];
   return {
     connected: state.connected ?? app !== undefined,
     host: app === undefined ? null : appHost(app),
+    web: app !== undefined && !isLoopbackHost(app.redirectHost ?? ''),
   };
 }
 

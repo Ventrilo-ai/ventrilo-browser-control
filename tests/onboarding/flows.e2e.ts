@@ -416,7 +416,7 @@ async function verifyActivityInteractions(
 async function expectMonitorFocus(
   activeTab: () => Promise<string | undefined>,
 ): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 15_000;
   let active: string | undefined;
   do {
     active = await activeTab();

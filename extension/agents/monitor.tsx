@@ -880,7 +880,15 @@ export function Monitor({
     }
     async function readApps(): Promise<void> {
       const result = await store.readConnectedApps(true);
-      show({ kind: 'loaded', ...result });
+      if (current) {
+        setConnectedApps((previous) =>
+          result.connected &&
+          result.apps.length === 0 &&
+          previous.kind === 'loaded'
+            ? { kind: 'loaded', connected: true, apps: previous.apps }
+            : { kind: 'loaded', ...result },
+        );
+      }
       // Home names the connected app. Until then it only says one is connected.
       if (current && result.connected) {
         const { apps } = await store.readConnectedApps();

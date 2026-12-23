@@ -7,9 +7,11 @@ import {
   type RefObject,
 } from 'react';
 import {
+  agentHost,
   appSetupGuidesPath,
   isLoopbackHost,
   oauthAgentHost,
+  refineAgentHost,
   type AgentHost,
   type ConnectedApp,
 } from '../../src/monitor/index.ts';
@@ -41,11 +43,16 @@ function verifiedPublisherHost(publisherHost: string | null): AgentHost | null {
 }
 
 export function appHost(app: ConnectedApp): AgentHost | null {
-  const host = oauthAgentHost(app.name, app.redirectHost, app.publisherHost);
-  if (host !== null) return host;
-  if (isLoopbackHost(app.redirectHost ?? ''))
-    return verifiedPublisherHost(app.publisherHost);
-  return null;
+  if (isLoopbackHost(app.redirectHost ?? '')) {
+    if (app.publisherHost !== null) {
+      const publisher = verifiedPublisherHost(app.publisherHost);
+      return publisher === null
+        ? null
+        : refineAgentHost(publisher, agentHost(app.name));
+    }
+    return agentHost(app.name);
+  }
+  return oauthAgentHost(app.name, app.redirectHost, app.publisherHost);
 }
 
 export function appName(app: ConnectedApp, host = appHost(app)): string {

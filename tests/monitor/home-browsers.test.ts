@@ -680,6 +680,28 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
     assert.equal(connectionLabel(remoteUnverified), 'custom.example');
     assert.equal(appSourceLabel(remoteUnverified), 'custom.example');
 
+    const spoofedLoopbackCimd = {
+      ...connectedApp('127.0.0.1'),
+      publisherHost: 'evil.example',
+      name: 'Claude',
+      id: 'client_spoof1',
+    };
+    assert.equal(appHost(spoofedLoopbackCimd), null);
+    assert.equal(appName(spoofedLoopbackCimd), 'Claude');
+    assert.equal(
+      appSourceLabel(spoofedLoopbackCimd),
+      'evil.example · Local app',
+    );
+
+    const mismatchedPublisher = {
+      ...connectedApp('127.0.0.1'),
+      publisherHost: 'claude.ai',
+      name: 'Codex',
+      id: 'client_spoof2',
+    };
+    assert.equal(appHost(mismatchedPublisher), 'Claude');
+    assert.equal(appSourceLabel(mismatchedPublisher), 'Claude · Local app');
+
     const webChatgpt = { ...codex, redirectHost: 'chatgpt.com' };
     assert.equal(appHost(webChatgpt), 'ChatGPT');
     assert.equal(connectionLabel(webChatgpt), 'ChatGPT');
@@ -776,6 +798,31 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
     assert.match(render(chatgpt), /Ventrilo is connected to ChatGPT</u);
     assert.match(render(chatgpt), /href="https:\/\/chatgpt\.com\/"/u);
     assert.doesNotMatch(render(chatgpt, true), /Start in/u);
+
+    const newlyExchanged = render({
+      kind: 'loaded',
+      connected: true,
+      apps: [
+        { ...app('claude.ai', null), exchanged: false },
+        { ...app('chatgpt.com', null), exchanged: true },
+        app('claude.ai', 1),
+      ],
+    });
+    assert.match(newlyExchanged, /Ventrilo is connected to ChatGPT</u);
+
+    const localApp = render({
+      kind: 'loaded',
+      connected: true,
+      apps: [
+        {
+          ...app('127.0.0.1', null),
+          name: 'Claude',
+          exchanged: true,
+        },
+      ],
+    });
+    assert.match(localApp, /Ventrilo is connected to Claude</u);
+    assert.doesNotMatch(localApp, /Start in/u);
 
     const unnamed = render({ ...chatgpt, apps: [app('example.com', 1)] });
     assert.match(unnamed, /Ventrilo is connected</u);

@@ -1172,10 +1172,6 @@ button.choice-trigger[data-active] {
   line-height: var(--leading-sm);
   font-weight: 600;
 }
-.setup-pill .ui-icon {
-  width: 14px;
-  height: 14px;
-}
 .setup-step {
   background: var(--color-surface);
   box-shadow: var(--shadow-card);

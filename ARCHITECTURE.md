@@ -1881,35 +1881,31 @@ place. The last step's Finish setup reads the connected apps and either shows
 the connected panel or says the app is not connected yet. Monitor Access opens
 the same guides directly, even from a profile that has not enrolled. While a
 guide is open it listens on the Monitor's live channel and reads the connected
-apps; an app that was not connected when the page loaded and has since used its
-access replaces the guide with the connected panel. Approvals that were never
-exchanged keep the guide. Monitor's first-task Home shows the same confirmation,
-and both take their starter prompts from Monitor's `first-task.ts`. When an AI
-app started setup, explicit browser enrollment resumes the pending app
-authorization. App authorization shows the client, account, access details and
-Connect/Cancel controls. Approving an AI app does not enroll a browser. A
-Connect page open longer than its ten-minute approval reloads itself once
-installation is detected.
+apps; an app that was not connected when the page loaded and has since completed
+token exchange or used its access replaces the guide with the connected panel.
+Approvals that were never exchanged keep the guide. Monitor's first-task Home
+shows the same confirmation, and both take their starter prompts from Monitor's
+`first-task.ts`. When an AI app started setup, explicit browser enrollment
+resumes the pending app authorization. App authorization shows the client,
+account, access details and Connect/Cancel controls. Approving an AI app does
+not enroll a browser. A Connect page open longer than its ten-minute approval
+reloads itself once installation is detected.
 
-Approval sends the original tab to the registered callback. During initial
-onboarding (when the account has no active connected AI app grants yet),
-approval includes the Monitor handoff and the extension opens a separate
-inactive waiting tab; after a successful code exchange, the account bridge
-atomically records the grant's exchange marker, a recent-exchange timestamp
-(covering Workers KV's two-minute propagation window and the ten-minute
-overlapping-handoff arbitration window), and the short-lived, session-bound
-onboarding receipt if no overlapping exchange has already won it, then the
-waiting tab becomes the active Monitor home. New grants require exchange or
-usage evidence so unexchanged approvals do not suppress onboarding retries,
-while pre-upgrade grants without the tracking flag remain counted unless
-revoked. Once the account already has an active connected AI app (or if existing
-grants cannot be confirmed), approval omits the Monitor handoff and redirects
-directly back to the AI app callback. Cancel and failed exchanges do not trigger
-the handoff. Chrome extensions without the waiting-tab message still reach the
-OAuth callback. Plugin Run setup can open an account-bound Monitor home link
-when the host already has app authorization. `browsers` returns `setup_url` and
-a next step while no browser is connected. If a single-use approval expires, the
-notice links to `/setup`.
+Approval sends the original tab to the registered callback and includes the
+Monitor handoff when the extension is active, opening a separate inactive
+waiting tab; after a successful code exchange, the account bridge atomically
+records the grant's exchange marker, a recent-exchange timestamp (covering
+Workers KV's two-minute propagation window and retained across the ten-minute
+window for rollback compatibility), and the short-lived, session-bound
+onboarding receipt, then the waiting tab becomes the active Monitor home. New
+grants require exchange or usage evidence so unexchanged approvals do not count
+as connected, while pre-upgrade grants without the tracking flag remain counted
+unless revoked. Cancel and failed exchanges do not trigger the handoff. Chrome
+extensions without the waiting-tab message still reach the OAuth callback.
+Plugin Run setup can open an account-bound Monitor home link when the host
+already has app authorization. `browsers` returns `setup_url` and a next step
+while no browser is connected. If a single-use approval expires, the notice
+links to `/setup`.
 
 Browser names can be edited or reset in Monitor Settings → Browsers. An empty
 browser list links to Setup for the Chrome profile that opens it. Sign-in

@@ -385,6 +385,10 @@ void it('tracks use, revokes account grants only through a current hosted sessio
     await recordAppGrantExchange(namespace, account, sibling),
     'recorded',
   );
+  assert.deepEqual(
+    [...(await readExchangedAppGrants(namespace, account, ids))],
+    [chosen, sibling],
+  );
   assert.equal(
     await hasConnectedAppGrant(namespace, account, {
       includeRecent: true,
@@ -394,7 +398,7 @@ void it('tracks use, revokes account grants only through a current hosted sessio
     true,
   );
   // After the 2-minute KV-lag window expires, recent-only checks stop short-circuiting,
-  // while overlapping onboarding arbitration still covers the full 10-minute handoff window.
+  // while subsequent app exchanges still record onboarding receipts for Monitor handoff.
   context.mock.timers.tick(120_001);
   assert.equal(
     await hasConnectedAppGrant(namespace, account, {
@@ -515,3 +519,37 @@ for (const kind of ['allow', 'revoke', 'record-exchange'] as const) {
     assert.equal(records.size, 0);
   });
 }
+
+void it('treats 400 from an older DO as empty in readExchangedAppGrants and fails on 410', async (context) => {
+  const namespaceWithStatus = (status: number): DurableObjectNamespace => ({
+    newUniqueId: unavailable,
+    idFromName: unavailable,
+    idFromString: unavailable,
+    get: unavailable,
+    jurisdiction: unavailable,
+    getByName(owner) {
+      const stub: ReturnType<DurableObjectNamespace['getByName']> = {
+        id: { toString: () => owner, equals: () => false },
+        connect: unavailable,
+        fetch: unavailable,
+      };
+      context.mock.method(stub, 'fetch', () =>
+        Promise.resolve(new Response(null, { status })),
+      );
+      return stub;
+    },
+  });
+
+  assert.deepEqual(
+    [
+      ...(await readExchangedAppGrants(namespaceWithStatus(400), 'acct', [
+        'g1',
+      ])),
+    ],
+    [],
+  );
+  await assert.rejects(
+    readExchangedAppGrants(namespaceWithStatus(410), 'acct', ['g1']),
+    /AI app exchange state could not be read\./u,
+  );
+});

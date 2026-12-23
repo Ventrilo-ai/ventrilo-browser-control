@@ -250,7 +250,7 @@ button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-ra
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}.sign-in [data-loading]::before,#checking-extension::before,#app-connection[data-loading]::before,.card:has(#app-callback),.card:has(#app-callback) .actions{animation:none}}
 @media (max-width:960px){main.split{grid-template-columns:minmax(0,1fr)}.art{display:none}}
 @media (max-width:1080px){.setup #setup-apps{grid-template-columns:minmax(0,1fr);align-content:start}.rail{width:auto;padding:var(--space-16) var(--space-24);border:0;background:none}.rail ol{display:none}.rail .progress{margin-top:var(--space-12)}.stage{padding-top:var(--space-16)}.step{grid-template-columns:minmax(0,600px);justify-content:center}.account span{display:none}.step>img{max-height:none}}
-@media (max-width:1120px){.bar{display:flex;flex-wrap:wrap;justify-content:space-between;padding-inline:var(--space-24)}.switch{order:1;width:100%;flex-wrap:wrap}.switch button{flex:1 1 auto}}
+@media (max-width:820px){.bar{display:flex;flex-wrap:wrap;justify-content:space-between;padding-inline:var(--space-24)}.switch{order:1;width:100%}.switch button{flex:1 1 auto}}
 @media (max-width:600px){main{padding:var(--space-24) var(--space-12)}.card{padding:var(--space-24)}h1{font-size:28px}.choices{grid-template-columns:minmax(0,1fr)}.connected h1{font-size:32px;line-height:1.15}.connected .actions a{flex:1 1 100%}.connected{padding:var(--space-24)}}
 @media (max-height:540px){main{padding-block:var(--space-16)}.card{padding:var(--space-20) var(--space-24)}.card .brand{margin-bottom:var(--space-12)}}`;
 
@@ -1196,7 +1196,7 @@ function connectedPanel(
   app: SetupApp | null,
   redirectHost: string | null,
 ): string {
-  const slug = app?.toLowerCase().replace(/\s+/gu, '-') ?? 'other';
+  const slug = app?.toLowerCase() ?? 'other';
   const id = `connected-${slug}`;
   const name = app ?? 'Your AI app';
   const startUrl = app === null ? undefined : appStartUrls[app];

@@ -1052,6 +1052,8 @@ void it('serves the no-login /local-cli enablement page and script without cooki
   assert.match(html, /Use Stop in a tab/u);
   assert.doesNotMatch(html, /Replay steps with Monitor/u);
   assert.match(html, /\/assets\/local-cli-monitor-preview\.jpg/u);
+  assert.match(html, /\/assets\/art-page-light\.jpg/u);
+  assert.doesNotMatch(html, /\/assets\/hero-bg\.jpg/u);
   assert.doesNotMatch(html, /Continue with Google|Continue with ChatGPT/u);
   assert.match(
     html,

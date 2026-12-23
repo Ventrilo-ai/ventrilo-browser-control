@@ -131,7 +131,7 @@ export async function readExchangedAppGrants(
       kind: 'read-exchanged',
       ids: ids.slice(offset, offset + readBatchSize),
     });
-    if (response.status === 400 || response.status === 410) return exchanged;
+    if (response.status === 400) return exchanged;
     if (!response.ok)
       throw new Error('AI app exchange state could not be read.');
     for (const id of exchangedIdsSchema.parse(await response.json()).ids)

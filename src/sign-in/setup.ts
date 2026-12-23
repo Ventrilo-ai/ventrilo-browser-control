@@ -52,13 +52,22 @@ if (guide) {
   const switcher = document.querySelector('.switch');
   const choices = [...guide.querySelectorAll('[name=setup-app]')];
   const lists = [...rail.querySelectorAll('ol')];
+  const total = lists[0].children.length;
   let app = choices.find((choice) => choice.checked).value;
   let current = 0;
   let panel = null;
-  const totalFor = (name) => (lists.find((list) => list.dataset.app === name) ?? lists[0]).children.length;
+  let finishing = false;
+  let reading = false;
+  let readsLeft = 0;
+  let timer;
+  const report = (text) => {
+    for (const status of guide.querySelectorAll('.finish-status')) status.textContent = text;
+  };
+  const resetFinish = () => {
+    finishing = false;
+    report('');
+  };
   const render = () => {
-    const total = totalFor(app);
-    if (current >= total) current = total - 1;
     for (const step of steps)
       step.hidden = panel !== null || Number(step.dataset.step) !== current || (step.dataset.app ?? app) !== app;
     for (const item of panels) item.hidden = item !== panel;
@@ -81,18 +90,26 @@ if (guide) {
     for (const button of switcher.children) button.setAttribute('aria-pressed', String(button.dataset.app === app));
   };
   const show = (index, shownPanel = null) => {
+    resetFinish();
     current = index;
     panel = shownPanel;
     render();
     (panel ?? steps.find((step) => !step.hidden)).querySelector('h1').focus();
   };
-  for (const choice of choices) choice.addEventListener('change', () => { app = choice.value; render(); });
+  for (const choice of choices) choice.addEventListener('change', () => {
+    app = choice.value;
+    resetFinish();
+    render();
+  });
   for (const button of switcher.children) button.addEventListener('click', () => {
     app = button.dataset.app;
     if (panel) show(1);
-    else render();
+    else {
+      resetFinish();
+      render();
+    }
   });
-  for (const list of rail.querySelectorAll('ol'))
+  for (const list of lists)
     [...list.children].forEach((item, at) => item.firstElementChild.addEventListener('click', () => show(at)));
   for (const step of steps) {
     const at = Number(step.dataset.step);
@@ -115,33 +132,40 @@ if (guide) {
     if (!response.ok) throw new Error('Connected apps could not load (' + response.status + ').');
     return (await response.json()).apps.filter((item) => !item.revoked && (item.lastUsedAt !== null || item.exchanged === true));
   };
-  const known = usedApps().then((apps) => new Set(apps.map(({ id }) => id)));
-  known.catch(console.warn);
-  // Finish setup also accepts the chosen app when it was connected before this page loaded.
-  let finishing = false;
-  let reading = false;
-  let readsLeft = 0;
-  let timer;
-  const report = (text) => {
-    for (const status of guide.querySelectorAll('.finish-status')) status.textContent = text;
+  let known = null;
+  let knownRead = null;
+  const readKnown = () => {
+    if (known !== null) return Promise.resolve(known);
+    if (knownRead === null) {
+      knownRead = usedApps()
+        .then((apps) => {
+          known = new Set(apps.map(({ id }) => id));
+          return known;
+        })
+        .catch((cause) => {
+          knownRead = null;
+          throw cause;
+        });
+    }
+    return knownRead;
   };
   const check = async () => {
     clearTimeout(timer);
     if (reading || document.hidden || guide.hidden || panel) return;
     reading = true;
     try {
-      const before = await known;
-      const apps = await usedApps();
+      const hadBaseline = known !== null;
+      const before = await readKnown();
+      const apps = hadBaseline ? await usedApps() : null;
       const chosen = panels.find((item) => item.dataset.app === app)?.dataset.connected;
-      const connected = apps.find(({ id }) => !before.has(id))
-        ?? (finishing ? apps.find(({ redirectHost }) => redirectHost === chosen) : undefined);
+      const list = apps ?? (finishing ? await usedApps() : []);
+      const connected = list.find(({ id }) => !before.has(id))
+        ?? (finishing ? list.find(({ redirectHost }) => redirectHost === chosen) : undefined);
       if (connected) {
         before.add(connected.id);
-        finishing = false;
-        report('');
         const next = panels.find((item) => item.dataset.connected === connected.redirectHost) ?? panels.at(-1);
         app = next.dataset.app ?? app;
-        show(totalFor(app) - 1, next);
+        show(total - 1, next);
         return;
       }
       if (finishing) report('Not connected yet. Finish the steps in ' + app + '. This page updates when it connects.');
@@ -157,10 +181,30 @@ if (guide) {
     readsLeft = 12;
     check();
   };
-  document.addEventListener('visibilitychange', look);
-  const live = new WebSocket(new URL('/monitor/live', location.href.replace(/^http/, 'ws')));
-  live.addEventListener('message', ({ data }) => {
-    if (data === '{"type":"changed"}') look();
-  });
+  let watching = false;
+  const startWatching = () => {
+    if (watching || guide.hidden) return;
+    watching = true;
+    readKnown().catch(console.warn);
+    document.addEventListener('visibilitychange', look);
+    try {
+      const live = new WebSocket(new URL('/monitor/live', location.href.replace(/^http/, 'ws')));
+      live.addEventListener('message', ({ data }) => {
+        if (data === '{"type":"changed"}') look();
+      });
+    } catch (cause) {
+      console.warn(cause);
+    }
+  };
+  startWatching();
+  if (!watching) {
+    const observer = new MutationObserver(() => {
+      if (!guide.hidden) {
+        observer.disconnect();
+        startWatching();
+      }
+    });
+    observer.observe(guide, { attributes: true, attributeFilter: ['hidden'] });
+  }
 }
 `;

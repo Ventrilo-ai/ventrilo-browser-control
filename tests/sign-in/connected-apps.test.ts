@@ -367,3 +367,44 @@ void it('detects active connected apps across recent exchanges, legacy grants an
     false,
   );
 });
+
+void it('marks exchanged grants from readExchanged or expiresAt fallback and omits exchanged when absent', async () => {
+  const futureExpiry = Math.floor(Date.now() / 1_000) + 3_600;
+  const oauth: Pick<OAuthHelpers, 'listUserGrants' | 'lookupClient'> = {
+    listUserGrants: () =>
+      Promise.resolve({
+        items: [
+          grant('exchanged-by-do', {
+            createdAt: 300,
+            metadata: connectedAppMetadata('Claude', 'claude.ai', undefined),
+          }),
+          grant('exchanged-by-expiry', {
+            createdAt: 200,
+            expiresAt: futureExpiry,
+            metadata: connectedAppMetadata('ChatGPT', 'chatgpt.com', undefined),
+          }),
+          grant('abandoned', {
+            createdAt: 100,
+            metadata: connectedAppMetadata('Claude', 'claude.ai', undefined),
+          }),
+        ],
+      }),
+    lookupClient: () => Promise.resolve(null),
+  };
+
+  const result = await readConnectedApps(
+    oauth,
+    account,
+    (ids) => Promise.resolve(ids.map(unusedState)),
+    [],
+    () => Promise.resolve(new Set(['exchanged-by-do'])),
+  );
+  assert.deepEqual(
+    result.apps.map(({ id, exchanged }) => ({ id, exchanged })),
+    [
+      { id: 'exchanged-by-do', exchanged: true },
+      { id: 'exchanged-by-expiry', exchanged: true },
+      { id: 'abandoned', exchanged: undefined },
+    ],
+  );
+});

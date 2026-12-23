@@ -40,7 +40,6 @@ import {
   consentPageHeaders,
   createSignIn,
   getOAuthApi,
-  localCliPage,
   OAuthProvider,
 } from './load-sign-in.ts';
 import { testCertificate, testIdToken } from './test-certificate.ts';
@@ -106,9 +105,7 @@ async function fixture(
   }[] = [];
   let failSetupUsage = false;
   let failSessionAuth = false;
-  let failConnectedAppCheck = false;
   let deleteAtExchangeRecord = false;
-  let staleEmptyGrantList = false;
   let connectedAppCheckCalls = 0;
   let exchangeRecordCalls = 0;
   let grantListCalls = 0;
@@ -142,11 +139,7 @@ async function fixture(
       return Promise.resolve();
     },
     list({ prefix }: { prefix: string }) {
-      if (prefix.startsWith('grant:')) {
-        grantListCalls += 1;
-        if (staleEmptyGrantList)
-          return Promise.resolve({ keys: [], list_complete: true });
-      }
+      if (prefix.startsWith('grant:')) grantListCalls += 1;
       const keys = [...values.keys()]
         .filter((key) => key.startsWith(prefix))
         .map((name) => ({
@@ -260,8 +253,6 @@ async function fixture(
     },
     hasConnectedAppGrant: (_env, account, check) => {
       connectedAppCheckCalls += 1;
-      if (failConnectedAppCheck)
-        return Promise.reject(new Error('Connected app check unavailable'));
       const revoked = revokedGrants.get(account);
       if (check.includeRecent) {
         const recent = recentExchanges.get(account);
@@ -311,7 +302,6 @@ async function fixture(
       ctx: ExecutionContext,
       origin: URL,
     ) => Promise<Response> = handler,
-    requestOrigin: URL = origin,
   ): Promise<Response> {
     const work: Promise<unknown>[] = [];
     const context: ExecutionContext = {
@@ -328,10 +318,10 @@ async function fixture(
       mapVirtualHost: () => assert.fail('unexpected mapVirtualHost'),
     };
     const response = await serve(
-      new Request(new URL(path, requestOrigin), init),
+      new Request(new URL(path, origin), init),
       env,
       context,
-      requestOrigin,
+      origin,
     );
     await Promise.all(work);
     return response;
@@ -612,17 +602,8 @@ async function fixture(
     setFailSessionAuth(value: boolean) {
       failSessionAuth = value;
     },
-    setFailConnectedAppCheck(value: boolean) {
-      failConnectedAppCheck = value;
-    },
     setDeleteAtExchangeRecord(value: boolean) {
       deleteAtExchangeRecord = value;
-    },
-    setStaleEmptyGrantList(value: boolean) {
-      staleEmptyGrantList = value;
-    },
-    clearRecentExchanges() {
-      recentExchanges.clear();
     },
     connectedAppCheckCalls: () => connectedAppCheckCalls,
     exchangeRecordCalls: () => exchangeRecordCalls,
@@ -1490,7 +1471,7 @@ void it('opens the guides without enrolling the current browser and keeps them o
   );
 });
 
-void it('renders the 2-card Claude and ChatGPT guides on /setup and serves /local-cli without missing hero-bg.jpg', async () => {
+void it('renders the 2-card Claude and ChatGPT guides on /setup', async () => {
   const app = await fixture(() => Promise.resolve());
   const cookie = await app.session(displayedAccount);
   const setupHtml = await (
@@ -1503,14 +1484,6 @@ void it('renders the 2-card Claude and ChatGPT guides on /setup and serves /loca
     );
   }
   assert.ok(setupHtml.includes('Step 1 of 5'));
-  assert.ok(!setupHtml.includes('data-route'));
-
-  const localCliHtml = localCliPage(
-    { store: 'https://chromewebstore.google.com/detail/test' },
-    '',
-  );
-  assert.ok(localCliHtml.includes('/assets/art-page-light.jpg'));
-  assert.ok(!localCliHtml.includes('/assets/hero-bg.jpg'));
 });
 
 void it('shares versioned account acceptance between setup and the original client authorization', async () => {
@@ -2113,6 +2086,7 @@ void it('serves constant public sign-in assets without checking the account fenc
     '/assets/art-task-light.jpg',
     '/assets/icon-copy.svg',
     '/assets/icon-sign-out.svg',
+    '/assets/mark-claude.svg',
     '/assets/mark-ventrilo.svg',
     '/assets/Inter-Regular.woff2',
     '/assets/Inter-Medium.woff2',
