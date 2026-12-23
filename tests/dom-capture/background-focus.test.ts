@@ -288,7 +288,9 @@ void it('does not send Enter to a field disabled by its focus handler', () => {
   target.addEventListener('keydown', () => {
     events.push('keydown');
   });
-  assert.throws(actions.enter, /disabled or inert/);
+  assert.throws(() => {
+    actions.enter();
+  }, /disabled or inert/);
   assert.equal(target.disabled, true);
   assert.equal(events.includes('keydown'), false);
   assert.equal(events.includes('default'), false);
