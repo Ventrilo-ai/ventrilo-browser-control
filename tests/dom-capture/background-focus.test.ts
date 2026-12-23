@@ -19,6 +19,7 @@ class Field extends EventTarget {
   readonly ownerDocument: Page;
   isConnected = true;
   readOnly = false;
+  disabled = false;
   sensitive = false;
   value = '30 units';
   selections = 0;
@@ -29,8 +30,8 @@ class Field extends EventTarget {
   getRootNode(): Page {
     return this.ownerDocument;
   }
-  getAttribute(): null {
-    return null;
+  getAttribute(name: string): string | null {
+    return name === 'aria-disabled' && this.disabled ? 'true' : null;
   }
 }
 
@@ -61,6 +62,8 @@ function isActions(value: unknown): value is Actions {
 }
 
 const source = compilePageFunctions([
+  'isEnabled',
+  'requireEnabled',
   'withFieldFocus',
   'clickPoint',
   'prepareWrite',
@@ -128,13 +131,14 @@ function fixture() {
       pointReference: () => ({ node: target }),
       sourceReference: () => ({ node: target }),
       interactionTarget: () => target,
+      hitAtPoint: () => target,
       livePointSignature: () => 'stable',
       caretAtPoint: () => null,
       resolveStyle: () => undefined,
       isTextControl: (field: object) => field instanceof Field,
       fieldAncestor: (field: Field) => field.sensitive,
-      isEnabled: () => true,
-      requireEnabled: () => undefined,
+      matchesSelector: () => false,
+      parentOf: () => null,
       requireOrdinaryInput: () => undefined,
       requireBatchLifetime: () => undefined,
       consumeInputCapture: () => undefined,
@@ -274,4 +278,18 @@ void it('leaves foreground focus to the browser and cleans up after interrupted 
   }, /retain focus/);
   assert.equal(getEventListeners(target, 'focus').length, 1);
   assert.deepEqual(events, []);
+});
+
+void it('does not send Enter to a field disabled by its focus handler', () => {
+  const { target, events, actions } = fixture();
+  target.addEventListener('focusin', () => {
+    target.disabled = true;
+  });
+  target.addEventListener('keydown', () => {
+    events.push('keydown');
+  });
+  assert.throws(actions.enter, /disabled or inert/);
+  assert.equal(target.disabled, true);
+  assert.equal(events.includes('keydown'), false);
+  assert.equal(events.includes('default'), false);
 });
