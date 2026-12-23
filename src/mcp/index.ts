@@ -1459,7 +1459,7 @@ function createServer(
     'write',
     {
       description:
-        'Replace an editable field (native text/number or contenteditable, including shadow DOM) by coordinates ({ view, x, y }) or unique label/placeholder ({ tab|view, label }) and observe (observe="image" default or "text"). Never uses system clipboard; inspect for acceptance and do not replay uncertain input. ' +
+        'Replace text in a native text/number field or contenteditable, including shadow DOM. Coordinates require {view,x,y}. For a unique label/placeholder use {tab,label} or {view,label}. If focus reformats the value, click separately first. Use the returned view to write, or run_steps with write then Enter if needed. Choose observe="image" (default) or "text". Never uses the system clipboard. Verify acceptance and never replay uncertain input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(writeInputSchema.safeExtend(tabInput)),
       ...titled('Fill in a field', {
@@ -1584,7 +1584,7 @@ function createServer(
     'run_steps',
     {
       description:
-        'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) with either view or tab, never both. Put coordinates first with view, before labels or read_text. Observe once (observe="image" default or "text"). Batch only known non-branching steps. Never start with key. Use it after click/write. PageDown only sends a key event. Use scroll to move down a page. Inspect final result and never replay partial input. ' +
+        'Run 1–8 ordered steps ({action:"click"|"write"|"key"|"read_text"}) with either view or tab, never both. Coordinates require view and bind upfront before labels or read_text. Batch only known non-branching steps. If focus reformats a field, click separately first. On the returned view, batch write → Enter (if needed) → click next field. Write that field on the next view. Never start with key. Use it after click/write. PageDown only sends a key event. Use scroll to move down a page. Use standalone write for rich text. Observe once (observe="image" default or "text"). Inspect final result and never replay partial input. ' +
         financialTransactionGuard,
       inputSchema: tabTool(runStepsInputSchema.safeExtend(tabInput)),
       ...titled('Run several page steps', {

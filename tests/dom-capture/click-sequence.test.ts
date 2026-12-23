@@ -4,7 +4,11 @@ import { runInNewContext } from 'node:vm';
 
 import { compilePageFunctions, directMembers } from './page-functions.ts';
 
-const clickSource = compilePageFunctions(['caretAtPoint', 'clickPoint']);
+const clickSource = compilePageFunctions([
+  'caretAtPoint',
+  'withFieldFocus',
+  'clickPoint',
+]);
 
 type Click = (command: object) => unknown;
 function isClick(value: unknown): value is Click {
