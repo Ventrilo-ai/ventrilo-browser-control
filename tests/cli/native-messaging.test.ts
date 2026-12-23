@@ -23,6 +23,7 @@ import { describe, it } from 'node:test';
 import { z } from 'zod';
 
 import {
+  formatNativeStatus,
   formatPageResult,
   pruneCaptureFiles,
   runInit,
@@ -125,6 +126,17 @@ function attachMockExtensionPeer(
     decodeHostReq(chunk);
   });
 }
+
+void it('reports a responding local bridge independently of cloud and pause status', () => {
+  for (const stopped of [true, false]) {
+    const reply = { extensionId: 'test', cloudConnected: false, stopped };
+    assert.deepEqual(formatNativeStatus(reply), {
+      ...reply,
+      localCliConnected: true,
+    });
+  }
+  assert.throws(() => formatNativeStatus({}));
+});
 
 void describe('Chrome Native Messaging framing, manifest, and mutually authenticated IPC bridge', () => {
   void it('encodes and decodes fragmented 4-byte LE frames and reassembles chunked >1 MiB payloads', () => {
@@ -508,6 +520,44 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
     }
   });
 
+  void it('waits for an installed host that binds just after the first CLI request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ventrilo-host-wake-'));
+    const homeDir = join(dir, 'home');
+    const manifestFile = join(dir, `${nativeHostName}.json`);
+    try {
+      const launcher = join(
+        homeDir,
+        'native-host',
+        process.platform === 'win32' ? 'run.cmd' : 'run.sh',
+      );
+      await ensureNativeToken(homeDir);
+      await mkdir(dirname(launcher), { recursive: true });
+      await writeFile(launcher, '');
+      await writeFile(manifestFile, JSON.stringify({ path: launcher }));
+      const request = sendNativeAction(
+        { type: 'host_status' },
+        { homeDir, manifestPathsOverride: [manifestFile] },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 75));
+      const host = await startNativeHost({
+        homeDir,
+        input: new PassThrough(),
+        output: new PassThrough(),
+      });
+      try {
+        assert.deepEqual(await request, {
+          connected: false,
+          extension: null,
+          socketPath: host.socketPath,
+        });
+      } finally {
+        await host.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   void it('prints clickable /local-cli URL on connection failure depending on manifest presence and rejects unsafe POSIX permissions', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ventrilo-cli-errors-'));
     const homeDir = join(dir, 'home');
@@ -530,13 +580,25 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
         ),
       );
 
-      // 2. Manifest installed for THIS homeDir, host not running -> direct enable URL.
-      await writeFile(
-        manifestFile,
-        `${JSON.stringify({ path: join(homeDir, 'native-host', 'run.sh') })}\n`,
-        'utf8',
+      // A manifest alone is not useful if the launcher has gone missing.
+      const launcher = join(
+        homeDir,
+        'native-host',
+        process.platform === 'win32' ? 'run.cmd' : 'run.sh',
       );
+      await writeFile(manifestFile, JSON.stringify({ path: launcher }), 'utf8');
       await ensureNativeToken(homeDir);
+      await assert.rejects(
+        sendNativeAction(
+          { type: 'tabs' },
+          { homeDir, manifestPathsOverride: [manifestFile] },
+        ),
+        /init --home '.*ventrilo-cli-errors-.*home'/u,
+      );
+
+      // 2. Manifest and launcher installed for this home -> direct enable URL.
+      await mkdir(join(homeDir, 'native-host'), { recursive: true });
+      await writeFile(launcher, '');
       await assert.rejects(
         sendNativeAction(
           { type: 'tabs' },
@@ -573,6 +635,11 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
           /non-owner permissions/u,
         );
       }
+      await writeFile(resolveVentriloPaths(homeDir).nativeTokenPath, 'invalid');
+      await assert.rejects(
+        ensureNativeToken(homeDir),
+        /move this file aside.*same home/u,
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -956,7 +1023,8 @@ void describe('Chrome Native Messaging framing, manifest, and mutually authentic
   });
 
   void it('tolerates additive hello/chunk fields, guards POSIX socket unlink by (dev, ino), probes fallback sockets, and diagnoses IPC v>2 mismatches', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ventrilo-compat-ipc-'));
+    // Keep the XDG fixture socket below the 96-byte limit on macOS.
+    const dir = await mkdtemp(join(tmpdir(), 'v-'));
     const token = await ensureNativeToken(dir);
     try {
       // 1. Chunk reassembler accepts additive fields (forward compatibility).
@@ -1175,7 +1243,7 @@ async function assertFallbackSocketEdgeCases(dir: string): Promise<void> {
     'ventrilo-home',
   );
   const longToken = await ensureNativeToken(longHome);
-  const xdgDir = join(dir, 'xdg-probe');
+  const xdgDir = join(dir, 'xdg');
   const candidates = resolveNativeSocketCandidates(longHome, {
     xdgRuntimeDir: xdgDir,
   });

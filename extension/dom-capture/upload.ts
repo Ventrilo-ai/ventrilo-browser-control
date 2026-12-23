@@ -115,11 +115,15 @@ export function runUploadActivation(
           input.dispatchEvent(new Event(events.input, options));
           return;
         }
-        // A detached input cannot bubble to the document. The private event's
-        // submitter carries the native node across worlds without retargeting.
+        // A detached input cannot bubble to the document. Touch.target carries
+        // the native node across worlds even where SubmitEvent.submitter is
+        // retargeted to its shadow host. Only the private event type is sent.
         EventTarget.prototype.dispatchEvent.call(
           target,
-          new SubmitEvent(events.input, { ...options, submitter: input }),
+          new TouchEvent(events.input, {
+            ...options,
+            changedTouches: [new Touch({ identifier: 0, target: input })],
+          }),
         );
       }
 

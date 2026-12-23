@@ -1126,7 +1126,7 @@ void test('Monitor App tools and ui:// resource are gated to verified MCP-Apps h
       return Promise.resolve({ ok: true });
     },
   };
-  const uiUri = 'ui://ventrilo/monitor-v28.html';
+  const uiUri = 'ui://ventrilo/monitor-v29.html';
   const generation = '00000000-0000-4000-8000-000000000001';
   const modernUiMeta = {
     'io.modelcontextprotocol/protocolVersion': '2026-07-28',

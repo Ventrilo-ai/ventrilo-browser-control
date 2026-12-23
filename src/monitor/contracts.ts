@@ -3,6 +3,7 @@ import {
   agentHost,
   agentHostSchema,
   appUsageSchema,
+  isLoopbackHost,
   oauthAgentHost,
   refineAgentHost,
   type AgentHost,
@@ -18,6 +19,7 @@ export {
   agentHostSchema,
   appUsageSchema,
   minLocalStorageLimitBytes,
+  isLoopbackHost,
   oauthAgentHost,
   refineAgentHost,
   type AgentHost,
@@ -180,6 +182,11 @@ export const activityControlVersion = String(latestActivityControlLevel);
 // rolls back to a build whose activity_control ceiling is 8.
 export const focusTargetQuery = 'focus_target';
 export const focusTargetVersion = '1';
+// Additive Monitor opt-in for per-stream steering directives and MCP Events
+// subscription status. Kept separate from activity_control so open pre-steering
+// Monitor clients stay compatible across Worker rollouts and rollbacks.
+export const steeringQuery = 'steering';
+export const steeringVersion = '1';
 export function activityControlLevel(version: string | null): number {
   if (version === null || !/^[1-9]\d*$/u.test(version)) return 0;
   const level = Number(version);
@@ -194,6 +201,20 @@ export function activityControlVersions(min: number): [string, ...string[]] {
     throw new Error(`Invalid activity control min version: ${String(min)}`);
   return [first, ...rest];
 }
+export const activityDirectiveInstructionSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(600);
+export const activityDirectiveReplySchema = z.string().trim().min(1).max(300);
+export const activityDirectiveSchema = z.strictObject({
+  id: z.uuid(),
+  instruction: activityDirectiveInstructionSchema,
+  state: z.enum(['pending', 'acknowledged']),
+  updatedAt: timestamp,
+  reply: activityDirectiveReplySchema.optional(),
+});
+export type ActivityDirective = z.infer<typeof activityDirectiveSchema>;
 export const activityControlSchema = z.strictObject({
   revision: timestamp,
   state: z.enum(['working', 'stopped']),
@@ -201,11 +222,33 @@ export const activityControlSchema = z.strictObject({
   stop_id: z.uuid().optional(),
 });
 export type ActivityControl = z.infer<typeof activityControlSchema>;
-export const activityControlMutationSchema = z.strictObject({
-  chat: chatKeySchema,
-  createdRevision: timestamp,
-  action: z.literal('stop'),
-});
+
+/** Clients that natively support MCP Events live steering from Monitor. */
+export function hostSupportsMcpEvents(
+  host: AgentHost | null | undefined,
+  agent?: string | null,
+): boolean {
+  if (host === 'ChatGPT') return true;
+  if (host !== null && host !== undefined) return false;
+  return typeof agent === 'string' && agent.toLowerCase().includes('chatgpt');
+}
+
+export function formatUnsupportedSteeringMessage(clientName: string): string {
+  return `${clientName} doesn’t yet support messaging from our Monitor. Once they do, we’ll add this in! In the meantime, use ChatGPT to message from here.`;
+}
+export const activityControlMutationSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    chat: chatKeySchema,
+    createdRevision: timestamp,
+    action: z.literal('stop'),
+  }),
+  z.strictObject({
+    chat: chatKeySchema,
+    createdRevision: timestamp,
+    action: z.literal('steer'),
+    instruction: activityDirectiveInstructionSchema,
+  }),
+]);
 export type ActivityControlMutation = z.infer<
   typeof activityControlMutationSchema
 >;
@@ -496,6 +539,8 @@ export const monitorChatSchema = z.strictObject({
   task: savedTaskSchema,
   report: activityReportSchema.nullable(),
   control: activityControlSchema.optional(),
+  directive: activityDirectiveSchema.optional(),
+  mcpEventsSubscribed: z.boolean().optional(),
   agent: agentIdentitySchema.nullable(),
   host: monitorHostSchema,
   chat_url: storedChatUrlSchema,
@@ -758,6 +803,294 @@ export const monitorSnapshotSchema = z.strictObject({
   usage: monitorUsageSchema,
 });
 export type MonitorSnapshot = z.infer<typeof monitorSnapshotSchema>;
+
+/** Validates and decodes a Standard Webhooks `whsec_` base64 signing secret. */
+export function decodeWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
+  if (!secret.startsWith('whsec_'))
+    throw new Error('Webhook secret must start with whsec_.');
+  const encoded = secret.slice('whsec_'.length);
+  let binary: string;
+  try {
+    binary = atob(encoded);
+  } catch (cause) {
+    throw new Error('Webhook secret must contain valid base64 after whsec_.', {
+      cause,
+    });
+  }
+  if (binary.length < 24 || binary.length > 64)
+    throw new Error('Webhook secret must decode to 24–64 bytes.');
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function isBlockedIpv4(
+  octets: readonly [number, number, number, number],
+): boolean {
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  return false;
+}
+
+function parseIpv4Quad(
+  host: string,
+): readonly [number, number, number, number] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4) return null;
+  const nums: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    nums.push(value);
+  }
+  const [a, b, c, d] = nums;
+  if (a === undefined || b === undefined || c === undefined || d === undefined)
+    return null;
+  return [a, b, c, d];
+}
+
+function expandIpv6Hextets(raw: string): readonly number[] | null {
+  let address = raw;
+  const lastColon = address.lastIndexOf(':');
+  if (lastColon !== -1 && address.slice(lastColon + 1).includes('.')) {
+    const quad = parseIpv4Quad(address.slice(lastColon + 1));
+    if (quad === null) return null;
+    const hi = ((quad[0] << 8) | quad[1]).toString(16);
+    const lo = ((quad[2] << 8) | quad[3]).toString(16);
+    address = `${address.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = address.split('::');
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (side === '') return [];
+    const groups = side.split(':');
+    const out: number[] = [];
+    for (const group of groups) {
+      if (!/^[0-9a-f]{1,4}$/iu.test(group)) return null;
+      out.push(Number.parseInt(group, 16));
+    }
+    return out;
+  };
+  const left = parseSide(halves[0] ?? '');
+  const right = halves.length === 2 ? parseSide(halves[1] ?? '') : [];
+  if (left === null || right === null) return null;
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(raw: string): boolean {
+  const hextets = expandIpv6Hextets(raw);
+  if (hextets?.length !== 8) return true;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
+  if (
+    h0 === undefined ||
+    h1 === undefined ||
+    h2 === undefined ||
+    h3 === undefined ||
+    h4 === undefined ||
+    h5 === undefined ||
+    h6 === undefined ||
+    h7 === undefined
+  )
+    return true;
+  // Unspecified ::, loopback ::1, IPv4-compatible ::a.b.c.d, IPv4-mapped ::ffff:a.b.c.d
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0) {
+    if (h5 === 0) return true;
+    if (h5 === 0xffff) {
+      return isBlockedIpv4([h6 >> 8, h6 & 0xff, h7 >> 8, h7 & 0xff]);
+    }
+  }
+  // NAT64 well-known prefix 64:ff9b::/96 or 64:ff9b:1::/48
+  if (h0 === 0x0064 && h1 === 0xff9b) return true;
+  // Discard-only 100::/64
+  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
+  // Teredo 2001:0000::/32, Documentation 2001:db8::/32, 6to4 2002::/16
+  if (h0 === 0x2001 && (h1 === 0 || h1 === 0x0db8)) return true;
+  if (h0 === 0x2002) return true;
+  // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10, multicast ff00::/8
+  if ((h0 & 0xfe00) === 0xfc00) return true;
+  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true;
+  if ((h0 & 0xff00) === 0xff00) return true;
+  return false;
+}
+
+const blockedWebhookSuffixes = [
+  '.localhost',
+  '.local',
+  '.internal',
+  '.arpa',
+  '.lan',
+  '.localdomain',
+];
+
+/**
+ * Validates that an MCP Event webhook callback URL targets a public HTTPS
+ * endpoint on port 443 without credentials, private/reserved IPs, or self-origin.
+ */
+export function assertSafeWebhookUrl(
+  rawUrl: string,
+  ownOrigin?: string,
+): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (cause) {
+    throw new Error('Webhook delivery.url must be a valid https: URL.', {
+      cause,
+    });
+  }
+  if (parsed.protocol !== 'https:')
+    throw new Error('Webhook delivery.url must use https:.');
+  if (parsed.username !== '' || parsed.password !== '')
+    throw new Error('Webhook delivery.url must not contain credentials.');
+  if (parsed.port !== '')
+    throw new Error('Webhook delivery.url must use the standard HTTPS port.');
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/u, '');
+  if (host === '') throw new Error('Webhook delivery.url must have a host.');
+  if (ownOrigin !== undefined) {
+    const ownHost = new URL(ownOrigin).hostname
+      .toLowerCase()
+      .replace(/\.+$/u, '');
+    if (host === ownHost)
+      throw new Error('Webhook delivery.url cannot target this server.');
+  }
+  if (host.startsWith('[') && host.endsWith(']')) {
+    if (isBlockedIpv6(host.slice(1, -1)))
+      throw new Error('Webhook delivery.url cannot target a private address.');
+    return parsed.href;
+  }
+  const ipv4 = parseIpv4Quad(host);
+  if (ipv4 !== null) {
+    if (isBlockedIpv4(ipv4))
+      throw new Error('Webhook delivery.url cannot target a private address.');
+    return parsed.href;
+  }
+  if (
+    host === 'localhost' ||
+    !host.includes('.') ||
+    blockedWebhookSuffixes.some((suffix) => host.endsWith(suffix))
+  ) {
+    throw new Error('Webhook delivery.url must target a public hostname.');
+  }
+  return parsed.href;
+}
+
+export const mcpEventName = 'ventrilo.monitor.directive';
+export const mcpEventSubscriptionIdSchema = z
+  .string()
+  .regex(/^sub_[A-Za-z0-9_-]{4,64}$/u);
+const safeWebhookUrlSchema = z
+  .url()
+  .max(2048)
+  .refine((value) => {
+    try {
+      assertSafeWebhookUrl(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Webhook URL must target a public https: endpoint.');
+const mcpEventOwnerAppSchema = z.string().max(128);
+export const mcpEventRosterMemberSchema = z.strictObject({
+  index: z.int().nonnegative(),
+  label: z.string().min(1).max(32).optional(),
+  thread: chatKeySchema,
+  role: z.enum(['main', 'subagent']),
+  task: z.string().max(1361),
+  status: z.enum(['working', 'needs_help', 'done', 'stopped']),
+});
+export type McpEventRosterMember = z.infer<typeof mcpEventRosterMemberSchema>;
+export const mcpEventDirectiveDataSchema = z.strictObject({
+  directive_id: z.uuid(),
+  target_thread: chatKeySchema,
+  target_role: z.enum(['main', 'subagent']),
+  target_index: z.int().nonnegative(),
+  target_task: z.string().max(1361),
+  root_thread: chatKeySchema,
+  instruction: activityDirectiveInstructionSchema,
+  source: z.literal('user_via_monitor'),
+  roster: z.array(mcpEventRosterMemberSchema).max(64),
+});
+export type McpEventDirectiveData = z.infer<typeof mcpEventDirectiveDataSchema>;
+export const mcpEventOccurrenceSchema = z.strictObject({
+  eventId: z.string().min(1).max(128),
+  name: z.literal(mcpEventName),
+  timestamp: z.string().min(1).max(64),
+  data: mcpEventDirectiveDataSchema,
+  cursor: z.string().min(1).max(64),
+});
+export type McpEventOccurrence = z.infer<typeof mcpEventOccurrenceSchema>;
+export const mcpEventSubscriptionRecordSchema = z.strictObject({
+  id: mcpEventSubscriptionIdSchema,
+  event_name: z.literal(mcpEventName),
+  activity_key: chatKeySchema.nullable(),
+  owner_app: mcpEventOwnerAppSchema,
+  url: safeWebhookUrlSchema,
+  secret: z.string().min(8).max(256),
+  refresh_before: timestamp,
+});
+export type McpEventSubscriptionRecord = z.infer<
+  typeof mcpEventSubscriptionRecordSchema
+>;
+export const mcpEventRequestSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('subscribe'),
+    id: mcpEventSubscriptionIdSchema,
+    name: z.literal(mcpEventName),
+    activity_key: chatKeySchema.nullable(),
+    owner_app: mcpEventOwnerAppSchema.optional(),
+    url: safeWebhookUrlSchema,
+    secret: z.string().min(8).max(256),
+    ttl_ms: z
+      .int()
+      .positive()
+      .max(7 * 24 * 60 * 60 * 1000)
+      .optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('unsubscribe'),
+    id: mcpEventSubscriptionIdSchema,
+    owner_app: mcpEventOwnerAppSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('poll'),
+    name: z.literal(mcpEventName),
+    activity_key: chatKeySchema.nullable(),
+    owner_app: mcpEventOwnerAppSchema.optional(),
+    cursor: z
+      .string()
+      .regex(/^\d{1,16}$/u)
+      .nullable(),
+  }),
+]);
+export type McpEventRequest = z.infer<typeof mcpEventRequestSchema>;
+export const mcpEventSubscribeResultSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  subscriptionId: z.string().min(1).max(128),
+  refreshBefore: z.string().min(1).max(64),
+  cursor: z.string().max(64).nullable(),
+  truncated: z.boolean(),
+});
+export type McpEventSubscribeResult = z.infer<
+  typeof mcpEventSubscribeResultSchema
+>;
+export const mcpEventPollResultSchema = z.strictObject({
+  events: z.array(mcpEventOccurrenceSchema).max(50),
+  nextCursor: z.string().max(64).nullable(),
+  truncated: z.boolean(),
+});
+export type McpEventPollResult = z.infer<typeof mcpEventPollResultSchema>;
 export const visibilitySchema = z.strictObject({
   chat: chatKeySchema,
   hidden: z.boolean(),
@@ -824,21 +1157,33 @@ export const trackingRequestSchema = z.discriminatedUnion('kind', [
       report: activityReportSchema.optional(),
       chat_url: chatUrlSchema.optional(),
       stop_id: z.uuid().optional(),
+      directive_id: z.uuid().optional(),
+      directive_reply: activityDirectiveReplySchema.optional(),
       usage_client: agentHostSchema.optional(),
     })
     .refine(
-      ({ task, report, chat_url }) =>
-        task !== undefined || report !== undefined || chat_url !== undefined,
-      'Provide a task, report, or chat_url to update.',
+      ({ task, report, chat_url, directive_id }) =>
+        task !== undefined ||
+        report !== undefined ||
+        chat_url !== undefined ||
+        directive_id !== undefined,
+      'Provide a task, report, chat_url, or directive_id to update.',
     )
     .refine(
-      ({ task, report, chat_url, stop_id }) =>
+      ({ task, report, chat_url, stop_id, directive_id, directive_reply }) =>
         report?.state === 'stopped'
           ? stop_id !== undefined &&
             task === undefined &&
-            chat_url === undefined
+            chat_url === undefined &&
+            directive_id === undefined &&
+            directive_reply === undefined
           : stop_id === undefined,
       'A Stop acknowledgment requires the exact stop_id and cannot edit the task or chat_url.',
+    )
+    .refine(
+      ({ directive_id, directive_reply }) =>
+        directive_reply === undefined || directive_id !== undefined,
+      'A directive_reply requires directive_id.',
     ),
   z.strictObject({
     kind: z.literal('connect'),
@@ -899,6 +1244,8 @@ export const trackingResultSchema = z.discriminatedUnion('state', [
     report: activityReportSchema.nullable().optional(),
     control: activityControlSchema.optional(),
     activity_id: z.uuid().optional(),
+    agent_index: z.int().nonnegative().optional(),
+    agent_label: z.string().min(1).max(32).optional(),
   }),
   z.strictObject({
     state: z.literal('rejected'),

@@ -119,7 +119,7 @@ void test(
       read: () => Promise.resolve({}),
       update: () => Promise.resolve({}),
     });
-    const uri = 'ui://ventrilo/monitor-v28.html';
+    const uri = 'ui://ventrilo/monitor-v29.html';
     const listedTools = await request(client, {
       jsonrpc: '2.0',
       id: 2,
@@ -296,7 +296,7 @@ void test('the embedded Monitor app can read and save usage analytics and surfac
 void test('the shared monitor resource and tool results omit per-account deletion metadata', async (context) => {
   const html =
     '<!doctype html><meta name="ventrilo-account-deletion" content="https://chat.ventrilo.ai/delete-account" /><title>Account-neutral monitor</title>';
-  const uri = 'ui://ventrilo/monitor-v28.html';
+  const uri = 'ui://ventrilo/monitor-v29.html';
   const generation = '00000000-0000-4000-8000-000000000001';
   const client = await connectMonitor(context, {
     html,

@@ -32,7 +32,8 @@ function validatePairUrl(rawUrl: string, code: string): string {
       `Pairing response returned an unexpected URL (expected ${localOrigin}/signin with matching code).`,
     );
   }
-  return parsed.href;
+  // Signal pairing to /signin without sending the code in the GET request.
+  return `${localOrigin}/signin?pair=1#code=${code}`;
 }
 
 export interface PairOptions {

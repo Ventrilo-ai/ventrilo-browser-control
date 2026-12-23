@@ -9,94 +9,73 @@
 [安全说明](SECURITY.md)
 
 - **npm CLI 与本地运行时：**
-  [`@ventrilo-ai/browser-control`](https://www.npmjs.com/package/@ventrilo-ai/browser-control)（需要Node.js
-  `>=22.12.0`）
+  [`@ventrilo-ai/browser-control`](https://www.npmjs.com/package/@ventrilo-ai/browser-control)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 ---
 
-## 核心特性
-
-- **无 `chrome.debugger` 权限、无黄色调试横幅、不抢窗口焦点：**
-  通过合成后台 DOM 渲染与受控输入在后台标签页执行，继续正常办公不被打断。
-- **真实住宅 IP 与本地登录态：**
-  直接复用你日常 Chrome 的会话、2FA 与通行密钥，无需高价住宅代理、无需旅行路由器或 Tailscale 隧道，即可让本机 CLI
-  Agent、远程 / VPS Agent 或网页与移动端 MCP 客户端安全操作家里的 Chrome。
-- **云端零截图落盘（IndexedDB 本地存储）：**
-  所有历史截图和任务文件仅保存在本机 Chrome
-  IndexedDB 中（30 天自动清理，可随时一键清空）；Cloudflare
-  Worker 仅转发瞬时字节与任务元数据。
-- **实时 Monitor 监控与步骤回放：**
-  实时查看 Agent 的每一步截图与说明、按域名拉黑敏感网站、随时点击 **Stop**
-  立即中止任务。
-
----
-
-## 兼容客户端
-
-支持任何兼容 MCP 或 CLI 的本地与远程 AI 客户端：
-
-- **本地 CLI 与 IDE Agent：** Claude
-  Code、Antigravity、Codex、Cursor、Windsurf、Cline、OpenCode、Pi 或任何支持命令行 /
-  stdio MCP 的本地 Agent
-- **远程、网页与移动端客户端：**
-  Claude、ChatGPT、OpenClaw、Hermes 或任何支持 OAuth 2.1 HTTP
-  MCP 的桌面端、网页端、移动端或 VPS 客户端
-
----
-
 ## 三种接入方式
 
-### 方式 1：本地零账号直连（Chrome Native Messaging，零 TCP 监听端口）
+本地使用只需在同一台电脑上安装 Chrome 和 Node.js 22.12+，无需注册账号。
+AI 服务商可能会收到智能体读取的页面内容。能运行命令的智能体首选 **1a**，
+需要 MCP 工具、监控或回放时选 **1b**。远程客户端可选 **方式 2** 自托管或
+**方式 3** 官方托管。
 
-需要 **Node.js `>=22.12.0`** 与 **Chrome**。无需账号、无需 OAuth、不监听本地 TCP
-端口，既支持全新安装，也可与已安装的 Ventrilo
-Cloud 扩展在同一 Chrome 个人资料中并存：
+### 方式 1a：本地 CLI
 
-1. **安装本地 Native Messaging 桥接宿主**（macOS / Linux / Windows，无需
-   `sudo`）：
+1. 运行以下命令。若要自己选择 Chrome 个人资料，请加
+   `--no-open`。Linux 用户若使用 Chromium，请先启动一次 Chromium。
+
    ```bash
    npx -y @ventrilo-ai/browser-control init
    ```
-   会自动打开
-   `https://mcp.ventrilo.ai/local-cli`（若使用多个 Chrome 个人资料，可加
-   `--no-open` 后在目标资料中打开该页面）。
-2. **安装（或复用已有的）Chrome 扩展并开启 Local CLI：**
-   在 Chrome Web Store 安装 **Ventrilo Browser
-   Control**（`v1.0.7`+）后会自动回到
-   Local CLI 页面；点击 **Enable Local CLI**
-   并批准 Chrome 权限提示，页面将自动切换为
-   **Enabled & connected**。随时可点标签页中的 **Stop** 暂停，并在同一页面点击
-   **Resume Local CLI** 恢复。
-3. **为本地 AI Agent 安装 Skill**（[`SKILL.md`](SKILL.md)，启动仅约 ~100
-   tokens）：
-   ```bash
-   npx skills add Ventrilo-ai/ventrilo-browser-control
-   ```
-   选择 **Global**（若 `skills` CLI 随后提示安装 `find-skills`，选否即可）。
 
-完成！在 Claude Code、Antigravity、Codex 或 Cursor 中开启新对话，试试问它：
+2. 在[本地 CLI 页面](https://mcp.ventrilo.ai/local-cli)按提示安装或使用已有的
+   [Chrome 扩展](https://chromewebstore.google.com/detail/lmpoohfhlmpcnkhajlomnblkdaanncip)（1.0.7 及以上）。
+   仅在一个 Chrome 个人资料中点击 **Enable Local CLI** 并允许访问。
+   以你的系统账号运行的程序都可以控制这个资料。点击标签页中的 **Stop** 可暂停。
+3. 看到 **Enabled & connected** 后，在该资料中打开
+   [example.com](https://example.com)，对智能体说
+   “用 `npx -y @ventrilo-ai/browser-control`
+   找到我的 example.com 标签页，用 `see <tab> --mode text`
+   读出正文第一句，保持所有标签页原样。”
 
-> _"列出我打开的 Chrome 标签页，并总结我现在正在看的页面。"_
+[CLI 用法及可选技能](skills/ventrilo-browser-control/SKILL.md) ·
+[连接故障排查](SELF-HOSTING.md#troubleshooting-local-setup) ·
+[移除访问权限](SELF-HOSTING.md#removing-local-access)
 
-_（可选：也可以直接在终端运行 `npx -y @ventrilo-ai/browser-control tabs`
-验证连接。）_
+### 方式 1b：本地 MCP、Monitor 与回放
 
-更新 CLI 后，运行 `npx -y @ventrilo-ai/browser-control@latest init` 并在
-`chrome://extensions` 中开关一次扩展（或重启 Chrome）即可启用新版宿主。
+使用同一台电脑上的桌面或终端 MCP 客户端。跳过 `init` 和商店版扩展。
 
-如需离线本地 Monitor 与 OAuth Connected Apps（`http://127.0.0.1:47821`）：
+1. 运行 `npx -y @ventrilo-ai/browser-control setup`。
+2. 在 `chrome://extensions` 打开开发者模式，选择“加载已解压的扩展程序”，
+   选择命令输出的文件夹。Mac 上按 **⌘⇧G** 可粘贴路径。
+   若从 1a 切换，请停用该资料中的商店版扩展。已安装的 CLI 宿主仍可独立于 MCP 授权控制本地扩展。
+3. 在本机配对 Chrome。运行输出的 `start --pair`
+   命令并保持运行。要指定其他 Chrome 个人资料，
+   请加 `--no-open`，在目标资料中打开链接。
+   按提示点击 **Connect this browser**。
+4. 如需让服务持续运行、为每次注册单独授权，选 **HTTP**。如需应用自动启动服务，
+   选
+   **stdio**，使用同一 Ventrilo 目录的客户端共享授权。在同一个 Chrome 资料中点击
+   **Connect** 授权应用。
+   - **HTTP** 保持终端开启。地址为 `http://127.0.0.1:47821/mcp`。
+     使用 Codex 时，在另一个终端运行
+     `codex mcp add ventrilo --url http://127.0.0.1:47821/mcp`。
+   - **stdio** 运行输出的 Codex
+     stdio 命令，或将 JSON 粘贴到客户端的 MCP 配置中。
+     退出应用后即可关闭 `start` 终端。下次打开应用即可使用 Ventrilo 或查看回放。
 
-```bash
-npx -y @ventrilo-ai/browser-control setup
-# 在 chrome://extensions（开发者模式）加载未打包目录 ~/.ventrilo/extension
-npx -y @ventrilo-ai/browser-control start
-npx -y @ventrilo-ai/browser-control pair
-```
+对智能体说“用 Ventrilo 在新标签页打开 example.com，读出正文第一句，只关闭新建的标签页。”
+在 [Monitor](http://127.0.0.1:47821/monitor/)
+中查看回放。如果 HTTP 服务已停止，去掉
+`--pair` 再运行原来的启动命令。
 
-随后可通过 `npx -y @ventrilo-ai/browser-control mcp-stdio`（Windows 使用
-`npx.cmd`）或 `http://127.0.0.1:47821/mcp` 接入任意 MCP 客户端。
+[连接故障排查](SELF-HOSTING.md#troubleshooting-local-mcp) ·
+[撤销访问权限](SELF-HOSTING.md#removing-local-access) ·
+[更新](README.md#updating)
 
 ### 方式 2：Cloudflare 自托管远程 MCP（零 Firebase、零遥测）
 
@@ -128,6 +107,37 @@ Control**（`lmpoohfhlmpcnkhajlomnblkdaanncip`），在任意兼容的网页、�
 MCP 客户端中添加 `https://mcp.ventrilo.ai/mcp` 即可一键 OAuth 授权。支持通过
 `npx @ventrilo-ai/browser-control verify --live --expected-zip <store.zip>`
 校验商店 CRX 包与开源提交逐字节一致（见 [VERIFICATION.md](VERIFICATION.md)）。
+
+---
+
+## 核心特性
+
+- **无 `chrome.debugger` 权限、无黄色调试横幅、不抢窗口焦点：**
+  通过合成后台 DOM 渲染与受控输入在后台标签页执行，继续正常办公不被打断。
+- **真实住宅 IP 与本地登录态：**
+  直接复用你日常 Chrome 的会话、2FA 与通行密钥，无需高价住宅代理、无需旅行路由器或 Tailscale 隧道，即可让本机 CLI
+  Agent、远程 / VPS Agent 或网页与移动端 MCP 客户端安全操作家里的 Chrome。
+- **云端零截图落盘（IndexedDB 本地存储）：** CLI 截图还会保存到
+  `~/.ventrilo/captures/`
+  或指定位置。Monitor 历史截图和任务文件保存在本机 Chrome
+  IndexedDB 中（30 天自动清理，可随时一键清空）；Cloudflare
+  Worker 仅转发瞬时字节与任务元数据。
+- **实时 Monitor 监控与步骤回放：**
+  实时查看 Agent 的每一步截图与说明、按域名拉黑敏感网站、随时点击 **Stop**
+  立即中止任务。
+
+---
+
+## 兼容客户端
+
+支持任何兼容 MCP 或 CLI 的本地与远程 AI 客户端：
+
+- **本地 CLI 与 IDE Agent：** Claude
+  Code、Antigravity、Codex、Cursor、Windsurf、Cline、OpenCode、Pi 或任何支持命令行 /
+  stdio MCP 的本地 Agent
+- **远程、网页与移动端客户端：**
+  Claude、ChatGPT、OpenClaw、Hermes 或任何支持 OAuth 2.1 HTTP
+  MCP 的桌面端、网页端、移动端或 VPS 客户端
 
 ---
 

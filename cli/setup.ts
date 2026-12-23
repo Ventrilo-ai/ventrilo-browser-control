@@ -17,7 +17,9 @@ import {
 import {
   extensionVersionFile,
   localOrigin,
+  npxCommand,
   openExternalDirectory,
+  quoteShellPath,
   ownershipMarker,
   readPackagedExtensionManifest,
   readPackageMeta,
@@ -159,16 +161,30 @@ export async function runSetup(
 
 export function formatSetupSummary(result: SetupResult): string {
   const homeArgs = result.customHome === true ? ['--home', result.homeDir] : [];
+  const customExtension =
+    result.extensionDir !== resolveVentriloPaths(result.homeDir).extensionDir;
+  const extensionArgs = customExtension
+    ? ['--extension-dir', result.extensionDir]
+    : [];
+  const extensionFlag = customExtension
+    ? ` --extension-dir ${quoteShellPath(result.extensionDir)}`
+    : '';
   const homeFlag =
     result.customHome === true
-      ? ` --home ${JSON.stringify(result.homeDir)}`
+      ? ` --home ${quoteShellPath(result.homeDir)}`
       : '';
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
         ventrilo: {
-          command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-          args: ['-y', result.packageSpec, 'mcp-stdio', ...homeArgs],
+          command: npxCommand,
+          args: [
+            '-y',
+            result.packageSpec,
+            'mcp-stdio',
+            ...homeArgs,
+            ...extensionArgs,
+          ],
         },
       },
     },
@@ -176,23 +192,32 @@ export function formatSetupSummary(result: SetupResult): string {
     2,
   );
   return [
-    'Ventrilo Browser Control local setup complete.',
-    `  Extension dir: ${result.extensionDir}`,
-    `  Extension ID:  ${result.extensionId}`,
-    `  Access key:    ${result.accessKeyPath} (${result.rotatedKey ? 'generated' : 'preserved'}, fp: ${result.keyFingerprint.slice(0, 12)}…)`,
-    `  Local origin:  ${localOrigin}`,
+    'Local MCP files ready.',
     '',
-    'Next steps:',
-    `  1. Open chrome://extensions, turn on Developer mode, and Load unpacked:`,
-    `     ${result.extensionDir}`,
-    `  2. Start the local server:`,
-    `     npx -y ${result.packageSpec} start${homeFlag}`,
-    `  3. Pair your Chrome profile (opens one-time 60s sign-in link):`,
-    `     npx -y ${result.packageSpec} pair${homeFlag}`,
+    '1. In chrome://extensions, enable Developer mode and Load unpacked:',
+    `   ${result.extensionDir}`,
+    '   Updating? Reload the existing extension instead.',
+    '   Disable other Ventrilo builds in this profile. An existing Local CLI host can still control it.',
     '',
-    'Pinned MCP client config (Claude Desktop / Cursor / Windsurf / stdio hosts):',
+    '2. Pair Chrome on this computer. Keep this terminal open for now.',
+    `   ${npxCommand} -y ${result.packageSpec} start --pair${homeFlag}${extensionFlag}`,
+    '   To choose another Chrome profile, add --no-open and open the link there.',
+    '   Choose Connect this browser if prompted.',
+    '',
+    '3. Choose one connection and approve the app in that Chrome profile.',
+    '   HTTP keeps Replay available after the app quits. Each registration has its own approval.',
+    '   Stdio starts with your app. Clients using the same Ventrilo home share one approval.',
+    '',
+    `HTTP: ${localOrigin}/mcp`,
+    `For Codex in another shell: codex mcp add ventrilo --url ${localOrigin}/mcp`,
+    'Keep the HTTP server running. If stopped, restart without --pair.',
+    '',
+    'Ask your assistant to read a familiar tab with Ventrilo.',
+    `Replay the task at ${localOrigin}/monitor/`,
+    '',
+    'Stdio only: after quitting the app, close the start terminal. Reopen the app for Replay.',
+    `For Codex: codex mcp add ventrilo -- ${npxCommand} -y ${result.packageSpec} mcp-stdio${homeFlag}${extensionFlag}`,
+    'For JSON clients, paste this into MCP settings:',
     mcpSnippet,
-    '',
-    `For HTTP MCP clients, point at ${localOrigin}/mcp (OAuth 2.1).`,
   ].join('\n');
 }

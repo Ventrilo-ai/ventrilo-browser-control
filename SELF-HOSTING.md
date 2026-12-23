@@ -1,8 +1,9 @@
 # Self-Hosting Ventrilo Browser Control
 
 Run your own private remote MCP relay + Monitor on **Cloudflare Workers** (zero
-Ventrilo account, zero Firebase, zero analytics) — or run 100% locally on your
-own machine.
+Ventrilo account, zero Firebase, zero analytics) — or run the relay, Monitor and
+Replay locally. Your AI client and the websites you visit may still use external
+services.
 
 > [!NOTE] **Support boundary:** Self-hosting is officially structured around
 > **one blessed target: Cloudflare Workers** (`AccountBridge` SQLite Durable
@@ -94,15 +95,89 @@ the unpacked extension in `chrome://extensions`.
 
 ## Option B: Local Loopback Server (`http://127.0.0.1:47821`)
 
-If you want the full Monitor UI + OAuth 2.1 Connected Apps completely offline
-with zero Cloudflare account:
+Start with [Local MCP](README.md#1b-local-mcp) or
+[Local CLI](README.md#1a-local-cli). If PowerShell blocks `npx.ps1`, use
+`npx.cmd`.
+
+### Alternative installers
+
+These run only `setup` for Local MCP using a pinned npm release. Load the
+printed folder in Chrome, then follow the printed commands.
 
 ```bash
-npx -y @ventrilo-ai/browser-control setup
-# Load unpacked ~/.ventrilo/extension in chrome://extensions
-npx -y @ventrilo-ai/browser-control start
-npx -y @ventrilo-ai/browser-control pair
+# macOS or Linux
+curl -fsSL https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.sh | bash
 ```
+
+```powershell
+# Windows PowerShell
+irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.ps1 | iex
+```
+
+### Troubleshooting local setup
+
+- **Local CLI disconnected.** Check that the Store extension is on in
+  `chrome://extensions`. Open [Local CLI](https://mcp.ventrilo.ai/local-cli) in
+  that profile and choose **Enable Local CLI** or **Resume Local CLI**. Offline,
+  paste `chrome-extension://lmpoohfhlmpcnkhajlomnblkdaanncip/local-cli.html`
+  into Chrome.
+- **Host missing or outdated.** On Linux, open Chromium once if you use it. Run
+  `npx -y @ventrilo-ai/browser-control@latest init` as the same desktop user,
+  restart Chrome and retry `tabs`.
+- **Wrong tabs.** Disable Local CLI in other profiles. `--no-open` skips opening
+  the setup page. Profiles still share the bridge. Check `tabs` again after a
+  restart because tab IDs can change.
+- **Bridge access denied (`EPERM` or `EACCES`).** If `tabs` works in your
+  terminal, check whether the assistant's sandbox or OS blocks the local socket.
+
+### Troubleshooting local MCP
+
+- **Server offline.** Check [server health](http://127.0.0.1:47821/health). Keep
+  `start` running for HTTP. It occupies that terminal, so run Codex commands in
+  another shell. With stdio, close the `start` terminal after quitting the app.
+  Next time, the app starts its own server. Keep it open for Replay.
+- **Port 47821 busy.** Reuse a server only if it belongs to this Ventrilo home.
+  Check for a running client or VM port forward. A healthy response alone cannot
+  identify the listener.
+- **Wrong profile or expired link.** Use `start --pair --no-open` on first
+  launch. With the server running, use `pair --no-open` for a fresh link. Open
+  it in the profile with the unpacked extension within 60 seconds.
+- **No browser listed.** Keep the client open while Chrome reconnects. Open
+  [Monitor](http://127.0.0.1:47821/monitor/) in the paired profile and choose
+  **Connect this browser** or **Reconnect**. If signed out, run `pair` again.
+- **Codex HTTP.** For **Unknown** in `codex mcp list` or **OAuth metadata
+  discovery failed**, check server health. If tools are missing, reopen Codex
+  with the server running. For **Not logged in** or **Auth required**, run
+  `codex mcp login ventrilo` even if the list still shows **OAuth**.
+- **Missing or expired approval.** Log in from the client or request a tool.
+  Approve browser and app access in the paired profile. If approval times out,
+  restart the client for a fresh link. For stdio, check stderr for the link and
+  allow more startup time if possible. Keep all sign-in links private.
+- **Capture fails after an update (“Invalid discriminator”).** Click **Reload**
+  on Ventrilo in `chrome://extensions` and refresh affected tabs. When changing
+  versions, stop the server and clients, rerun `setup` and update any pinned
+  stdio configuration before reloading. CLI and extension versions can differ.
+- **Windows `write EOF` at startup.** Check for the x64
+  [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+  and retry `start`.
+- **Offline use.** Cache the npm package and runtime first. Your AI provider and
+  websites may still need internet access.
+
+### Removing local access
+
+- **Local CLI.** Press **Stop** in the tab to pause. Resume or disable the Store
+  extension's optional access on [Local CLI](https://mcp.ventrilo.ai/local-cli).
+- **Local MCP.** Revoke access in Monitor under **Settings → Access → Connected
+  apps**. App names are self-reported. HTTP registrations have separate grants.
+  Stdio clients sharing a Ventrilo home share one grant. Revoking it leaves
+  direct CLI access intact if a native host is installed.
+
+For a full cleanup, save any wanted captures first. Stop the server and clients.
+`npx -y @ventrilo-ai/browser-control remove` clears **both local modes** in the
+selected home, including the native host, generated captures, keys, local server
+data and default unpacked extension files. Remove the unpacked entry in
+`chrome://extensions` and any MCP configuration or agent skill separately.
+Custom extension folders and exported images require separate cleanup.
 
 ### Security Notes for Loopback Mode
 

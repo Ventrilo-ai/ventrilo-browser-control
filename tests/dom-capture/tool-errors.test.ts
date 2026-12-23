@@ -176,7 +176,7 @@ function captureFixture(t: TestContext, includeChild = false) {
   const monitorLeases: string[] = [];
   const state: {
     scheduler: (documentId: string) => unknown;
-    observation?: () => { changed: boolean; loading?: boolean };
+    observation?: () => { changed: boolean };
     render: (request: RenderRequest) => Promise<unknown>;
     clicks: number;
     executeScripts: number;
@@ -197,6 +197,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     loading?: ReadonlySet<number>;
     onPageCommand?: (command: unknown) => void | Promise<void>;
     observations: number;
+    missingHelperProbes?: number;
     installMonitorHelper?: Promise<undefined>;
     cleanupMs?: number;
     endMonitor?: (documentId: string) => void;
@@ -256,6 +257,10 @@ function captureFixture(t: TestContext, includeChild = false) {
     assert.ok(
       typeof command === 'object' && command !== null && 'type' in command,
     );
+    if (state.missingHelperProbes !== undefined) {
+      state.missingHelperProbes++;
+      return { type: 'page-helper-missing' };
+    }
     const parentTitle =
       documentId === 'destination' ? 'Destination' : 'Parent page';
     switch (command.type) {
@@ -679,7 +684,7 @@ async function advanceUntilSettled<T>(
   return work;
 }
 
-void it('captures stable scrollbar warnings early while preserving uncertainty and waiting for delayed updates', async (t) => {
+void it('keeps observing unmarked delayed changes through the full budget when layout is uncertain', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { state, seePage } = captureFixture(t);
   const warnings = [
@@ -687,32 +692,27 @@ void it('captures stable scrollbar warnings early while preserving uncertainty a
     'scrollbar-dependent box geometry',
   ];
   state.scheduler = () => ({ ...settled, resizeIssues: warnings });
-  state.observation = () => ({ changed: false, loading: false });
-  const start = Date.now();
-  const early = await advanceUntilSettled(t, seePage({ tab }));
-  assert.equal(early.mode, 'image');
-  assert.equal(early.settling, 'changing');
-  assert.deepEqual(
-    Array.from(early.background_layout_incomplete ?? []),
-    warnings,
-  );
-  assert.ok(Date.now() - start >= 1000 && Date.now() - start < 1500);
-
-  const response = Date.now() + 900;
-  let arrived = false;
-  state.observation = () => {
-    const changed = !arrived && Date.now() >= response;
-    arrived ||= changed;
-    return { changed, loading: false };
-  };
-  const late = await advanceUntilSettled(t, seePage({ tab }));
-  assert.equal(arrived, true);
-  assert.ok(Date.now() - response >= 1000);
-  assert.equal(late.mode, 'image');
-  assert.equal(late.settling, 'changing');
+  for (const delay of [1400, 1800]) {
+    const start = Date.now();
+    let arrived = false;
+    state.observation = () => {
+      const changed = !arrived && Date.now() - start >= delay;
+      arrived ||= changed;
+      return { changed };
+    };
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(arrived, true);
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'changing');
+    assert.deepEqual(
+      Array.from(page.background_layout_incomplete ?? []),
+      warnings,
+    );
+    assert.ok(Date.now() - start >= 2000);
+  }
 });
 
-void it('keeps the full budget for queued work, changing warnings, other limitations or unknown loading state', async (t) => {
+void it('keeps the full budget for queued work, changing warnings and other limitations', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { state, seePage } = captureFixture(t);
   const warning = { ...settled, resizeIssues: ['reserved scrollbar gutters'] };
@@ -734,7 +734,6 @@ void it('keeps the full budget for queued work, changing warnings, other limitat
     },
   ]) {
     state.scheduler = scheduler;
-    state.observation = () => ({ changed: false, loading: false });
     const start = Date.now();
     const page = await advanceUntilSettled(t, seePage({ tab }));
     assert.equal(page.mode, 'image');
@@ -742,23 +741,25 @@ void it('keeps the full budget for queued work, changing warnings, other limitat
     assert.ok(Date.now() - start >= 2000);
     assert.equal(JSON.stringify(page).includes(diagnostic), false);
   }
-  state.scheduler = () => warning;
-  for (const observation of [
-    { changed: false },
-    { changed: false, loading: true },
-  ]) {
-    state.observation = () => observation;
-    const start = Date.now();
-    await advanceUntilSettled(t, seePage({ tab }));
-    assert.ok(Date.now() - start >= 2000);
-  }
-
   state.scheduler = () => settled;
   const start = Date.now();
   const page = await advanceUntilSettled(t, seePage({ tab }));
   assert.equal(page.mode, 'image');
   assert.equal(page.settling, 'settled');
   assert.ok(Date.now() - start >= 250 && Date.now() - start < 500);
+});
+
+void it('requests an extension reload if the installed page helper still mismatches', async (t) => {
+  const { state, seePage, renders } = captureFixture(t);
+  state.missingHelperProbes = 0;
+  await assert.rejects(
+    seePage({ tab, mode: 'text' }),
+    /Reload Ventrilo in chrome:\/\/extensions/u,
+  );
+  assert.equal(state.missingHelperProbes, 2);
+  assert.deepEqual(renders, []);
+  delete state.missingHelperProbes;
+  assert.equal((await seePage({ tab, mode: 'text' })).mode, 'text');
 });
 
 void it('reports a fixed capture error for failed and malformed scheduler replies', async (t) => {
@@ -1900,6 +1901,18 @@ void it('yields behind queued agent images without dispatching a stale monitor d
   assert.ok(Date.now() - started >= 4900);
   await advanceUntilSettled(t, Promise.all([images, monitor]));
   assert.equal(f.renders.length, 5);
+});
+
+void it('does not release a Monitor lease when both helper probes missed', async (t) => {
+  const f = monitorFixture(t);
+  f.state.missingHelperProbes = 0;
+  await advanceUntilSettled(
+    t,
+    assert.rejects(f.captureMonitorObservation(tab), /Reload Ventrilo/u),
+  );
+  assert.equal(f.state.missingHelperProbes, 2);
+  assert.deepEqual(f.monitorLeases, []);
+  assert.deepEqual(f.ended, []);
 });
 
 void it('skips cleanup if a missing helper never received the lease', async (t) => {

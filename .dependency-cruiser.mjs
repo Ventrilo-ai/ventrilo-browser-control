@@ -721,6 +721,10 @@ export default {
       },
     },
     {
+      from: { path: '^cli/index\\.ts$' },
+      to: { path: '^src/browser-bridge/index\\.ts$' },
+    },
+    {
       from: {
         path: zones.cli,
       },

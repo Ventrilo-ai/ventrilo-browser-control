@@ -1484,20 +1484,16 @@ export async function inspectDocument(
     }
   }
 
-  function sampleView(sources: Iterable<SourceNode> = sourceNodes(true)): {
-    signature: string;
-    loading: boolean;
-  } {
-    const fonts = ofDocument(document, 'fonts').status;
-    const ready = ofDocument(document, 'readyState');
-    let loading = fonts === 'loading' || ready !== 'complete';
+  function sampleView(
+    sources: Iterable<SourceNode> = sourceNodes(true),
+  ): string {
     const parts: unknown[] = [
       innerWidth,
       innerHeight,
       scrollX,
       scrollY,
-      fonts,
-      ready,
+      ofDocument(document, 'fonts').status,
+      ofDocument(document, 'readyState'),
     ];
     for (const { node, style, clip, textNodes } of sources) {
       if (clip === null || style.visibility !== 'visible') continue;
@@ -1510,7 +1506,6 @@ export async function inspectDocument(
       for (const text of textNodes) parts.push(text.data);
       let media: unknown = null;
       if (node instanceof HTMLImageElement) {
-        if (!node.complete && node.loading !== 'lazy') loading = true;
         media = [
           node.currentSrc,
           node.complete,
@@ -1522,13 +1517,11 @@ export async function inspectDocument(
       } else if (node instanceof SVGSVGElement) {
         media = node.outerHTML;
       }
-      const busy = attributeOf(node, 'aria-busy');
-      if (busy === 'true') loading = true;
       parts.push(
         valueOf(node),
         checkedOf(node),
         attributeOf(node, 'aria-label'),
-        busy,
+        attributeOf(node, 'aria-busy'),
         ofElement(node, 'scrollLeft'),
         ofElement(node, 'scrollTop'),
         style.opacity,
@@ -1543,7 +1536,7 @@ export async function inspectDocument(
         media,
       );
     }
-    return { signature: JSON.stringify(parts), loading };
+    return JSON.stringify(parts);
   }
 
   function currentObservation(captureId: string): CaptureObservation {
@@ -2573,22 +2566,19 @@ export async function inspectDocument(
       observation.watchdog = window.setTimeout(() => {
         observation.dispose('expired');
       }, remaining);
-      observation.signature = sampleView().signature;
+      observation.signature = sampleView();
     } catch (cause) {
       observation.dispose('ended');
       throw cause;
     }
   }
 
-  function sampleObservation(captureId: string): {
-    changed: boolean;
-    loading: boolean;
-  } {
+  function sampleObservation(captureId: string): boolean {
     const observation = currentObservation(captureId);
-    const { signature, loading } = sampleView();
+    const signature = sampleView();
     const changed = signature !== observation.signature;
     observation.signature = signature;
-    return { changed, loading };
+    return changed;
   }
 
   async function endObservation(
@@ -2645,7 +2635,7 @@ export async function inspectDocument(
       );
     discardCapture();
     const visible = Array.from(sourceNodes(true));
-    const before = sampleView(visible).signature;
+    const before = sampleView(visible);
     const capturedAt = new Date().toISOString();
     const nodes = new Map<number, ElementReference>();
     const layers: CapturedLayer[] = [];
@@ -2779,7 +2769,7 @@ export async function inspectDocument(
     paintCaret();
     withinBudget();
     resetMeasurements();
-    if (sampleView().signature !== before) settling = 'changing';
+    if (sampleView() !== before) settling = 'changing';
     currentObservation(captureId);
     const active = focusedElement();
     const focusedEditor =
@@ -3667,15 +3657,17 @@ export async function inspectDocument(
     } = { ready: 0, target: null, ambiguous: false, cause: undefined };
     function onInput(event: Event): void {
       const origin = event.composedPath()[0];
-      const relay = event instanceof SubmitEvent ? event : null;
+      const relay = event instanceof TouchEvent ? event : null;
       const connected = relay === null;
-      const input = relay === null ? origin : relay.submitter;
+      const input =
+        relay === null ? origin : relay.changedTouches.item(0)?.target;
       if (
         !(input instanceof Element) ||
         !isNativeFileInput(input) ||
         ofNode(input, 'ownerDocument') !== document ||
         ofNode(input, 'isConnected') !== connected ||
-        (!connected && origin !== hit)
+        (relay !== null &&
+          (origin !== hit || relay.changedTouches.length !== 1))
       ) {
         activation.cause = new Error(
           'Picker activation did not identify a native file input.',
@@ -5819,7 +5811,7 @@ export async function inspectDocument(
       case 'sample-observation':
         return {
           type: 'observed',
-          ...sampleObservation(command.captureId),
+          changed: sampleObservation(command.captureId),
         };
       case 'bind-frames':
         bindFrames(command.captureId);
@@ -5843,10 +5835,7 @@ export async function inspectDocument(
         requireBatchLifetime(capture);
         return {
           type: 'capture-status',
-          settling:
-            sampleView().signature === capture.signature
-              ? 'settled'
-              : 'changing',
+          settling: sampleView() === capture.signature ? 'settled' : 'changing',
         };
       }
       case 'release-capture': {

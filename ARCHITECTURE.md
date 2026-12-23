@@ -2344,22 +2344,24 @@ runs in MAIN: it temporarily scopes `HTMLElement.click` and
 `HTMLInputElement.showPicker`, and cancels native file-input click defaults,
 only during that synchronous activation. A mounted input sends a scoped DOM
 event from the input itself. A private event on the pictured control carries a
-detached input in `SubmitEvent.submitter`, which preserves the native reference
-across worlds and shadow roots. The isolated capture world listens during the
-checked click and preserves the input's connected state for revalidation. It
-rejects a mounted input removed after activation. The relay carries only the
-activated node. The page markup and file bytes stay outside the relay. Zero or
-multiple distinct activated inputs fail without attaching bytes. Asynchronous
-activation, cached picker methods that produce no observable native input click,
-and custom drop behavior remain unsupported. The relay restores each original
-method in synchronous cleanup, preserving and reporting any page replacement
-instead of overwriting it. Lost activation or cleanup results stop attachment.
-The isolated prepared input is operation-scoped; operation cleanup, trusted
-pagehide or a 15-second expiry releases it and the relay. Ancestor documents are
-revalidated after activation, and the bound input, local hit and pictured layers
-validate again before attachment. Preparatory click failures and failures after
-a successful activation report uncertain input, even when no file was assigned.
-This logic stays in Capture; MCP only describes the upload control contract.
+detached input as the target of one changed touch in a `TouchEvent`. The private
+event preserves the native reference across worlds and shadow roots even on
+Chrome versions that retarget `SubmitEvent.submitter` to the shadow host. The
+isolated capture world listens during the checked click and preserves the
+input's connected state for revalidation. It rejects a mounted input removed
+after activation. The relay carries only the activated node. The page markup and
+file bytes stay outside the relay. Zero or multiple distinct activated inputs
+fail without attaching bytes. Asynchronous activation, cached picker methods
+that produce no observable native input click, and custom drop behavior remain
+unsupported. The relay restores each original method in synchronous cleanup,
+preserving and reporting any page replacement instead of overwriting it. Lost
+activation or cleanup results stop attachment. The isolated prepared input is
+operation-scoped; operation cleanup, trusted pagehide or a 15-second expiry
+releases it and the relay. Ancestor documents are revalidated after activation,
+and the bound input, local hit and pictured layers validate again before
+attachment. Preparatory click failures and failures after a successful
+activation report uncertain input, even when no file was assigned. This logic
+stays in Capture; MCP only describes the upload control contract.
 `.dependency-cruiser.mjs` registers the upload relay beside the other serialized
 capture modules.
 
@@ -3707,14 +3709,11 @@ still page, a capture then draws a script-lazy image that answers within about
 slower than that is drawn as the empty box it still is. CSS background images a
 callback assigns are not awaited.
 
-Deferred runtime work or unsupported measurements keep `settling: changing`.
-Queued work resets the quiet interval independently of measurement warnings.
-Only repeated, identical scrollbar or gutter warnings allow an early image,
-after a full second of quiet instead of the usual 250ms. Loading documents,
-fonts, visible non-lazy images and visible `aria-busy="true"` signals prevent
-that early exit. This extra time allows for delayed responses without observing
-network requests. Updates after the quiet interval can still be missed. The
-two-second per-document budget is unchanged.
+Deferred runtime work or unsupported measurements keep `settling: changing`. The
+scheduler reports unsupported geometry separately from queued work. Either
+signal resets the quiet interval. A persistent layout warning retains the full
+two-second observation budget, including for delayed updates with no loading
+indicator. This budget does not guarantee application readiness.
 
 The last advancement's unsupported measurement reasons, from each document that
 is still in the image, are reported in the page result as
@@ -3781,6 +3780,15 @@ recovery. There are at most six retries. A confirmed socket with a heartbeat
 after one minute replenishes the budget. Recovery keeps pending responses on
 their original socket and preserves existing execution locks. A closing socket
 gets a finite grace period, and the first terminal outcome owns cleanup.
+
+A paired loopback extension treats a stopped Miniflare server as normal. It
+checks `/health` without credentials, briefly at one-second intervals on first
+wake or disconnect and then on the existing alarm. A new local launch timestamp
+resets backoff or exhaustion once, saved with the attempt reservation. This is
+only a scheduling hint. Session, grant and handshake checks still apply. Manual
+stops, removal, deletion, authentication and protocol stops take precedence.
+During startup, local MCP discovery can wait up to two seconds for a matching
+browser. Only the catalog lookup is repeated.
 
 When the hosted Monitor has no online browsers, or other browsers are online but
 this Chrome's extension reports no open connection (it identifies itself only
@@ -3982,17 +3990,23 @@ Monitor hide the hosted usage-analytics setting.
 ## Local CLI zone (`cli/`) and loopback DNR exception
 
 `cli/` is a standalone Node 22+ zone packaged into `dist/npm/` by
-`scripts/build-cli-package.ts`. It imports only its own modules,
-`src/sign-in/access-key.ts`, `scripts/verify-cws.ts`, Node core modules, and
-`miniflare`. `cli/local-server.ts` runs the exact compiled Worker module graph
-on `http://127.0.0.1:47821` via the Miniflare 5 JS API (`cf: false`, telemetry
+`scripts/build-cli-package.ts`. The entrypoint uses the public
+`src/browser-bridge/index.ts` batch schema and key list to reject malformed
+input before contacting Chrome. The extension still validates every request.
+Other dependencies are CLI modules, `src/sign-in/access-key.ts`,
+`scripts/verify-cws.ts`, Node core modules, Zod and `miniflare`.
+`cli/local-server.ts` runs the exact compiled Worker module graph on
+`http://127.0.0.1:47821` via the Miniflare 5 JS API (`cf: false`, telemetry
 disabled, `unsafeLocalExplorer: false`, `unsafeTriggerHandlers: false`,
 persistent KV/SQLite under `~/.ventrilo/data/`). `cli/setup.ts` extracts and
 SHA-256-verifies the prebuilt static local extension (`localKey`), generates
 `~/.ventrilo/access-key` (`0600` / owner-only ACL), and prints
 exact-version-pinned MCP host configs. `cli/mcp-stdio.ts` registers as a normal
 OAuth 2.1 Connected App so it remains individually revocable in Monitor
-Settings.
+Settings. A stdio client can take over after the server it borrowed exits, only
+before the first authenticated request for a new input line. It discards the old
+MCP session and verifies the replacement before sending credentials. A failed
+send never triggers takeover.
 
 In canonical local loopback extension builds (`http://127.0.0.1:47821`),
 `extension/dom-capture/resources.ts` registers one static `ALLOW` DNR session
@@ -4025,6 +4039,10 @@ page exclusions while offline (hydrated per-element and serialized in
 button (persisting Mode 1a and Cloud tab ownership in `chrome.storage.session`
 so MV3 worker restarts preserve teardown without disturbing the other mode), and
 delegates execution to `extension/service-worker.ts`.
+
+If the host is installed but still starting, the CLI briefly rechecks missing or
+refused sockets. Permission failures and all failures after a socket connects
+end the request immediately.
 
 On the host side, `cli/native-messaging.ts` owns 4-byte little-endian framing,
 chunk reassembly, bounded newline IPC framing, per-home 256-bit
