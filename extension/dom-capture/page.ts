@@ -6044,6 +6044,7 @@ export async function inspectDocument(
           'Focusing the key target changed the page at its point. The key was not sent; see the page again.',
         );
     }
+    requireEnabled(recipient);
     requireOrdinaryInput(recipient);
     const liveEditor = editableHost(recipient);
     if (liveEditor !== null && liveEditor !== recipient)
