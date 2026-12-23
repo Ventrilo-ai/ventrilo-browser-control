@@ -179,6 +179,11 @@ function fixture() {
 void it('opens a hidden draft once and reports a keydown departure before keyup', () => {
   const { page, target, previous, events, actions } = fixture();
   page.active = previous;
+  for (const type of ['mousedown', 'pointerup', 'mouseup', 'click']) {
+    target.addEventListener(type, () => {
+      events.push(type);
+    });
+  }
   target.addEventListener('focusin', () => {
     target.value = '30';
   });
@@ -194,10 +199,14 @@ void it('opens a hidden draft once and reports a keydown departure before keyup'
   });
   actions.enter();
   assert.deepEqual(events, [
+    'mousedown',
     'previous blur target',
     'previous focusout target',
     'target focus previous',
     'target focusin previous',
+    'pointerup',
+    'mouseup',
+    'click',
     'target blur none',
     'target focusout none',
     'keyup',
@@ -279,12 +288,9 @@ void it('does not supply transitions after visibility changes or loss of field e
     (_page: Page, field: Field) => {
       field.readOnly = true;
     },
-    (_page: Page, field: Field) => {
-      field.isConnected = false;
-    },
   ]) {
     const { page, target, events, actions } = fixture();
-    target.addEventListener('click', () => {
+    target.addEventListener('mousedown', () => {
       change(page, target);
     });
     actions.click();
@@ -325,4 +331,16 @@ void it('does not send Enter to a field disabled by its focus handler', () => {
   assert.equal(target.disabled, true);
   assert.equal(events.includes('keydown'), false);
   assert.equal(events.includes('default'), false);
+});
+
+void it('does not notify a field detached by the release handler', () => {
+  const { page, target, events, actions } = fixture();
+  page.active = target;
+  target.addEventListener('click', () => {
+    page.active = null;
+    target.isConnected = false;
+  });
+  actions.click();
+  assert.deepEqual(events, []);
+  assert.equal(getEventListeners(target, 'blur').length, 1);
 });
