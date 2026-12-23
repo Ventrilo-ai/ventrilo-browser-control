@@ -46,6 +46,7 @@ interface Actions {
   click(): void;
   prepare(): void;
   enter(): void;
+  shortcut(): void;
 }
 function isActions(value: unknown): value is Actions {
   return (
@@ -56,7 +57,9 @@ function isActions(value: unknown): value is Actions {
     'prepare' in value &&
     typeof value.prepare === 'function' &&
     'enter' in value &&
-    typeof value.enter === 'function'
+    typeof value.enter === 'function' &&
+    'shortcut' in value &&
+    typeof value.shortcut === 'function'
   );
 }
 
@@ -65,6 +68,7 @@ const source = compilePageFunctions([
   'clickPoint',
   'prepareWrite',
   'pressKey',
+  'editorEvent',
 ]);
 
 function fixture() {
@@ -96,7 +100,8 @@ function fixture() {
     ({
       click: () => clickPoint({x: 1, y: 1, popupEvents: null}),
       prepare: () => prepareWrite({captureId: 'view'}),
-      enter: () => pressKey({key: 'Enter'})
+      enter: () => pressKey({key: 'Enter'}),
+      shortcut: () => pressKey({key: {shortcut:'a'}})
     })`,
     {
       ...directMembers,
@@ -111,7 +116,7 @@ function fixture() {
       PointerEvent: Event,
       KeyboardEvent: Event,
       FocusEvent: Transition,
-      window: {},
+      window: { KeyboardEvent: Event },
       document: page,
       Document: Page,
       performance,
@@ -126,6 +131,10 @@ function fixture() {
       },
       hasEditorFocus: (field: Field) => page.active === field,
       pointReference: () => ({ node: target }),
+      pointReferenceWithLayers: () => ({
+        reference: { node: target },
+        validated: { live: [] },
+      }),
       sourceReference: () => ({ node: target }),
       interactionTarget: () => target,
       livePointSignature: () => 'stable',
@@ -274,4 +283,21 @@ void it('leaves foreground focus to the browser and cleans up after interrupted 
   }, /retain focus/);
   assert.equal(getEventListeners(target, 'focus').length, 1);
   assert.deepEqual(events, []);
+});
+
+void it('announces a hidden field departure between shortcut keydown and keyup', () => {
+  const { page, target, events, actions } = fixture();
+  page.active = target;
+  target.addEventListener('keydown', () => {
+    page.active = null;
+  });
+  target.addEventListener('keyup', () => {
+    events.push('keyup');
+  });
+  actions.shortcut();
+  assert.deepEqual(events, [
+    'target blur none',
+    'target focusout none',
+    'keyup',
+  ]);
 });

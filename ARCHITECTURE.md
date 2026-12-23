@@ -2568,13 +2568,17 @@ focus or emulating a native default. A shortcut with `focused_editor: true` or a
 `{paste: text}` event requires the pictured editing host to own focus. For
 canvas editors a completed standalone click can also bind a same-origin
 about:blank frame's focused editable textbox. The same frame and document must
-own focus throughout. A click in a single canvas container can move focus from
-the frame's unedited body to the textbox or retain its focus. The binding
-rechecks the original point, target state, identities, lifetime and
-sensitive-entry policy. Paste supplies one plain-text event in the editor's
-realm. It never accesses the system clipboard or retries an uncancelled event.
-Dispatch establishes no application effect. Check the returned page. Cached
-callers and batch keys keep their original string contract.
+own focus throughout. A non-control click over one pictured canvas can move
+focus from the frame's unedited body to the textbox. Retained textbox focus
+qualifies only when the canvas's immediate parent contains the clicked target
+and the frame, excluding the body and document root. The binding rechecks this
+relationship, original point, target state, identities, lifetime and
+sensitive-entry policy. Focused shortcuts stop before keyup if the frame,
+document or focused editor changes. Ordinary shortcuts observe native field
+focus changes like control keys. Paste supplies one plain-text event in the
+editor's realm. It never accesses the system clipboard or retries an uncancelled
+event. Dispatch establishes no application effect. Check the returned page.
+Cached callers and batch keys keep their original string contract.
 
 Key events are untrusted, like click's, so Chrome performs no default action for
 them. After an uncancelled `keydown` whose recipient still owns focus, Capture
