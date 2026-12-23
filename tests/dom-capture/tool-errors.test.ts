@@ -741,12 +741,23 @@ void it('keeps the full budget for queued work, changing warnings and other limi
     assert.ok(Date.now() - start >= 2000);
     assert.equal(JSON.stringify(page).includes(diagnostic), false);
   }
-  state.scheduler = () => settled;
-  const start = Date.now();
-  const page = await advanceUntilSettled(t, seePage({ tab }));
-  assert.equal(page.mode, 'image');
-  assert.equal(page.settling, 'settled');
-  assert.ok(Date.now() - start >= 250 && Date.now() - start < 500);
+});
+
+void it('waits for a fresh quiet interval after a layout warning clears', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  for (const duration of [0, 400]) {
+    const until = Date.now() + duration;
+    state.scheduler = () =>
+      Date.now() <= until
+        ? { ...settled, resizeIssues: ['reserved scrollbar gutters'] }
+        : settled;
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'settled');
+    assert.equal(page.background_layout_incomplete, undefined);
+    assert.ok(Date.now() - until >= 250 && Date.now() - until < 500);
+  }
 });
 
 void it('requests an extension reload if the installed page helper still mismatches', async (t) => {
