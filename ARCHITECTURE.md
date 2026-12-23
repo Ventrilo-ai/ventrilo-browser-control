@@ -2744,11 +2744,17 @@ In a hidden document without browser focus, Chrome can move activeElement
 without sending focus events. Capture observes synchronous clicks on native text
 and number fields, write activation and insertion, and key input. When focus
 actually changes it supplies missing blur and focusout on the departing field
-and focus and focusin only on the targeted field. Events are untrusted. This
-neither changes document focus nor forces a commit. A field that reformats on
-activation needs a separate click and a fresh view before writing. Earlier
-bindings remain immutable. A successful dispatch alone says nothing about a
-later validation, delayed change, restored tab or saved application state.
+and focus and focusin only on the targeted field. Press-driven transitions
+precede pointer release. Only events observed at the field can suppress
+duplicates. Focus redirected to a different field does not authorize a new entry
+event there, even on a later action that finds it already focused. For both
+foreground and background keys, a field must take focus before keydown. If the
+handler transfers focus, Capture skips keypress and the default action. Events
+are untrusted. This neither changes document focus nor forces a commit. A field
+that reformats on activation needs a separate click and a fresh view before
+writing. Earlier bindings remain immutable. A successful dispatch alone says
+nothing about a later validation, delayed change, restored tab or saved
+application state.
 
 Nonempty replacement never touches the system clipboard. The text is an argument
 of the `write` command, which `chrome.scripting` delivers only to the bound

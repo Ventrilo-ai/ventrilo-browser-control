@@ -3574,7 +3574,7 @@ export async function inspectDocument(
     if (command.popupEvents !== null) {
       dispatchClickEvent(document, new Event(command.popupEvents.enter));
     }
-    function sendClick(): void {
+    function sendPress(): boolean {
       requireClickTarget();
       inputState.invoked = true;
       consumeInputCapture(command.captureId, command.retainCapture);
@@ -3602,6 +3602,9 @@ export async function inspectDocument(
           eventsMs += performance.now() - caretStarted;
         }
       }
+      return mouseEvents;
+    }
+    function sendRelease(mouseEvents: boolean): void {
       requireClickTarget();
       dispatchClickEvent(
         hit,
@@ -3621,7 +3624,10 @@ export async function inspectDocument(
       );
     }
     try {
-      withFieldFocus(hit, sendClick);
+      const mouseEvents = withFieldFocus(hit, sendPress);
+      withFieldFocus(hit, () => {
+        sendRelease(mouseEvents);
+      });
     } finally {
       if (command.popupEvents !== null) {
         dispatchClickEvent(document, new Event(command.popupEvents.leave));
@@ -6041,9 +6047,12 @@ export async function inspectDocument(
         focusElement(toFocus);
       });
       requireKeyDocument();
+      if (isTextControl(recipient) && focusedElement() !== recipient)
+        throw new StaleSourceReferenceError(
+          'The field did not take focus. The key was not sent.',
+        );
       if (
         !ofNode(recipient, 'isConnected') ||
-        (isTextControl(recipient) && focusedElement() !== recipient) ||
         hitAtPoint(x, y) !== under ||
         livePointSignature(x, y) !== layers
       )
