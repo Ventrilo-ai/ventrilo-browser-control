@@ -13,6 +13,7 @@ import {
   type PageTimings,
   type ClickInput,
   type ObserveMode,
+  type DragInput,
   type ScrollInput,
   type SeekVideoInput,
   type SeekVideoResult,
@@ -4062,6 +4063,7 @@ async function retainClickFocus(
 async function act(
   input:
     | ({ readonly operation: 'click' } & ClickInput)
+    | ({ readonly operation: 'drag' } & DragInput)
     | ({ readonly operation: 'scroll' } & ScrollInput)
     | ({ readonly operation: 'write' } & WriteInput)
     | ({ readonly operation: 'press_key' } & PressKeyInput)
@@ -4140,10 +4142,34 @@ async function act(
           point = await validatedPoint(targetView, input.x, input.y, 100);
           cursorViewport = { x: input.x, y: input.y };
         }
+        if (input.operation === 'drag') {
+          if (
+            input.to_x >= targetView.source.width ||
+            input.to_y >= targetView.source.height
+          )
+            throw failure(
+              'The drag ends outside the pictured viewport.',
+              'invalid-target',
+              'not-attempted',
+            );
+          if (
+            point.parents.length !== 0 ||
+            targetView.source.children.some(({ owner }) =>
+              dragCrossesFrame(input, owner),
+            )
+          )
+            throw failure(
+              'Drag requires a clear path in the top document without crossing any frame.',
+              'unavailable-region',
+              'not-attempted',
+            );
+        }
         void moveLiveTabCursor(
           tab,
           targetView.source.frame.documentId,
-          [cursorViewport],
+          input.operation === 'drag'
+            ? [cursorViewport, { x: input.to_x, y: input.to_y }]
+            : [cursorViewport],
           overlay?.thread,
         );
         const guardMs = performance.now() - guardStarted;
@@ -4194,6 +4220,21 @@ async function act(
             null,
             clickTransition?.transition,
           );
+          status = 'succeeded';
+        } else if (input.operation === 'drag') {
+          status = 'unknown';
+          const dragged = await sourceCommand(tab, point.source.frame, {
+            type: 'drag',
+            captureId: point.source.captureId,
+            elementId: point.elementId,
+            x: point.x,
+            y: point.y,
+            toX: input.to_x,
+            toY: input.to_y,
+            untilMs: injectionUntil(tab),
+          });
+          if (dragged.type !== 'dragged')
+            throw new Error('The page returned no drag result.');
           status = 'succeeded';
         } else {
           const { direction } = input;
@@ -4770,6 +4811,45 @@ function matchTouchesUnavailable(
   }
   return false;
 }
+// Intersect the two parameter intervals where the segment is inside the
+// clipped frame. A thin unavailable region can fall between pointer moves.
+function dragCrossesFrame(
+  input: DragInput,
+  frame: { readonly rect: PageRect; readonly clip: PageRect },
+): boolean {
+  let from = 0;
+  let to = 1;
+  function crosses(
+    start: number,
+    end: number,
+    low: number,
+    high: number,
+  ): boolean {
+    if (high <= low) return false;
+    if (start === end) return start >= low && start < high;
+    const a = (low - start) / (end - start);
+    const b = (high - start) / (end - start);
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+    return from <= to;
+  }
+  const { rect, clip } = frame;
+  return (
+    crosses(
+      input.x,
+      input.to_x,
+      Math.max(rect.x, clip.x),
+      Math.min(rect.x + rect.width, clip.x + clip.width),
+    ) &&
+    crosses(
+      input.y,
+      input.to_y,
+      Math.max(rect.y, clip.y),
+      Math.min(rect.y + rect.height, clip.y + clip.height),
+    )
+  );
+}
+
 function rectanglesOverlap(a: PageRect, b: PageRect): boolean {
   return (
     a.x < b.x + b.width &&
@@ -5118,6 +5198,23 @@ export async function reloadTab(
     undefined,
     overlay,
   );
+}
+export async function drag(
+  input: DragInput,
+  signal?: AbortSignal,
+  onAdmitted?: (tab: number) => void,
+  overlay?: LiveOverlayAdmission,
+): Promise<PageView> {
+  const page = await act(
+    { ...input, operation: 'drag' },
+    undefined,
+    signal,
+    onAdmitted,
+    overlay,
+  );
+  if (page.mode !== 'image')
+    throw new Error('Drag expected an image page view.');
+  return page;
 }
 export async function scroll(
   input: ScrollInput,

@@ -160,6 +160,7 @@ export const usageTool = z.enum([
   'reload_tab',
   'find_text',
   'click',
+  'drag',
   'scroll',
   'seek_video',
   'inspect_video',

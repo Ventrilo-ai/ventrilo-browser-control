@@ -15,6 +15,7 @@ import {
   type BrowserFailure,
   type ClickSequenceInput,
   type ClickPointsResult,
+  type DragInput,
   type InspectVideoInput,
   type InspectVideoResult,
   type PageView,
@@ -54,6 +55,7 @@ interface CaptureTools {
   clickSequence: (input: ClickSequenceInput) => Promise<ClickPointsResult>;
   seePage: (input: SeePageInput) => Promise<SeePageResult>;
   click: (input: PointInput) => Promise<PageView>;
+  drag: (input: DragInput) => Promise<PageView>;
   seekVideo: (
     input: SeekVideoInput,
     signal?: AbortSignal,
@@ -99,6 +101,8 @@ function isCaptureTools(value: unknown): value is CaptureTools {
     typeof value.clickSequence === 'function' &&
     'click' in value &&
     typeof value.click === 'function' &&
+    'drag' in value &&
+    typeof value.drag === 'function' &&
     'seekVideo' in value &&
     typeof value.seekVideo === 'function' &&
     'inspectVideo' in value &&
@@ -184,6 +188,8 @@ function captureFixture(t: TestContext, includeChild = false) {
     observation?: () => { changed: boolean };
     render: (request: RenderRequest) => Promise<unknown>;
     clicks: number;
+    drags: number;
+    interruptDrag?: boolean;
     executeScripts: number;
     seeks: number;
     seekReply: { readonly currentTime: number; readonly duration: number };
@@ -229,6 +235,7 @@ function captureFixture(t: TestContext, includeChild = false) {
     observations: 0,
     render: () => Promise.resolve({ ok: true, png: 'AA==', drew: true }),
     clicks: 0,
+    drags: 0,
     executeScripts: 0,
     seeks: 0,
     seekReply: { currentTime: 10, duration: 30 },
@@ -341,15 +348,29 @@ function captureFixture(t: TestContext, includeChild = false) {
           width: frame.width,
           height: frame.height,
         };
-      case 'target':
+      case 'target': {
         if ('videoTarget' in command && command.videoTarget === true) {
           state.videoTargetCalls += 1;
         }
+        assert.ok(
+          'x' in command &&
+            typeof command.x === 'number' &&
+            'y' in command &&
+            typeof command.y === 'number',
+        );
+        const hitsChild =
+          includeChild &&
+          !isChild &&
+          command.x >= bounds.x &&
+          command.x < bounds.x + bounds.width &&
+          command.y >= bounds.y &&
+          command.y < bounds.y + bounds.height;
         return {
           type: 'target',
-          elementId: includeChild && !isChild ? 2 : 1,
-          frame: includeChild && !isChild,
+          elementId: hitsChild ? 2 : 1,
+          frame: hitsChild,
         };
+      }
       case 'validate': {
         const rejectCover =
           'rejectOpaqueCover' in command && command.rejectOpaqueCover === true;
@@ -376,6 +397,15 @@ function captureFixture(t: TestContext, includeChild = false) {
           transition: state.editorClick ?? null,
           timings: { totalMs: 0, validationMs: 0, eventsMs: 0 },
         };
+      case 'drag':
+        state.drags++;
+        return state.interruptDrag
+          ? {
+              type: 'error',
+              error: 'The drag path changed during input.',
+              rejection: null,
+            }
+          : { type: 'dragged' };
       case 'seek-video':
         if (state.hangSeekHelperInstall) return { type: 'page-helper-missing' };
         state.seeks += 1;
@@ -841,6 +871,44 @@ void it('labels only the failed frame in the returned parent image', async (t) =
       reason: 'The page scheduler failed.',
     },
   ]);
+});
+
+void it('rejects a drag crossing an unavailable child before sending input even with both endpoints clear', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage, drag, renders } = captureFixture(t, true);
+  state.scheduler = (documentId) =>
+    documentId === child.documentId
+      ? { ok: false, error: diagnostic }
+      : settled;
+  const page = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(page.mode, 'image');
+  assert.equal(renders[0]?.overlays[0]?.type, 'unavailable');
+  const failure = await expectFailure(
+    advanceUntilSettled(
+      t,
+      drag({ view: page.view, x: 5, y: 20, to_x: 35, to_y: 20 }),
+    ),
+  );
+  assert.equal(failure.code, 'unavailable-region');
+  assert.equal(failure.action?.status, 'not-attempted');
+  assert.equal(state.drags, 0);
+});
+
+void it('reports an interrupted drag as unknown without replaying it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage, drag } = captureFixture(t);
+  const page = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(page.mode, 'image');
+  state.interruptDrag = true;
+  const failure = await expectFailure(
+    advanceUntilSettled(
+      t,
+      drag({ view: page.view, x: 5, y: 20, to_x: 35, to_y: 20 }),
+    ),
+  );
+  assert.equal(failure.code, 'input-outcome-unknown');
+  assert.equal(failure.action?.status, 'unknown');
+  assert.equal(state.drags, 1);
 });
 
 void it('stops a page image that overruns and reports only that capture', async (t) => {

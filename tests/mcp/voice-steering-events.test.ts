@@ -121,6 +121,7 @@ function makeOperations(
     reloadTab: unusedOp('reloadTab'),
     findText: unusedOp('findText'),
     click: unusedOp('click'),
+    drag: unusedOp('drag'),
     scroll: unusedOp('scroll'),
     seekVideo: unusedOp('seekVideo'),
     inspectVideo: unusedOp('inspectVideo'),

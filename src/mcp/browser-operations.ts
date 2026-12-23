@@ -11,6 +11,7 @@ import type {
   FindTextResult,
   ActionPageResult,
   ClickInput,
+  DragInput,
   ScrollInput,
   SeekVideoInput,
   SeekVideoResult,
@@ -56,6 +57,7 @@ export interface BrowserOperations {
   readonly click: (
     input: ClickInput & BrowserTarget,
   ) => Promise<ActionPageResult>;
+  readonly drag: (input: DragInput & BrowserTarget) => Promise<PageView>;
   readonly scroll: (input: ScrollInput & BrowserTarget) => Promise<PageView>;
   readonly seekVideo: (
     input: SeekVideoInput & BrowserTarget,

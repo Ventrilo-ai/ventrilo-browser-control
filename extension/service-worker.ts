@@ -22,6 +22,7 @@ import {
   editorEventsCapability,
   semanticActionsCapability,
   pageStatusCapability,
+  pointerDragCapability,
   videoToolsCapability,
   browserUninstallQuery,
   tabsSchema,
@@ -78,6 +79,7 @@ import {
   reloadTab,
   findText,
   click,
+  drag,
   scroll,
   seekVideo,
   inspectVideo,
@@ -1121,6 +1123,13 @@ async function respondToRequest(
           overlay,
         ),
       };
+    } else if (request.type === 'drag') {
+      response = {
+        id: request.id,
+        ok: true,
+        type: request.type,
+        page: await drag(request, signal, admitTab, overlay),
+      };
     } else if (request.type === 'scroll') {
       response = {
         id: request.id,
@@ -1607,6 +1616,7 @@ function connectSocket(
       editorEventsCapability,
       semanticActionsCapability,
       pageStatusCapability,
+      pointerDragCapability,
       videoToolsCapability,
     ].join(','),
     reconnect_attempt: String(attempts),

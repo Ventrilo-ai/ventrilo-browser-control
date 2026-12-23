@@ -934,23 +934,16 @@ export async function inspectDocument(
     };
   }
 
-  function layerSignature(
-    layers: readonly CapturedLayer[],
-    x: number,
-    y: number,
-  ): string {
+  function layerSignature(layers: readonly CapturedLayer[]): string {
     return JSON.stringify(
-      layers
-        .filter((layer) =>
-          layer.rects.some((rect) => containsPoint(rect, x, y)),
-        )
-        .map(({ nodeId, rects, state }) => ({ nodeId, rects, state })),
+      layers.map(({ nodeId, rects, state }) => ({ nodeId, rects, state })),
     );
   }
 
   function livePointLayers(
     x: number,
     y: number,
+    includes = (rect: PageRect) => containsPoint(rect, x, y),
   ): {
     readonly layers: readonly CapturedLayer[];
     readonly live: readonly LivePointLayer[];
@@ -966,7 +959,7 @@ export async function inspectDocument(
       )
         continue;
       const rects = measuredRects(node, clip);
-      if (!rects.some((rect) => containsPoint(rect, x, y))) continue;
+      if (!rects.some(includes)) continue;
       layers.push({
         nodeId: identify(node),
         rects,
@@ -979,13 +972,14 @@ export async function inspectDocument(
   }
 
   function livePointSignature(x: number, y: number): string {
-    return layerSignature(livePointLayers(x, y).layers, x, y);
+    return layerSignature(livePointLayers(x, y).layers);
   }
 
   function validatePointLayers(
     capture: DocumentCapture,
     x: number,
     y: number,
+    path?: readonly { readonly x: number; readonly y: number }[],
   ): ValidatedPointLayers {
     if (capture.width !== innerWidth || capture.height !== innerHeight)
       throw new StaleSourceReferenceError(
@@ -993,13 +987,19 @@ export async function inspectDocument(
       );
     // Preserve the captured overlapping layer order, not just membership of the
     // current live hit. Removing a popup must never expose an accepted target.
+    // A drag checks the union of layers at its samples in one traversal.
+    // Equal ordered identities and full boxes also preserve each sample's stack.
+    function includes(rect: PageRect): boolean {
+      return (
+        containsPoint(rect, x, y) ||
+        path?.some((point) => containsPoint(rect, point.x, point.y)) === true
+      );
+    }
     const capturedAtPoint = capture.layers.filter((layer) =>
-      layer.rects.some((rect) => containsPoint(rect, x, y)),
+      layer.rects.some(includes),
     );
-    const { layers: liveLayers, live } = livePointLayers(x, y);
-    if (
-      layerSignature(capturedAtPoint, x, y) !== layerSignature(liveLayers, x, y)
-    )
+    const { layers: liveLayers, live } = livePointLayers(x, y, includes);
+    if (layerSignature(capturedAtPoint) !== layerSignature(liveLayers))
       throw new StaleSourceReferenceError(
         'The pictured layers at this point changed. See the page again.',
       );
@@ -3035,6 +3035,7 @@ export async function inspectDocument(
     readonly elementId: number;
     readonly x: number;
     readonly y: number;
+    readonly path?: readonly { readonly x: number; readonly y: number }[];
     readonly control?: {
       readonly elementId: number;
       readonly label: string;
@@ -3050,7 +3051,12 @@ export async function inspectDocument(
       throw new StaleSourceReferenceError(
         'This view is stale. See the page again.',
       );
-    const validated = validatePointLayers(capture, command.x, command.y);
+    const validated = validatePointLayers(
+      capture,
+      command.x,
+      command.y,
+      command.path,
+    );
     for (const region of capture.unavailable)
       if (
         containsPoint(region.rect, command.x, command.y) &&
@@ -4912,6 +4918,346 @@ export async function inspectDocument(
     };
   }
 
+  // The application can move the source under the pointer, or move it away
+  // and handle the gesture on the document. Never force events back to the
+  // source or give a newly arrived overlay the remainder of a gesture.
+  async function dragPoint(
+    command: Extract<PageCommand, { type: 'drag' }>,
+  ): Promise<Extract<PageResult, { type: 'dragged' }>> {
+    const { x, y, toX, toY } = command;
+    const steps = Math.ceil(Math.max(Math.abs(toX - x), Math.abs(toY - y)) / 4);
+    if (steps === 0 || steps > 4096 || window !== window.top)
+      throw new Error('Drag requires two distinct points in the top page.');
+    const samples = Array.from({ length: steps + 1 }, (_, index) => ({
+      x: index === steps ? toX : x + ((toX - x) * index) / steps,
+      y: index === steps ? toY : y + ((toY - y) * index) / steps,
+    }));
+    const { capture, reference, validated } = pointReferenceWithLayers({
+      ...command,
+      path: samples,
+    });
+    const source = reference.node;
+    const end = targetAtPoint({
+      type: 'target',
+      captureId: command.captureId,
+      x: toX,
+      y: toY,
+    });
+    if (end.frame || source instanceof HTMLIFrameElement)
+      throw new Error('A drag cannot enter a frame.');
+
+    // Prebind each hit before pressing. Include the existing layer behind
+    // the source so moving it away may reveal the pictured surface.
+    const pictured = new Map(
+      Array.from(capture.nodes.values(), (item) => [
+        item.node,
+        item.descriptor.rects,
+      ]),
+    );
+    function picturedAt(node: Element, px: number, py: number): boolean {
+      return (
+        pictured.get(node)?.some((rect) => containsPoint(rect, px, py)) === true
+      );
+    }
+    // Hit testing can round to a neighbouring subpixel. Only accept that
+    // interior hit when the exact captured node's clipped box is unchanged.
+    function unchangedBox(
+      hit: Element,
+      px: number,
+      py: number,
+      acceptEdge = false,
+    ): boolean {
+      const rects = pictured.get(hit);
+      if (rects === undefined) return false;
+      const current = visibleReferenceRects(hit);
+      return rects.some(
+        (rect) =>
+          (acceptEdge
+            ? px > rect.x - 1 &&
+              px < rect.x + rect.width + 1 &&
+              py > rect.y - 1 &&
+              py < rect.y + rect.height + 1
+            : containsPoint(rect, px, py)) &&
+          current.some(
+            (box) =>
+              box.x === rect.x &&
+              box.y === rect.y &&
+              box.width === rect.width &&
+              box.height === rect.height,
+          ),
+      );
+    }
+    // On press an editor may enable pointer events on the handle's
+    // containing surface. Bind those exact non-interactive ancestors now.
+    const surfaces = new Set<Element>();
+    function passive(node: Element): boolean {
+      return (
+        !isTopLayer(node) &&
+        !matchesSelector(
+          node,
+          'html,body,dialog,[role="dialog"],[role="alertdialog"]',
+        ) &&
+        elementKind(node, styleOf(node)) === null
+      );
+    }
+    for (let node = parentOf(source); node !== null; node = parentOf(node)) {
+      if (pictured.has(node) && passiveBacking(node)) surfaces.add(node);
+    }
+    // A span inside a button would still bubble the release to the button.
+    function passiveBacking(hit: Element): boolean {
+      if (!passive(hit)) return false;
+      for (let node = parentOf(hit); node !== null; node = parentOf(node)) {
+        withinBudget();
+        if (isControl(node, styleOf(node))) return false;
+      }
+      return true;
+    }
+    // A held input can also enable a tracking layer over an existing
+    // surface. Bind both nodes before input, while that layer is transparent
+    // to hit testing. A newly created layer can never receive this gesture.
+    const focus = focusedElement();
+    const layers = new Map<Element, readonly Element[]>();
+    const bases = new Set<Element>();
+    // The passive parent may itself ignore pointer events. Bind the first
+    // underlying hit in its branch, including every intervening wrapper.
+    const originalStack = composedElementsFromPoint(x, y);
+    function backingBranch(parent: Element): Element[] | undefined {
+      for (const base of originalStack) {
+        if (base === source) continue;
+        const branch: Element[] = [];
+        for (
+          let node: Element | null = base;
+          node !== null;
+          node = parentOf(node)
+        ) {
+          withinBudget();
+          if (!passive(node) || !picturedAt(node, x, y)) break;
+          branch.push(node);
+          if (node === parent) return branch;
+        }
+      }
+      return undefined;
+    }
+    for (const { node, style } of validated.live) {
+      if (
+        style.pointerEvents !== 'none' ||
+        !picturedAt(node, x, y) ||
+        !passiveBacking(node)
+      )
+        continue;
+      const parent = parentOf(node);
+      if (parent === null) continue;
+      const branch = backingBranch(parent);
+      if (branch?.[0] === undefined) continue;
+      layers.set(node, branch);
+      bases.add(branch[0]);
+    }
+    const path = samples.map(({ x: px, y: py }, index) => {
+      withinBudget();
+      const hit = interactionTarget(px, py);
+      requireEnabled(hit);
+      if (
+        hit instanceof HTMLIFrameElement ||
+        (!picturedAt(hit, px, py) &&
+          (index === 0 || index === steps || !unchangedBox(hit, px, py, true)))
+      )
+        throw new StaleSourceReferenceError(
+          'The drag path is no longer pictured. See the page again.',
+        );
+      const stack =
+        hit === source || layers.size > 0
+          ? composedElementsFromPoint(px, py)
+          : [];
+      const below =
+        hit === source ? stack.find((node) => node !== source) : undefined;
+      const under =
+        below !== undefined &&
+        passiveBacking(below) &&
+        picturedAt(below, px, py)
+          ? below
+          : undefined;
+      const covered = stack.filter(
+        (node) => bases.has(node) && picturedAt(node, px, py),
+      );
+      return { x: px, y: py, hit, under, covered };
+    });
+    const url = location.href;
+    const lifecycle = new AbortController();
+    const hidden = (): void => {
+      lifecycle.abort();
+    };
+    window.addEventListener('pagehide', hidden, {
+      once: true,
+      signal: lifecycle.signal,
+    });
+    let pressed = false;
+    let mouse = false;
+    let previous = { x, y };
+    const pointer = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    const init = {
+      view: window,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    };
+    function sourceOwned(): boolean {
+      return (
+        ofNode(source, 'isConnected') &&
+        ofNode(source, 'ownerDocument') === document
+      );
+    }
+    function trackingSurface(hit: Element, px: number, py: number): boolean {
+      if (!surfaces.has(hit)) return false;
+      resetMeasurements();
+      return (
+        isComposedAncestor(hit, source) &&
+        passiveBacking(hit) &&
+        picturedAt(hit, px, py) &&
+        visibleReferenceRects(hit).some((rect) => containsPoint(rect, px, py))
+      );
+    }
+    function trackingLayer(
+      hit: Element,
+      point: (typeof path)[number],
+    ): boolean {
+      const branch = layers.get(hit);
+      if (
+        branch?.[0] === undefined ||
+        !point.covered.includes(branch[0]) ||
+        focusedElement() !== focus
+      )
+        return false;
+      resetMeasurements();
+      const [top, below] = composedElementsFromPoint(point.x, point.y);
+      return (
+        top === hit &&
+        below === branch[0] &&
+        parentOf(hit) === branch.at(-1) &&
+        styleOf(hit).pointerEvents === 'auto' &&
+        passiveBacking(hit) &&
+        unchangedBox(hit, point.x, point.y) &&
+        branch.every(
+          (node, index) =>
+            passive(node) &&
+            unchangedBox(node, point.x, point.y) &&
+            (index === branch.length - 1 ||
+              parentOf(node) === branch[index + 1]),
+        )
+      );
+    }
+    function revealed(hit: Element, point: (typeof path)[number]): boolean {
+      if (hit !== point.under)
+        return (
+          trackingSurface(hit, point.x, point.y) || trackingLayer(hit, point)
+        );
+      resetMeasurements();
+      return passiveBacking(hit) && unchangedBox(hit, point.x, point.y);
+    }
+    function recipient(point: (typeof path)[number], down = false): Element {
+      requireCurrentCaptureBuild();
+      resolveStyle();
+      if (
+        Date.now() >= command.untilMs ||
+        lifecycle.signal.aborted ||
+        url !== location.href ||
+        capture.width !== innerWidth ||
+        capture.height !== innerHeight ||
+        !sourceOwned()
+      )
+        throw new Error('The drag timed out or lost its source or document.');
+      const hit = interactionTarget(point.x, point.y);
+      if (down && hit !== source)
+        throw new StaleSourceReferenceError(
+          'The drag source changed during the press.',
+        );
+      if (
+        hit instanceof HTMLIFrameElement ||
+        (hit !== source && hit !== point.hit && !revealed(hit, point))
+      )
+        throw new Error(
+          'The drag path changed during input. Inspect the page before continuing. For small objects, select first and use a visible move handle.',
+        );
+      requireEnabled(hit);
+      return hit;
+    }
+    try {
+      consumeInputCapture(command.captureId);
+      for (const point of path) {
+        const down = !pressed;
+        const target = recipient(point, down);
+        const event = {
+          ...init,
+          clientX: point.x,
+          clientY: point.y,
+          movementX: point.x - previous.x,
+          movementY: point.y - previous.y,
+          detail: down ? 1 : 0,
+          buttons: 1,
+        };
+        previous = point;
+        inputState.invoked = true;
+        pressed = true;
+        const allowed = dispatch(
+          target,
+          new PointerEvent(down ? 'pointerdown' : 'pointermove', {
+            ...event,
+            ...pointer,
+            button: down ? 0 : -1,
+            pressure: 0.5,
+          }),
+        );
+        if (down ? allowed : mouse) {
+          const current = recipient(point, down);
+          mouse = true;
+          dispatch(
+            current,
+            new MouseEvent(down ? 'mousedown' : 'mousemove', event),
+          );
+        }
+        await scheduler.yield();
+      }
+      const last = path.at(-1);
+      if (last === undefined) throw new Error('Missing drag destination.');
+      const event = {
+        ...init,
+        clientX: toX,
+        clientY: toY,
+        detail: 1,
+        buttons: 0,
+      };
+      dispatch(
+        recipient(last),
+        new PointerEvent('pointerup', { ...event, ...pointer, pressure: 0 }),
+      );
+      pressed = false;
+      if (mouse) {
+        dispatch(recipient(last), new MouseEvent('mouseup', event));
+        mouse = false;
+      }
+      return { type: 'dragged' };
+    } finally {
+      lifecycle.abort();
+      const event = {
+        ...init,
+        clientX: previous.x,
+        clientY: previous.y,
+        buttons: 0,
+      };
+      if (pressed)
+        dispatch(
+          sourceOwned() ? source : document,
+          new PointerEvent('pointercancel', {
+            ...event,
+            ...pointer,
+            cancelable: false,
+          }),
+        );
+      // Mouse tracking has no cancel event. Release on the document at the
+      // last dispatched position without targeting a replacement element.
+      if (mouse) dispatch(document, new MouseEvent('mouseup', event));
+    }
+  }
+
   function scrollPoint(
     command: Extract<PageCommand, { type: 'scroll' }>,
   ): Extract<PageResult, { type: 'scrolled' }> {
@@ -6262,6 +6608,8 @@ export async function inspectDocument(
           type: 'click-completed',
           activation: completeClick(command.captureId, command.transition),
         };
+      case 'drag':
+        return await dragPoint(command);
       case 'scroll':
         return scrollPoint(command);
       case 'seek-video':

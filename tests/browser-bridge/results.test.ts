@@ -272,6 +272,7 @@ void it('adds bridge timing to each single-image operation and validates the ima
     { ...target, type: 'reload_tab', tab: 7 },
     { ...target, ...point, type: 'click' },
     { ...target, ...point, type: 'press_key', key: 'Enter' },
+    { ...target, ...point, type: 'drag', to_x: 10, to_y: 20 },
     { ...target, ...point, type: 'scroll', direction: 'down' },
     { ...target, ...point, type: 'write', text: 'value' },
     {

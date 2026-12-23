@@ -8,6 +8,7 @@ const activities: Readonly<Record<string, string>> = {
   click: 'Clicking',
   click_points: 'Clicking',
   click_sequence: 'Clicking through steps',
+  drag: 'Dragging',
   scroll: 'Scrolling',
   seek_video: 'Scrubbing a video',
   inspect_video: 'Inspecting a video',

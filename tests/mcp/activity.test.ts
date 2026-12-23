@@ -60,6 +60,7 @@ function operations(
     reloadTab: unexpected,
     findText: unexpected,
     click: unexpected,
+    drag: unexpected,
     scroll: unexpected,
     seekVideo: unexpected,
     inspectVideo: unexpected,
@@ -613,6 +614,7 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
   const tabTools = [
     'see_page',
     'click',
+    'drag',
     'scroll',
     'seek_video',
     'inspect_video',

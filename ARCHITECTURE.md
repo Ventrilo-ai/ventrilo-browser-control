@@ -2490,6 +2490,18 @@ listeners and the deadline timer are always removed. Reload can lose unsaved
 edits, and Chrome or the application may restore form values. Completion and the
 resulting image do not establish app readiness.
 
+The standalone MCP `drag` requires the `pointer-drag` socket capability. It
+consumes a current view and binds the start and destination before pressing the
+primary button. Capture rejects top-document paths crossing frame bounds,
+including unavailable regions between move samples. The page rechecks the live
+hit, source and viewport for every pointer and compatibility mouse event. Moves
+advance by at most four CSS pixels per axis with a yield between positions. A
+canceled pointerdown suppresses the mouse sequence. Interrupted input can have
+effects, even with pointer cancellation and mouse release. Never replay an
+uncertain gesture. A completed gesture supplies a new image for checking the
+result. It does not send a click or emulate native capture, HTML drag events or
+trusted browser input.
+
 `write_fields` accepts one to eight native text or number fields pictured in one
 view. Capture binds every original document, element and selectable native
 capability before focus, rejects duplicate fields, then applies the existing
