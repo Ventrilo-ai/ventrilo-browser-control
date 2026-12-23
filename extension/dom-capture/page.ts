@@ -219,7 +219,7 @@ declare global {
     ventriloMeasuredPage?: DocumentCapture;
     ventriloNodeIdentity?: {
       readonly nonce: string;
-      nodes: WeakMap<Element, number>;
+      nodes: WeakMap<Node, number>;
       next: number;
     };
     ventriloCaptureObservation?: CaptureObservation;
@@ -433,7 +433,7 @@ export async function inspectDocument(
     return captured;
   }
 
-  function identify(element: Element): number {
+  function identify(element: Node): number {
     let state = owned('ventriloNodeIdentity');
     if (state === undefined) {
       state = { nonce: pageId(), nodes: new WeakMap(), next: 1 };
@@ -3436,7 +3436,8 @@ export async function inspectDocument(
     const startedAt = performance.now();
     let validationMs = 0;
     let eventsMs = 0;
-    const hit = pointReference(command).node;
+    const { reference, validated } = pointReferenceWithLayers(command);
+    const hit = reference.node;
     const initialFocus = focusedElement();
     const priorFrame =
       initialFocus instanceof HTMLIFrameElement && command.popupEvents !== null
@@ -3444,6 +3445,11 @@ export async function inspectDocument(
         : null;
     const priorActive =
       priorFrame === null ? null : ofDocument(priorFrame, 'activeElement');
+    const activating =
+      priorFrame !== null &&
+      priorActive !== null &&
+      priorActive === ofDocument(priorFrame, 'body') &&
+      !matchesSelector(priorActive, '[contenteditable],[role="textbox"]');
     let transition: ClickTransition | null =
       command.popupEvents !== null && writeHost(hit) === null
         ? {
@@ -3456,6 +3462,14 @@ export async function inspectDocument(
             y: command.y,
           }
         : null;
+    // Retained focus alone cannot link an unrelated frame to a canvas.
+    // A click that activates a textbox from a blank body can establish that link.
+    const canvas =
+      transition !== null &&
+      priorFrame !== null &&
+      initialFocus instanceof HTMLIFrameElement
+        ? editorCanvas(hit, validated.live, activating ? null : initialFocus)
+        : undefined;
     const intendedControl =
       command.control === undefined
         ? undefined
@@ -3616,10 +3630,9 @@ export async function inspectDocument(
         dispatchClickEvent(document, new Event(command.popupEvents.leave));
       }
     }
-    // A canvas may already have an editing proxy when clicked. Bind the
-    // specific pair without retaining nodes or looking for hidden inputs.
     if (
       transition !== null &&
+      canvas !== undefined &&
       priorFrame !== null &&
       initialFocus instanceof HTMLIFrameElement &&
       focusedElement() === initialFocus &&
@@ -3628,16 +3641,19 @@ export async function inspectDocument(
       const proxy = editingProxy(initialFocus);
       if (
         proxy !== null &&
-        acceptsEditorFocus(priorFrame, priorActive, proxy.editor)
-      ) {
-        resolveStyle();
-        const canvas = editorCanvas(hit, x, y);
-        if (canvas !== undefined)
-          transition = {
-            ...transition,
-            proxy: { canvas, editor: identify(proxy.editor) },
-          };
-      }
+        (activating
+          ? priorActive !== proxy.editor
+          : priorActive === proxy.editor)
+      )
+        transition = {
+          ...transition,
+          proxy: {
+            canvas,
+            editor: identify(proxy.editor),
+            document: identify(priorFrame),
+            activated: activating,
+          },
+        };
     }
     return {
       type: 'clicked',
@@ -6062,25 +6078,12 @@ export async function inspectDocument(
 
   // Only the already focused, accessible initial blank document can act
   // as a proxy. A navigated frame must use normal pictured frame routing.
-  function acceptsEditorFocus(
-    doc: Document,
-    previous: Element | null,
-    editor: Element,
-  ): boolean {
-    // A frame that owns focus may still have its body as the default active
-    // element until a canvas click places a caret. Never follow a replacement.
-    return (
-      previous === editor ||
-      (previous !== null &&
-        previous === ofDocument(doc, 'body') &&
-        !matchesSelector(previous, '[contenteditable],[role="textbox"]'))
-    );
-  }
-
   function editingProxy(frame: HTMLIFrameElement) {
     const doc = frame.contentDocument;
     if (
       doc === null ||
+      !ofNode(frame, 'isConnected') ||
+      ofNode(frame, 'ownerDocument') !== document ||
       ofDocument(doc, 'URL') !== 'about:blank' ||
       ofDocument(doc, 'designMode') === 'on'
     )
@@ -6096,25 +6099,23 @@ export async function inspectDocument(
       attributeOf(editor, 'role') !== 'textbox'
     )
       return null;
-    return { editor, realm };
+    return { editor, realm, frame, doc };
   }
 
   function editorCanvas(
     hit: Element,
-    x: number,
-    y: number,
+    live: readonly LivePointLayer[],
+    retainedFrame: HTMLIFrameElement | null,
   ): number | undefined {
     for (let node: Element | null = hit; node !== null; node = parentOf(node)) {
       withinBudget();
       if (
-        matchesSelector(
-          node,
-          'a[href],button,input,textarea,select,[contenteditable],[role="textbox"],[aria-modal="true"],[role="button"],[role="link"],[role="menuitem"]',
-        )
+        elementKind(node, styleOf(node)) === 'control' ||
+        matchesSelector(node, '[contenteditable],[aria-modal="true"]')
       )
         return undefined;
     }
-    const canvases = livePointLayers(x, y).live.filter(
+    const canvases = live.filter(
       (layer) => layer.node instanceof HTMLCanvasElement,
     );
     const [canvas] = canvases;
@@ -6124,7 +6125,9 @@ export async function inspectDocument(
       container === null ||
       container === ofDocument(document, 'body') ||
       container === ofDocument(document, 'documentElement') ||
-      !Node.prototype.contains.call(container, hit)
+      !Node.prototype.contains.call(container, hit) ||
+      (retainedFrame !== null &&
+        !Node.prototype.contains.call(container, retainedFrame))
     )
       return undefined;
     return identify(canvas.node);
@@ -6135,6 +6138,7 @@ export async function inspectDocument(
     x: number,
     y: number,
     binding: ClickTransition | undefined,
+    live: readonly LivePointLayer[],
   ) {
     const active = focusedElement();
     if (active instanceof HTMLIFrameElement) {
@@ -6149,7 +6153,9 @@ export async function inspectDocument(
         activationState(hit) === binding.hitFingerprint &&
         identify(active) === binding.focusIdentity &&
         identify(proxy.editor) === binding.proxy.editor &&
-        editorCanvas(hit, x, y) === binding.proxy.canvas
+        identify(proxy.doc) === binding.proxy.document &&
+        editorCanvas(hit, live, binding.proxy.activated ? null : active) ===
+          binding.proxy.canvas
       ) {
         requireEnabled(active);
         requireOrdinaryInput(active);
@@ -6168,7 +6174,7 @@ export async function inspectDocument(
       active === editableHost(hit) &&
       !isTextControl(active)
     ) {
-      return { editor: active, realm: window };
+      return { editor: active, realm: window, frame: null, doc: document };
     }
     throw new StaleSourceReferenceError(
       'No matching focused editor. Click its visible text and use the same point on the new view.',
@@ -6176,21 +6182,19 @@ export async function inspectDocument(
   }
 
   function editorEvent(
-    {
-      captureId,
-      x,
-      y,
-      editorClick,
-    }: Extract<PageCommand, { type: 'press-key' }>,
-    hit: Element,
+    command: Extract<PageCommand, { type: 'press-key' }>,
     key: Exclude<PressKeyInput['key'], string>,
   ): Extract<PageResult, { type: 'key-pressed' }> {
+    const { captureId, x, y, editorClick } = command;
+    const { reference, validated } = pointReferenceWithLayers(command);
+    const hit = reference.node;
+    if (hit instanceof HTMLIFrameElement)
+      throw new Error('The frame must be routed before a key press.');
     requireOrdinaryInput(hit);
-    requireEnabled(hit);
-    const { editor, realm } =
+    const { editor, realm, frame, doc } =
       'paste' in key || key.focused_editor === true
-        ? editorTarget(hit, x, y, editorClick)
-        : { editor: keyOwner(hit), realm: window };
+        ? editorTarget(hit, x, y, editorClick, validated.live)
+        : { editor: keyOwner(hit), realm: window, frame: null, doc: document };
     if (
       editor instanceof HTMLSelectElement ||
       editor instanceof HTMLIFrameElement
@@ -6229,14 +6233,24 @@ export async function inspectDocument(
       inputState.invoked = true;
       consumeInputCapture(captureId);
       const up = new realm.KeyboardEvent('keyup', init);
-      const owner = ofNode(editor, 'ownerDocument');
-      dispatch(editor, new realm.KeyboardEvent('keydown', init));
+      withFieldFocus(editor, () =>
+        dispatch(editor, new realm.KeyboardEvent('keydown', init)),
+      );
       resolveStyle();
       if (
-        ofNode(editor, 'isConnected') &&
-        ofNode(editor, 'ownerDocument') === owner
+        !ofNode(editor, 'isConnected') ||
+        ofNode(editor, 'ownerDocument') !== doc ||
+        (key.focused_editor === true &&
+          (frame === null
+            ? focusedElement() !== editor || editableHost(editor) !== editor
+            : focusedElement() !== frame ||
+              frame.contentDocument !== doc ||
+              editingProxy(frame)?.editor !== editor))
       )
-        dispatch(editor, up);
+        throw new StaleSourceReferenceError(
+          'The shortcut target changed after keydown. Keyup was not sent.',
+        );
+      withFieldFocus(editor, () => dispatch(editor, up));
     }
     return { type: 'key-pressed' };
   }
@@ -6244,6 +6258,8 @@ export async function inspectDocument(
   function pressKey(
     command: Extract<PageCommand, { type: 'press-key' }>,
   ): Extract<PageResult, { type: 'key-pressed' }> {
+    if (typeof command.key !== 'string')
+      return editorEvent(command, command.key);
     let hit: Element;
     if (command.follow === true) {
       const capture = owned('ventriloMeasuredPage');
@@ -6265,8 +6281,6 @@ export async function inspectDocument(
     } else hit = pointReference(command).node;
     if (hit instanceof HTMLIFrameElement)
       throw new Error('The frame must be routed before a key press.');
-    if (typeof command.key !== 'string')
-      return editorEvent(command, hit, command.key);
     let recipient = keyOwner(hit);
     // A batch click outside an editor may have moved focus. To a light-tree
     // ancestor or descendant of the element under the click, the key follows
@@ -6375,6 +6389,7 @@ export async function inspectDocument(
           'Focusing the key target changed the page at its point. The key was not sent; see the page again.',
         );
     }
+    requireEnabled(recipient);
     requireOrdinaryInput(recipient);
     const liveEditor = editableHost(recipient);
     if (liveEditor !== null && liveEditor !== recipient)

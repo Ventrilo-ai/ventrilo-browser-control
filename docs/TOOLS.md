@@ -108,9 +108,12 @@ a lowercase letter or digit with optional `ctrl`, `meta`, `alt` and `shift`. For
 a custom editor, click its visible text first. At that same point in the
 returned view, add `"focused_editor":true` to the shortcut or send
 `key={"paste":"plain text"}` for a single paste event at the selection. Each
-event requires a new view. Check the result before proceeding. Pages can ignore
-synthetic input. No system clipboard access or browser shortcuts are involved.
-Use `write` for field replacement. Batch key steps accept control keys only.
+event requires a new view. A canvas editor must activate its textbox on click or
+keep its focused textbox frame inside the canvas container. If a shortcut stops
+after keydown, inspect a fresh view before proceeding. Check the result of each
+event. Pages can ignore synthetic input. No system clipboard access or browser
+shortcuts are involved. Use `write` for field replacement. Batch key steps
+accept control keys only.
 
 ## Attach a file to a webpage
 

@@ -56,7 +56,12 @@ export const clickTransitionSchema = z.strictObject({
   hitFingerprint: z.string(),
   focusIdentity: z.int().positive().nullable(),
   proxy: z
-    .strictObject({ editor: z.int().positive(), canvas: z.int().positive() })
+    .strictObject({
+      editor: z.int().positive(),
+      canvas: z.int().positive(),
+      document: z.int().positive(),
+      activated: z.boolean(),
+    })
     .optional(),
   untilMs: z.int().positive(),
   x: z.number(),

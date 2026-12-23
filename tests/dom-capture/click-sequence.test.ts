@@ -63,7 +63,10 @@ function fixture(options: { readonly editable: boolean }) {
       innerWidth: 800,
       innerHeight: 600,
       inputState: { invoked: false },
-      pointReference: () => ({ node: hit }),
+      pointReferenceWithLayers: () => ({
+        reference: { node: hit },
+        validated: { live: [] },
+      }),
       focusedElement: () => null,
       writeHost: () => null,
       identify: () => 1,

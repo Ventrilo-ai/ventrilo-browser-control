@@ -19,6 +19,7 @@ class Field extends EventTarget {
   readonly ownerDocument: Page;
   isConnected = true;
   readOnly = false;
+  disabled = false;
   sensitive = false;
   value = '30 units';
   selections = 0;
@@ -29,8 +30,8 @@ class Field extends EventTarget {
   getRootNode(): Page {
     return this.ownerDocument;
   }
-  getAttribute(): null {
-    return null;
+  getAttribute(name: string): string | null {
+    return name === 'aria-disabled' && this.disabled ? 'true' : null;
   }
 }
 
@@ -46,6 +47,7 @@ interface Actions {
   click(): void;
   prepare(): void;
   enter(): void;
+  shortcut(): void;
 }
 function isActions(value: unknown): value is Actions {
   return (
@@ -56,15 +58,20 @@ function isActions(value: unknown): value is Actions {
     'prepare' in value &&
     typeof value.prepare === 'function' &&
     'enter' in value &&
-    typeof value.enter === 'function'
+    typeof value.enter === 'function' &&
+    'shortcut' in value &&
+    typeof value.shortcut === 'function'
   );
 }
 
 const source = compilePageFunctions([
+  'isEnabled',
+  'requireEnabled',
   'withFieldFocus',
   'clickPoint',
   'prepareWrite',
   'pressKey',
+  'editorEvent',
 ]);
 
 function fixture() {
@@ -96,7 +103,8 @@ function fixture() {
     ({
       click: () => clickPoint({x: 1, y: 1, popupEvents: null}),
       prepare: () => prepareWrite({captureId: 'view'}),
-      enter: () => pressKey({key: 'Enter'})
+      enter: () => pressKey({key: 'Enter'}),
+      shortcut: () => pressKey({key: {shortcut:'a'}})
     })`,
     {
       ...directMembers,
@@ -111,7 +119,7 @@ function fixture() {
       PointerEvent: Event,
       KeyboardEvent: Event,
       FocusEvent: Transition,
-      window: {},
+      window: { KeyboardEvent: Event },
       document: page,
       Document: Page,
       performance,
@@ -126,15 +134,20 @@ function fixture() {
       },
       hasEditorFocus: (field: Field) => page.active === field,
       pointReference: () => ({ node: target }),
+      pointReferenceWithLayers: () => ({
+        reference: { node: target },
+        validated: { live: [] },
+      }),
       sourceReference: () => ({ node: target }),
       interactionTarget: () => target,
+      hitAtPoint: () => target,
       livePointSignature: () => 'stable',
       caretAtPoint: () => null,
       resolveStyle: () => undefined,
       isTextControl: (field: object) => field instanceof Field,
       fieldAncestor: (field: Field) => field.sensitive,
-      isEnabled: () => true,
-      requireEnabled: () => undefined,
+      matchesSelector: () => false,
+      parentOf: () => null,
       requireOrdinaryInput: () => undefined,
       requireBatchLifetime: () => undefined,
       consumeInputCapture: () => undefined,
@@ -274,4 +287,37 @@ void it('leaves foreground focus to the browser and cleans up after interrupted 
   }, /retain focus/);
   assert.equal(getEventListeners(target, 'focus').length, 1);
   assert.deepEqual(events, []);
+});
+
+void it('does not send Enter to a field disabled by its focus handler', () => {
+  const { target, events, actions } = fixture();
+  target.addEventListener('focusin', () => {
+    target.disabled = true;
+  });
+  target.addEventListener('keydown', () => {
+    events.push('keydown');
+  });
+  assert.throws(() => {
+    actions.enter();
+  }, /disabled or inert/);
+  assert.equal(target.disabled, true);
+  assert.equal(events.includes('keydown'), false);
+  assert.equal(events.includes('default'), false);
+});
+
+void it('announces a hidden field departure between shortcut keydown and keyup', () => {
+  const { page, target, events, actions } = fixture();
+  page.active = target;
+  target.addEventListener('keydown', () => {
+    page.active = null;
+  });
+  target.addEventListener('keyup', () => {
+    events.push('keyup');
+  });
+  actions.shortcut();
+  assert.deepEqual(events, [
+    'target blur none',
+    'target focusout none',
+    'keyup',
+  ]);
 });
