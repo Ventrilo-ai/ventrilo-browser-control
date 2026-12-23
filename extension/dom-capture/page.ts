@@ -1356,11 +1356,16 @@ export async function inspectDocument(
     element: Element,
     style: CSSStyleDeclaration,
   ): PageElement['kind'] | null {
+    return (
+      replacedKind(element) ?? (isControl(element, style) ? 'control' : null)
+    );
+  }
+
+  // A media or image node can also be a control, regardless of how we draw it.
+  function isControl(element: Element, style: CSSStyleDeclaration): boolean {
     const parent = parentOf(element);
-    const replaced = replacedKind(element);
-    if (replaced !== null) return replaced;
     const tabindex = attributeOf(element, 'tabindex');
-    if (
+    return (
       matchesSelector(
         element,
         'button,input,select,textarea,a[href],summary,[onclick],[contenteditable]:not([contenteditable="false"])',
@@ -1382,9 +1387,7 @@ export async function inspectDocument(
       (style.cursor === 'pointer' &&
         parent !== null &&
         styleOf(parent).cursor !== 'pointer')
-    )
-      return 'control';
-    return null;
+    );
   }
 
   function withinBudget(): void {
@@ -5769,7 +5772,7 @@ export async function inspectDocument(
     for (let node: Element | null = hit; node !== null; node = parentOf(node)) {
       withinBudget();
       if (
-        elementKind(node, styleOf(node)) === 'control' ||
+        isControl(node, styleOf(node)) ||
         matchesSelector(node, '[contenteditable],[aria-modal="true"]')
       )
         return undefined;

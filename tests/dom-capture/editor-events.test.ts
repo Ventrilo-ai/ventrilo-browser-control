@@ -22,7 +22,7 @@ const source = compilePageFunctions([
   'clickPoint',
   'pressKey',
   'withFieldFocus',
-  'elementKind',
+  'isControl',
   'editorCanvas',
   'editingProxy',
   'hasSensitiveEditableDescendant',
@@ -77,6 +77,7 @@ function fixture(
     readonly outside?: boolean;
     readonly initial?: 'body' | 'editable-body' | 'different' | 'none';
     readonly role?: string;
+    readonly canvasButton?: boolean;
     readonly checkMask?: typeof isCssMaskedEditable;
   } = {},
 ) {
@@ -88,7 +89,7 @@ function fixture(
     DataTransfer: Transfer,
   };
   const document = {};
-  const hit = { isConnected: true, ownerDocument: document };
+
   const frame = new Frame();
   frame.ownerDocument = document;
   const container = { role: options.role, shared: !options.outside };
@@ -96,6 +97,11 @@ function fixture(
     parentElement = container;
   }
   const canvas = new Canvas();
+  const hit = Object.assign(options.canvasButton ? canvas : {}, {
+    isConnected: true,
+    ownerDocument: document,
+    role: options.canvasButton ? 'button' : undefined,
+  });
   const live = [{ node: canvas }];
   const body = new Editor();
   body.isContentEditable = options.initial === 'editable-body';
@@ -155,7 +161,7 @@ function fixture(
         name === 'role' ? (node.role ?? null) : null,
       styleOf: () => ({}),
       parentOf: (node: object) => (node === hit ? container : null),
-      replacedKind: () => null,
+
       matchesSelector: (node: object) =>
         node === body && body.isContentEditable,
       withinBudget: () => undefined,
@@ -384,6 +390,7 @@ void it('requires a shared container for retained focus or activation from the u
     { outside: true, initial: 'editable-body' },
     { initial: 'different' },
     { initial: 'none' },
+    { canvasButton: true },
     { role: 'slider' },
     { role: 'checkbox' },
   ] as const) {
