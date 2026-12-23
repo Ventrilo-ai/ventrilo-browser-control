@@ -23,7 +23,7 @@ validate_inputs() {
 
   local semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?$'
   if [[ "$version" == *$'\n'* ]] || [[ "$version" == *$'\r'* ]] || [[ ! "$version" =~ $semver_re ]]; then
-    echo "Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 0.1.0)." >&2
+    echo "Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 0.1.1)." >&2
     exit 1
   fi
 
@@ -47,7 +47,7 @@ resolve_relative_path() {
 }
 
 main() {
-  local version="${VENTRILO_VERSION:-0.1.0}"
+  local version="${VENTRILO_VERSION:-0.1.1}"
   local package="${VENTRILO_PACKAGE:-@ventrilo-ai/browser-control}"
   validate_inputs "$version" "$package"
 

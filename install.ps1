@@ -10,12 +10,12 @@ $script:VentriloInteractive = $MyInvocation.InvocationName -eq ''
 & {
   $ErrorActionPreference = 'Stop'
 
-  $Version = if ($env:VENTRILO_VERSION) { $env:VENTRILO_VERSION } else { '0.1.0' }
+  $Version = if ($env:VENTRILO_VERSION) { $env:VENTRILO_VERSION } else { '0.1.1' }
   $Package = if ($env:VENTRILO_PACKAGE) { $env:VENTRILO_PACKAGE } else { '@ventrilo-ai/browser-control' }
 
   $semverPattern = '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?\z'
   if ($Version -cnotmatch $semverPattern) {
-    Write-Host 'Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 0.1.0).' -ForegroundColor Red
+    Write-Host 'Invalid VENTRILO_VERSION: expected strict SemVer (e.g. 0.1.1).' -ForegroundColor Red
     if (-not $script:VentriloInteractive) { exit 1 }
     return
   }

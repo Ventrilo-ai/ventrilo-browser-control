@@ -302,7 +302,7 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
       assert.deepEqual(defaultOut.args, [
         '-y',
         '--',
-        '@ventrilo-ai/browser-control@0.1.0',
+        '@ventrilo-ai/browser-control@0.1.1',
         'setup',
       ]);
       await assert.rejects(stat(defaultOut.pwd));
@@ -378,7 +378,7 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
       assert.deepEqual(doubleDashOut.args, [
         '-y',
         '--',
-        '@ventrilo-ai/browser-control@0.1.0',
+        '@ventrilo-ai/browser-control@0.1.1',
         'setup',
         '--home',
         '--',
