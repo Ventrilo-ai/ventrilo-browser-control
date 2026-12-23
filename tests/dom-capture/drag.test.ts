@@ -225,7 +225,7 @@ function fixture(
     interactionTarget: (x: number) => {
       if (options.change === 'frame' && x === 18) return frame;
       if (options.change === 'disabled' && x === 18) return otherHandle;
-      if (options.backing && changed) return board;
+      if (options.backing && !options.layer && changed) return board;
       if (options.edge && x > 12 && x < 14) return edge;
       if (changed) return options.surface || options.layer ? surface : overlay;
       if (options.layer === 'otherHandle' && x === 18) return otherHandle;
@@ -256,6 +256,9 @@ function fixture(
         : null;
     },
     styleOf: () => ({ pointerEvents: 'auto' }),
+    isControl: (node: object) =>
+      (node === outer && options.backing === 'button-child') ||
+      (node === board && options.backing === 'button'),
     elementKind: (node: object) =>
       (node === outer && options.backing === 'button-child') ||
       (node === board &&
@@ -547,6 +550,12 @@ void it('keeps the original passive backing hit under a tracking layer, directly
     assert.equal(fx.events.at(-1)?.type, 'mouseup');
   }
 });
+void it('never routes held tracking events into a control ancestor', async () => {
+  const fx = fixture({ layer: 'held', backing: 'button-child' });
+  await assert.rejects(fx.run({ toX: 14, toY: 24 }), /drag path changed/);
+  assert.ok(fx.events.every((event) => event.target !== 'surface'));
+});
+
 void it('refuses unknown, changed or obstructed tracking layers', async () => {
   for (const layer of [
     'missing',

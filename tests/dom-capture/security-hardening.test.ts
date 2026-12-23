@@ -79,6 +79,7 @@ void it('bindFrameOwners uses EventTarget.prototype listeners, stops propagation
     'isUnsupportedEmbeddedOwner',
     'replacedKind',
     'elementKind',
+    'isControl',
     'snapshotFrameOwners',
     'bindFrameOwners',
   ]);

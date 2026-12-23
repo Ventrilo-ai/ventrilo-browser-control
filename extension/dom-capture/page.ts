@@ -1356,11 +1356,16 @@ export async function inspectDocument(
     element: Element,
     style: CSSStyleDeclaration,
   ): PageElement['kind'] | null {
+    return (
+      replacedKind(element) ?? (isControl(element, style) ? 'control' : null)
+    );
+  }
+
+  // A media or image node can also be a control, regardless of how we draw it.
+  function isControl(element: Element, style: CSSStyleDeclaration): boolean {
     const parent = parentOf(element);
-    const replaced = replacedKind(element);
-    if (replaced !== null) return replaced;
     const tabindex = attributeOf(element, 'tabindex');
-    if (
+    return (
       matchesSelector(
         element,
         'button,input,select,textarea,a[href],summary,[onclick],[contenteditable]:not([contenteditable="false"])',
@@ -1382,9 +1387,7 @@ export async function inspectDocument(
       (style.cursor === 'pointer' &&
         parent !== null &&
         styleOf(parent).cursor !== 'pointer')
-    )
-      return 'control';
-    return null;
+    );
   }
 
   function withinBudget(): void {
@@ -4992,13 +4995,14 @@ export async function inspectDocument(
       );
     }
     for (let node = parentOf(source); node !== null; node = parentOf(node)) {
-      if (pictured.has(node) && passive(node)) surfaces.add(node);
+      if (pictured.has(node) && passiveBacking(node)) surfaces.add(node);
     }
     // A span inside a button would still bubble the release to the button.
     function passiveBacking(hit: Element): boolean {
       if (!passive(hit)) return false;
       for (let node = parentOf(hit); node !== null; node = parentOf(node)) {
-        if (elementKind(node, styleOf(node)) === 'control') return false;
+        withinBudget();
+        if (isControl(node, styleOf(node))) return false;
       }
       return true;
     }
@@ -5032,7 +5036,7 @@ export async function inspectDocument(
       if (
         style.pointerEvents !== 'none' ||
         !picturedAt(node, x, y) ||
-        !passive(node)
+        !passiveBacking(node)
       )
         continue;
       const parent = parentOf(node);
@@ -5101,7 +5105,7 @@ export async function inspectDocument(
       resetMeasurements();
       return (
         isComposedAncestor(hit, source) &&
-        passive(hit) &&
+        passiveBacking(hit) &&
         picturedAt(hit, px, py) &&
         visibleReferenceRects(hit).some((rect) => containsPoint(rect, px, py))
       );
@@ -5124,7 +5128,7 @@ export async function inspectDocument(
         below === branch[0] &&
         parentOf(hit) === branch.at(-1) &&
         styleOf(hit).pointerEvents === 'auto' &&
-        passive(hit) &&
+        passiveBacking(hit) &&
         unchangedBox(hit, point.x, point.y) &&
         branch.every(
           (node, index) =>
@@ -6114,7 +6118,7 @@ export async function inspectDocument(
     for (let node: Element | null = hit; node !== null; node = parentOf(node)) {
       withinBudget();
       if (
-        elementKind(node, styleOf(node)) === 'control' ||
+        isControl(node, styleOf(node)) ||
         matchesSelector(node, '[contenteditable],[aria-modal="true"]')
       )
         return undefined;
