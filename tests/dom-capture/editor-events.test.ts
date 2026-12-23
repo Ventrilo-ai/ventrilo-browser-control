@@ -7,7 +7,16 @@ import {
   runStepsInputSchema,
 } from '../../src/browser-bridge/index.ts';
 import { clickTransitionSchema } from '../../extension/dom-capture/messages.ts';
-import { compilePageFunctions, directMembers } from './page-functions.ts';
+import {
+  fieldSelectors,
+  isCssMaskedEditable,
+} from '../../extension/dom-capture/fields.ts';
+import {
+  compilePageFunctions,
+  directMembers,
+  fakeDomInterface,
+  withGlobals,
+} from './page-functions.ts';
 
 const source = compilePageFunctions([
   'clickPoint',
@@ -16,12 +25,24 @@ const source = compilePageFunctions([
   'elementKind',
   'editorCanvas',
   'editingProxy',
+  'hasSensitiveEditableDescendant',
   'editorTarget',
   'editorEvent',
 ]);
 class Editor {
   isConnected = true;
-  isContentEditable = true;
+  editable = true;
+  readonly childNodes: Editor[] = [];
+  localName = 'div';
+  get isContentEditable() {
+    return this.editable;
+  }
+  set isContentEditable(value: boolean) {
+    this.editable = value;
+  }
+  getAttribute() {
+    return null;
+  }
   role = 'textbox';
   ownerDocument: object | null = null;
   sensitive = false;
@@ -56,9 +77,11 @@ function fixture(
     readonly outside?: boolean;
     readonly initial?: 'body' | 'editable-body' | 'different' | 'none';
     readonly role?: string;
+    readonly checkMask?: typeof isCssMaskedEditable;
   } = {},
 ) {
   const realm = {
+    Element: Editor,
     HTMLElement: Editor,
     KeyboardEvent: InputEventRecord,
     ClipboardEvent: InputEventRecord,
@@ -156,8 +179,8 @@ function fixture(
         if (node.sensitive) throw new Error('Sensitive');
       },
       requireEnabled: () => undefined,
-      hasSensitiveEditableDescendant: () => false,
-      isCssMaskedEditable: () => state.masked,
+      fields: fieldSelectors,
+      isCssMaskedEditable: options.checkMask ?? (() => state.masked),
       SensitiveFieldError: Error,
       StaleSourceReferenceError: Error,
       inputState: state,
@@ -249,6 +272,33 @@ void it('delivers a chord and a single uncancelled plain paste to the bound edit
   assert.deepEqual(
     events[2]?.init.clipboardData?.contents,
     new Map([['text/plain', 'a<b>c']]),
+  );
+});
+
+void it('blocks a masked span inheriting editability in the textbox frame before paste', async () => {
+  const f = fixture({ checkMask: isCssMaskedEditable });
+  const span = new Editor();
+  span.localName = 'span';
+  f.editor.childNodes.push(span);
+  const paste = () => {
+    f.send({ paste: 'hello' });
+  };
+  await withGlobals(
+    {
+      Element: fakeDomInterface(),
+      HTMLElement: class extends Editor {},
+      getComputedStyle: (node: Editor) => ({
+        getPropertyValue: () => (node === span ? 'disc' : 'none'),
+      }),
+    },
+    () => {
+      assert.throws(paste, /manual entry/);
+      assert.equal(f.state.invoked, false);
+      assert.equal(f.events.length, 0);
+      span.isContentEditable = false;
+      paste();
+      assert.equal(f.events[0]?.type, 'paste');
+    },
   );
 });
 
