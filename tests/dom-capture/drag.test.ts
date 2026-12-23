@@ -37,7 +37,14 @@ void it('intersects the whole drag segment with clipped frames, even between mov
   assert.equal(dragCrossesFrame({ ...input, y: 10 }, frame), false);
 });
 
-const dragSource = compilePageFunctions(['containsPoint', 'dragPoint']);
+const dragSource = compilePageFunctions([
+  'containsPoint',
+  'layerSignature',
+  'livePointLayers',
+  'validatePointLayers',
+  'pointReferenceWithLayers',
+  'dragPoint',
+]);
 function isGesture(
   value: unknown,
 ): value is (command: object) => Promise<unknown> {
@@ -71,6 +78,8 @@ function fixture(
       | 'alreadyEnabled'
       | 'noBase';
     readonly edge?: 'unchanged' | 'moved' | 'far';
+    readonly backing?:
+      'passive' | 'button' | 'button-child' | 'activated' | 'moved';
     readonly surface?:
       | 'ancestor'
       | 'reparented'
@@ -86,6 +95,11 @@ function fixture(
       | 'retire'
       | 'navigation'
       | 'frame'
+      | 'removed-popup'
+      | 'added-popup'
+      | 'outside-path'
+      | 'disabled'
+      | 'disabled-on-down'
       | 'during-down';
   } = {},
 ) {
@@ -112,14 +126,39 @@ function fixture(
   const window = new EventTarget();
   Object.defineProperty(window, 'top', { value: window });
   const events: (InputEvent & { readonly target: string })[] = [];
-  const state = { invoked: false };
+  const state = { invoked: false, scans: 0 };
   let changed = false;
   let retired = false;
   const rect = { x: 0, y: 0, width: 100, height: 100 };
   const handleBox = { ...rect, x: options.roundedSource ? 6.2 : 5, width: 10 };
+  const popupBox = {
+    x: 17,
+    y: options.change === 'outside-path' ? 50 : 23,
+    width: 2,
+    height: 2,
+  };
+  const layers = [
+    { node: board, rects: [rect] },
+    { node: source, rects: [handleBox] },
+    ...(options.layer && options.layer !== 'missing'
+      ? [{ node: surface, rects: [rect] }]
+      : []),
+    ...(options.change === 'added-popup' ||
+    options.change === 'removed-popup' ||
+    options.change === 'outside-path'
+      ? [{ node: overlay, rects: [popupBox] }]
+      : []),
+  ];
   const capture = {
+    id: 'view',
     width: 100,
     height: 100,
+    unavailable: [],
+    layers: layers
+      .filter(
+        ({ node }) => node !== overlay || options.change !== 'added-popup',
+      )
+      .map(({ node, rects }) => ({ nodeId: node.name, rects, state: 'same' })),
     nodes: [
       { node: source, descriptor: { rects: [handleBox] } },
       { node: board, descriptor: { rects: [rect] } },
@@ -154,27 +193,38 @@ function fixture(
     innerHeight: 100,
     focusedElement: () =>
       changed && options.layer === 'focus' ? overlay : source,
-    pointReferenceWithLayers: () => ({
-      capture,
-      reference: { node: source },
-      validated: {
-        live:
-          options.layer && options.layer !== 'missing'
-            ? [
-                {
-                  node: surface,
-                  style: {
-                    pointerEvents:
-                      options.layer === 'alreadyEnabled' ? 'auto' : 'none',
-                  },
-                },
-              ]
-            : [],
-      },
+    owned: () => capture,
+    sourceReference: () => ({
+      node: source,
+      descriptor: { rects: [handleBox] },
     }),
+    sourceNodes: () => {
+      state.scans++;
+      return layers
+        .filter(
+          ({ node }) => node !== overlay || options.change === 'added-popup',
+        )
+        .map(({ node, rects }) => ({
+          node,
+          clip: rects,
+          style: {
+            visibility: 'visible',
+            pointerEvents:
+              node === surface && options.layer !== 'alreadyEnabled'
+                ? 'none'
+                : 'auto',
+          },
+        }));
+    },
+    measuredRects: (_node: object, rects: object) => rects,
+    identify: (node: { name: string }) => node.name,
+    layerState: () => 'same',
+    paintSignature: () => '',
     targetAtPoint: () => ({ frame: false }),
     interactionTarget: (x: number) => {
       if (options.change === 'frame' && x === 18) return frame;
+      if (options.change === 'disabled' && x === 18) return otherHandle;
+      if (options.backing && changed) return board;
       if (options.edge && x > 12 && x < 14) return edge;
       if (changed) return options.surface || options.layer ? surface : overlay;
       if (options.layer === 'otherHandle' && x === 18) return otherHandle;
@@ -191,6 +241,7 @@ function fixture(
       return [source, board];
     },
     parentOf: (node: object) => {
+      if (node === board && options.backing === 'button-child') return outer;
       if (nested) {
         if (node === surface || node === outer) return root;
         if (node === board) return inner;
@@ -205,10 +256,14 @@ function fixture(
     },
     styleOf: () => ({ pointerEvents: 'auto' }),
     elementKind: (node: object) =>
-      (options.surface === 'control' ||
+      (node === outer && options.backing === 'button-child') ||
+      (node === board &&
+        (options.backing === 'button' ||
+          (options.backing === 'activated' && changed))) ||
+      ((options.surface === 'control' ||
         options.layer === 'interactive' ||
         (node === inner && options.layer === 'wrapperControl')) &&
-      changed
+        changed)
         ? 'control'
         : null,
     matchesSelector: () => false,
@@ -217,6 +272,8 @@ function fixture(
     isComposedAncestor: () => options.surface !== 'reparented',
     visibleReferenceRects: (node: object) => {
       if (node === source) return [handleBox];
+      if (node === board && options.backing === 'moved' && changed)
+        return [{ ...rect, x: 1 }];
       if (node === outer && options.layer === 'wrapperMoved' && changed)
         return [{ ...rect, y: 1 }];
       if (node === surface && options.layer === 'moved' && changed)
@@ -227,7 +284,15 @@ function fixture(
     },
     inputState: state,
     consumeInputCapture: () => undefined,
-    requireEnabled: () => undefined,
+    requireEnabled: (node: object) => {
+      if (
+        (options.change === 'disabled' && node === otherHandle) ||
+        (options.change === 'disabled-on-down' &&
+          node === board &&
+          state.invoked)
+      )
+        throw new Error('disabled');
+    },
     withinBudget: () => undefined,
     requireCurrentCaptureBuild: () => {
       if (retired) throw new Error('Capture runtime retired.');
@@ -245,6 +310,7 @@ function fixture(
     scheduler: {
       yield: () => {
         center = pending;
+        if (options.backing) changed = true;
         if (events.some((event) => event.type === 'pointermove')) {
           if (options.change === 'overlay' || options.surface || options.layer)
             changed = true;
@@ -330,6 +396,43 @@ void it('refuses stale paths and expired or empty gestures before pressing', asy
     await assert.rejects(fx.run(options));
     assert.equal(fx.state.invoked, false);
     assert.deepEqual(fx.events, []);
+  }
+});
+void it('checks the layers of all drag samples together and ignores unrelated changes', async () => {
+  for (const change of ['removed-popup', 'added-popup'] as const) {
+    const fx = fixture({ change });
+    await assert.rejects(fx.run(), /pictured layers/);
+    assert.equal(fx.state.invoked, false);
+    assert.deepEqual(fx.events, []);
+  }
+  const clear = fixture({ change: 'outside-path' });
+  await clear.run();
+  assert.equal(clear.state.scans, 1);
+});
+void it('rejects a disabled interior hit before pressing and checks again while moving', async () => {
+  const disabled = fixture({ change: 'disabled' });
+  await assert.rejects(disabled.run(), /disabled/);
+  assert.equal(disabled.state.invoked, false);
+  assert.deepEqual(disabled.events, []);
+  const changed = fixture({ change: 'disabled-on-down' });
+  await assert.rejects(changed.run(), /disabled/);
+  assert.equal(changed.events.at(-2)?.type, 'pointercancel');
+  assert.equal(changed.events.at(-1)?.type, 'mouseup');
+});
+void it('only sends moves behind the source to an unchanged passive backing surface', async () => {
+  const clear = fixture({ backing: 'passive' });
+  await clear.run();
+  assert.equal(clear.events.at(2)?.target, 'board');
+  for (const backing of [
+    'button',
+    'button-child',
+    'activated',
+    'moved',
+  ] as const) {
+    const fx = fixture({ backing });
+    await assert.rejects(fx.run(), /drag path changed/);
+    assert.equal(fx.events.at(-2)?.type, 'pointercancel');
+    assert.ok(fx.events.every((event) => event.target !== 'board'));
   }
 });
 void it('cancels partial input and releases mouse tracking without sending input to a replacement', async () => {

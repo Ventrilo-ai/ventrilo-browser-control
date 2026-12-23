@@ -2652,6 +2652,21 @@ void it('gates drag before dispatch and keeps legacy connections usable', async 
   assert.equal(failure.action?.status, 'not-attempted');
   assert.equal(legacy.socket.sent.length, 0);
   assert.equal(legacy.socket.readyState, WebSocket.OPEN);
+  const tabsId = crypto.randomUUID();
+  const tabs = fx.sendCommand({
+    id: tabsId,
+    type: 'tabs',
+    browser: legacyBrowser,
+    context: { thread },
+  });
+  await legacy.socket.waitForSent(1);
+  fx.respondChunked(legacy.socket, {
+    id: tabsId,
+    ok: true,
+    type: 'tabs',
+    tabs: [],
+  });
+  assert.equal((await tabs).status, 200);
   const browser = crypto.randomUUID();
   const modern = await fx.connectBrowser(browser, pointerDragCapability);
   const id = crypto.randomUUID();

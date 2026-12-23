@@ -934,23 +934,16 @@ export async function inspectDocument(
     };
   }
 
-  function layerSignature(
-    layers: readonly CapturedLayer[],
-    x: number,
-    y: number,
-  ): string {
+  function layerSignature(layers: readonly CapturedLayer[]): string {
     return JSON.stringify(
-      layers
-        .filter((layer) =>
-          layer.rects.some((rect) => containsPoint(rect, x, y)),
-        )
-        .map(({ nodeId, rects, state }) => ({ nodeId, rects, state })),
+      layers.map(({ nodeId, rects, state }) => ({ nodeId, rects, state })),
     );
   }
 
   function livePointLayers(
     x: number,
     y: number,
+    includes = (rect: PageRect) => containsPoint(rect, x, y),
   ): {
     readonly layers: readonly CapturedLayer[];
     readonly live: readonly LivePointLayer[];
@@ -966,7 +959,7 @@ export async function inspectDocument(
       )
         continue;
       const rects = measuredRects(node, clip);
-      if (!rects.some((rect) => containsPoint(rect, x, y))) continue;
+      if (!rects.some(includes)) continue;
       layers.push({
         nodeId: identify(node),
         rects,
@@ -979,13 +972,14 @@ export async function inspectDocument(
   }
 
   function livePointSignature(x: number, y: number): string {
-    return layerSignature(livePointLayers(x, y).layers, x, y);
+    return layerSignature(livePointLayers(x, y).layers);
   }
 
   function validatePointLayers(
     capture: DocumentCapture,
     x: number,
     y: number,
+    path?: readonly { readonly x: number; readonly y: number }[],
   ): ValidatedPointLayers {
     if (capture.width !== innerWidth || capture.height !== innerHeight)
       throw new StaleSourceReferenceError(
@@ -993,13 +987,19 @@ export async function inspectDocument(
       );
     // Preserve the captured overlapping layer order, not just membership of the
     // current live hit. Removing a popup must never expose an accepted target.
+    // A drag checks the union of layers at its samples in one traversal.
+    // Equal ordered identities and full boxes also preserve each sample's stack.
+    function includes(rect: PageRect): boolean {
+      return (
+        containsPoint(rect, x, y) ||
+        path?.some((point) => containsPoint(rect, point.x, point.y)) === true
+      );
+    }
     const capturedAtPoint = capture.layers.filter((layer) =>
-      layer.rects.some((rect) => containsPoint(rect, x, y)),
+      layer.rects.some(includes),
     );
-    const { layers: liveLayers, live } = livePointLayers(x, y);
-    if (
-      layerSignature(capturedAtPoint, x, y) !== layerSignature(liveLayers, x, y)
-    )
+    const { layers: liveLayers, live } = livePointLayers(x, y, includes);
+    if (layerSignature(capturedAtPoint) !== layerSignature(liveLayers))
       throw new StaleSourceReferenceError(
         'The pictured layers at this point changed. See the page again.',
       );
@@ -3032,6 +3032,7 @@ export async function inspectDocument(
     readonly elementId: number;
     readonly x: number;
     readonly y: number;
+    readonly path?: readonly { readonly x: number; readonly y: number }[];
     readonly control?: {
       readonly elementId: number;
       readonly label: string;
@@ -3047,7 +3048,12 @@ export async function inspectDocument(
       throw new StaleSourceReferenceError(
         'This view is stale. See the page again.',
       );
-    const validated = validatePointLayers(capture, command.x, command.y);
+    const validated = validatePointLayers(
+      capture,
+      command.x,
+      command.y,
+      command.path,
+    );
     for (const region of capture.unavailable)
       if (
         containsPoint(region.rect, command.x, command.y) &&
@@ -4889,12 +4895,19 @@ export async function inspectDocument(
   async function dragPoint(
     command: Extract<PageCommand, { type: 'drag' }>,
   ): Promise<Extract<PageResult, { type: 'dragged' }>> {
-    const { capture, reference, validated } = pointReferenceWithLayers(command);
-    const source = reference.node;
     const { x, y, toX, toY } = command;
     const steps = Math.ceil(Math.max(Math.abs(toX - x), Math.abs(toY - y)) / 4);
     if (steps === 0 || steps > 4096 || window !== window.top)
       throw new Error('Drag requires two distinct points in the top page.');
+    const samples = Array.from({ length: steps + 1 }, (_, index) => ({
+      x: index === steps ? toX : x + ((toX - x) * index) / steps,
+      y: index === steps ? toY : y + ((toY - y) * index) / steps,
+    }));
+    const { capture, reference, validated } = pointReferenceWithLayers({
+      ...command,
+      path: samples,
+    });
+    const source = reference.node;
     const end = targetAtPoint({
       type: 'target',
       captureId: command.captureId,
@@ -4961,6 +4974,14 @@ export async function inspectDocument(
     for (let node = parentOf(source); node !== null; node = parentOf(node)) {
       if (pictured.has(node) && passive(node)) surfaces.add(node);
     }
+    // A span inside a button would still bubble the release to the button.
+    function passiveBacking(hit: Element): boolean {
+      if (!passive(hit)) return false;
+      for (let node = parentOf(hit); node !== null; node = parentOf(node)) {
+        if (elementKind(node, styleOf(node)) === 'control') return false;
+      }
+      return true;
+    }
     // A held input can also enable a tracking layer over an existing
     // surface. Bind both nodes before input, while that layer is transparent
     // to hit testing. A newly created layer can never receive this gesture.
@@ -5001,11 +5022,10 @@ export async function inspectDocument(
       layers.set(node, branch);
       bases.add(branch[0]);
     }
-    const path = Array.from({ length: steps + 1 }, (_, index) => {
+    const path = samples.map(({ x: px, y: py }, index) => {
       withinBudget();
-      const px = index === steps ? toX : x + ((toX - x) * index) / steps;
-      const py = index === steps ? toY : y + ((toY - y) * index) / steps;
       const hit = interactionTarget(px, py);
+      requireEnabled(hit);
       if (
         hit instanceof HTMLIFrameElement ||
         (!picturedAt(hit, px, py) &&
@@ -5018,9 +5038,13 @@ export async function inspectDocument(
         hit === source || layers.size > 0
           ? composedElementsFromPoint(px, py)
           : [];
+      const below =
+        hit === source ? stack.find((node) => node !== source) : undefined;
       const under =
-        hit === source
-          ? stack.find((node) => node !== source && picturedAt(node, px, py))
+        below !== undefined &&
+        passiveBacking(below) &&
+        picturedAt(below, px, py)
+          ? below
           : undefined;
       const covered = stack.filter(
         (node) => bases.has(node) && picturedAt(node, px, py),
@@ -5091,6 +5115,14 @@ export async function inspectDocument(
         )
       );
     }
+    function revealed(hit: Element, point: (typeof path)[number]): boolean {
+      if (hit !== point.under)
+        return (
+          trackingSurface(hit, point.x, point.y) || trackingLayer(hit, point)
+        );
+      resetMeasurements();
+      return passiveBacking(hit) && unchangedBox(hit, point.x, point.y);
+    }
     function recipient(point: (typeof path)[number], down = false): Element {
       requireCurrentCaptureBuild();
       resolveStyle();
@@ -5110,11 +5142,7 @@ export async function inspectDocument(
         );
       if (
         hit instanceof HTMLIFrameElement ||
-        (hit !== source &&
-          hit !== point.hit &&
-          hit !== point.under &&
-          !trackingSurface(hit, point.x, point.y) &&
-          !trackingLayer(hit, point))
+        (hit !== source && hit !== point.hit && !revealed(hit, point))
       )
         throw new Error(
           'The drag path changed during input. Inspect the page before continuing. For small objects, select first and use a visible move handle.',
