@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 
 import type {
+  ClickTransition,
   DocumentSnapshot,
   RenderRequest,
 } from '../../extension/dom-capture/messages.ts';
@@ -18,6 +19,7 @@ import {
   type InspectVideoResult,
   type PageView,
   type PointInput,
+  type PressKeyInput,
   type SampleVideoInput,
   type SampleVideoResult,
   type SeePageInput,
@@ -48,6 +50,7 @@ assert.ok(compiled);
 const captureSource = compiled.text;
 
 interface CaptureTools {
+  pressKey: (input: PressKeyInput) => Promise<SeePageResult>;
   clickSequence: (input: ClickSequenceInput) => Promise<ClickPointsResult>;
   seePage: (input: SeePageInput) => Promise<SeePageResult>;
   click: (input: PointInput) => Promise<PageView>;
@@ -90,6 +93,8 @@ function isCaptureTools(value: unknown): value is CaptureTools {
     value !== null &&
     'seePage' in value &&
     typeof value.seePage === 'function' &&
+    'pressKey' in value &&
+    typeof value.pressKey === 'function' &&
     'clickSequence' in value &&
     typeof value.clickSequence === 'function' &&
     'click' in value &&
@@ -209,6 +214,8 @@ function captureFixture(t: TestContext, includeChild = false) {
     hangSeekHelperInstall?: boolean;
     validateCoverChecks: number;
     navigateOnClick?: string;
+    editorClick?: ClickTransition;
+    onKey?: (binding: unknown) => void;
     topStatus?: number;
     topDocumentId: string;
     childDocumentId: string;
@@ -357,11 +364,16 @@ function captureFixture(t: TestContext, includeChild = false) {
         if (state.navigateOnClick && state.clicks)
           state.topDocumentId = state.navigateOnClick;
         return { type: 'capture-released' };
+      case 'press-key':
+        state.onKey?.(
+          'editorClick' in command ? command.editorClick : undefined,
+        );
+        return { type: 'key-pressed' };
       case 'click':
         state.clicks += 1;
         return {
           type: 'clicked',
-          transition: null,
+          transition: state.editorClick ?? null,
           timings: { totalMs: 0, validationMs: 0, eventsMs: 0 },
         };
       case 'seek-video':
@@ -2090,4 +2102,60 @@ void it('restores the lease without waiting for frame identities after agent yie
   assert.ok('text' in text && text.text === 'ok');
   assert.deepEqual(f.ended, ['top']);
   assert.ok(!commands.includes('end-observation'));
+});
+
+void it('forwards the canvas binding through fresh editor views only in the clicked document', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage, click, pressKey } = captureFixture(t);
+  const point = { x: 1, y: 1 };
+  const binding = {
+    ...point,
+    hitIdentity: 1,
+    hitFingerprint: 'hit',
+    focusIdentity: 2,
+    proxy: { editor: 3, canvas: 4, document: 5, activated: true },
+    untilMs: Date.now() + 60000,
+  };
+  state.editorClick = binding;
+  const routed: unknown[] = [];
+  state.onKey = (route) => {
+    routed.push(route);
+  };
+  const before = await advanceUntilSettled(t, seePage({ tab }));
+  assert.equal(before.mode, 'image');
+  const selected = await advanceUntilSettled(
+    t,
+    click({ view: before.view, ...point }),
+  );
+  const chord = await advanceUntilSettled(
+    t,
+    pressKey({
+      view: selected.view,
+      ...point,
+      key: { shortcut: 'b', meta: true, focused_editor: true },
+    }),
+  );
+  assert.equal(chord.mode, 'image');
+  const pasted = await advanceUntilSettled(
+    t,
+    pressKey({ view: chord.view, ...point, key: { paste: 'text' } }),
+  );
+  assert.equal(pasted.mode, 'image');
+  state.scheduler = (id) => {
+    if (state.clicks === 2 && id === top.documentId) {
+      state.topDocumentId = 'destination';
+      return { ok: false, error: diagnostic };
+    }
+    return settled;
+  };
+  const navigated = await advanceUntilSettled(
+    t,
+    click({ view: pasted.view, ...point }),
+  );
+  assert.equal(navigated.title, 'Destination');
+  await advanceUntilSettled(
+    t,
+    pressKey({ view: navigated.view, ...point, key: { paste: 'text' } }),
+  );
+  assert.deepEqual(structuredClone(routed), [binding, binding, undefined]);
 });

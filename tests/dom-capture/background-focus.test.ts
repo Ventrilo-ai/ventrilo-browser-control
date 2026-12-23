@@ -48,6 +48,7 @@ interface Actions {
   prepare(): void;
   write(): void;
   enter(): void;
+  shortcut(): void;
 }
 function isActions(value: unknown): value is Actions {
   return (
@@ -60,7 +61,9 @@ function isActions(value: unknown): value is Actions {
     'write' in value &&
     typeof value.write === 'function' &&
     'enter' in value &&
-    typeof value.enter === 'function'
+    typeof value.enter === 'function' &&
+    'shortcut' in value &&
+    typeof value.shortcut === 'function'
   );
 }
 
@@ -72,6 +75,7 @@ const source = compilePageFunctions([
   'prepareWrite',
   'write',
   'pressKey',
+  'editorEvent',
 ]);
 
 function fixture() {
@@ -104,7 +108,8 @@ function fixture() {
       click: () => clickPoint({x: 1, y: 1, popupEvents: null}),
       prepare: () => prepareWrite({captureId: 'view'}),
       write: () => write({captureId: 'view', text: 'new value'}),
-      enter: () => pressKey({key: 'Enter'})
+      enter: () => pressKey({key: 'Enter'}),
+      shortcut: () => pressKey({key: {shortcut:'a'}})
     })`,
     {
       ...directMembers,
@@ -123,7 +128,7 @@ function fixture() {
       DataTransfer: class {
         setData = () => undefined;
       },
-      window: {},
+      window: { KeyboardEvent: Event },
       document: page,
       Document: Page,
       performance,
@@ -138,6 +143,10 @@ function fixture() {
       },
       hasEditorFocus: (field: Field) => page.active === field,
       pointReference: () => ({ node: target }),
+      pointReferenceWithLayers: () => ({
+        reference: { node: target },
+        validated: { live: [] },
+      }),
       sourceReference: () => ({ node: target }),
       interactionTarget: () => target,
       hitAtPoint: () => target,
@@ -343,4 +352,21 @@ void it('does not notify a field detached by the release handler', () => {
   actions.click();
   assert.deepEqual(events, []);
   assert.equal(getEventListeners(target, 'blur').length, 1);
+});
+
+void it('announces a hidden field departure between shortcut keydown and keyup', () => {
+  const { page, target, events, actions } = fixture();
+  page.active = target;
+  target.addEventListener('keydown', () => {
+    page.active = null;
+  });
+  target.addEventListener('keyup', () => {
+    events.push('keyup');
+  });
+  actions.shortcut();
+  assert.deepEqual(events, [
+    'target blur none',
+    'target focusout none',
+    'keyup',
+  ]);
 });

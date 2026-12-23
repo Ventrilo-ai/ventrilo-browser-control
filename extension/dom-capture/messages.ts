@@ -7,7 +7,7 @@ import {
   pageViewSchema,
   inspectVideoResultSchema,
   sampleVideoResultSchema,
-  type PageKey,
+  type PressKeyInput,
   type PageText,
 } from '../../src/browser-bridge/index.ts';
 
@@ -55,6 +55,14 @@ export const clickTransitionSchema = z.strictObject({
   hitIdentity: z.int().positive(),
   hitFingerprint: z.string(),
   focusIdentity: z.int().positive().nullable(),
+  proxy: z
+    .strictObject({
+      editor: z.int().positive(),
+      canvas: z.int().positive(),
+      document: z.int().positive(),
+      activated: z.boolean(),
+    })
+    .optional(),
   untilMs: z.int().positive(),
   x: z.number(),
   y: z.number(),
@@ -357,7 +365,8 @@ export type PageCommand =
     } & SourcePoint)
   | ({
       readonly type: 'press-key';
-      readonly key: PageKey;
+      readonly key: PressKeyInput['key'];
+      readonly editorClick?: ClickTransition;
       readonly retainCapture?: boolean;
       // A batch key follows the target of the step before it. That step's own
       // input may have changed the target or what covers its point, so the
