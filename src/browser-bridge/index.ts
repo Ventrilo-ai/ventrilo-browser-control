@@ -16,6 +16,7 @@ export {
   openLinkWithoutTabCapability,
   navigateTabDetailsCapability,
   tabStatesCapability,
+  editorEventsCapability,
   semanticActionsCapability,
   pageStatusCapability,
   pointerDragCapability,

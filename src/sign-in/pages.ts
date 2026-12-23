@@ -859,12 +859,12 @@ export function localCliPage(
 <header class="lc-header">
 <span class="lc-brand" role="img" aria-label="Ventrilo"></span>
 <h1>Local CLI access</h1>
-<p class="lc-lead">Open-source browser control for local AI agents — no sign-in required.</p>
+<p class="lc-lead">Allow programs running as you to control this Chrome profile. No sign-in required.</p>
 </header>
 <ul class="lc-features">
 <li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>No debugger notice or focus theft</span></li>
-<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Replay steps with Monitor or stop anytime</span></li>
-<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Uses your signed-in Chrome, zero open ports</span></li>
+<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Use Stop in a tab to pause control</span></li>
+<li><span class="lc-feature-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg></span><span>Enable in one Chrome profile, no open ports</span></li>
 </ul>
 <section class="lc-panel" aria-label="Local CLI setup">
 <p id="local-cli-checking" class="lc-checking">Checking for the Ventrilo Chrome extension…</p>
@@ -880,9 +880,10 @@ ${installAction}
 <button id="local-cli-resume" type="button" hidden>Resume Local CLI</button>
 <button id="local-cli-disable" type="button" class="secondary" hidden>Disable Local CLI</button>
 </div>
-<div class="cli-cmd-wrap">
-<h2>Terminal setup</h2>
-<div class="copy"><code id="local-cli-init-cmd">npx -y @ventrilo-ai/browser-control init</code><span class="copy-wrap"><button type="button" class="secondary" command="--copy" commandfor="local-cli-init-cmd">Copy</button><span class="copy-tip" role="status"></span></span></div>
+<div class="cli-cmd-wrap" id="local-cli-next" hidden>
+<h2 id="local-cli-next-title"></h2>
+<p id="local-cli-check-profile" class="lc-panel-copy">Look for a familiar tab before asking your agent to act.</p>
+<div class="copy"><code id="local-cli-command"></code><span class="copy-wrap"><button type="button" class="secondary" command="--copy" commandfor="local-cli-command">Copy</button><span class="copy-tip" role="status"></span></span></div>
 </div>
 </div>
 <p id="local-cli-feedback" class="cli-feedback" role="status"></p>
@@ -940,9 +941,9 @@ function walkthrough(app: string, steps: readonly AppStep[]): string {
 
 function localAppsSection(mcpUrl: string, hidden: boolean): string {
   return `<section id="setup-apps" aria-labelledby="setup-apps-title"${hidden ? ' hidden' : ''}><div class="apps-head"><h1 id="setup-apps-title" tabindex="-1">Connect a local AI app</h1><a href="/monitor/">Open Monitor</a></div>
-<p>This Ventrilo server is running locally on loopback. Web apps like claude.ai and chatgpt.com cannot reach <code>127.0.0.1</code>; connect desktop or terminal MCP clients using the URL below or the configuration printed by <code>setup</code>.</p>
+<p>Add this URL to an MCP client on this computer, then approve the app in this Chrome profile.</p>
 <div class="copy"><code id="mcp-url">${escape(mcpUrl)}</code><button class="secondary" type="button" data-copy="mcp-url">Copy</button></div>
-<div class="actions"><a class="button" href="/monitor/">Open Monitor</a></div></section>`;
+<p>For a client that uses stdio, paste the JSON from <code>setup</code> instead. Web apps like claude.ai and chatgpt.com cannot reach this server.</p></section>`;
 }
 
 export function setupPage(

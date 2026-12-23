@@ -11,10 +11,10 @@ policy to see whether the deposit is refundable.”
 `view` ID); pass `mode="text"` for filtered top-document prose, lists, and
 links.
 
-For local coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) that prefer
-minimal context overhead (~100 tokens startup), use the zero-auth CLI and
-[`SKILL.md`](../SKILL.md) over Chrome Native Messaging instead of loading the
-full MCP tool catalog.
+For a shell agent that needs direct access without the MCP catalog, use the
+[local CLI](../README.md#1a-local-cli). Its built-in `--help` includes an
+example batch. The [CLI skill](../skills/ventrilo-browser-control/SKILL.md) is
+optional.
 
 ---
 
@@ -36,9 +36,18 @@ full MCP tool catalog.
 | `recover_activity` | Recover the originating chat's active `activity_id` (e.g. after Stop or reconnect)                       |
 | `open_monitor`     | Return an authenticated Monitor link / global Monitor UI view                                            |
 
-To check a worker across conversations, use
-`get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. The
-top level still describes your task. Read the worker's status,
+Keep the `activity_id` from `connect`. If your client supplies no conversation
+identity, `recover_activity` returns `activity-unavailable`. Use the saved ID
+with `get_activity` in the original conversation before reading the page. Save
+any note first. A new page read can return the task to working and clear the
+note. Respect a pending Stop. Task status alone cannot confirm that a previous
+input took effect. Check the current page or a receipt before continuing and
+never repeat an uncertain action. A new conversation may lack access to the old
+handle. A Monitor link is not an activity ID.
+
+Have each worker report its ID to its parent at registration. To check progress,
+use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`.
+The top level still describes your task. Read the worker's status,
 `retained_requests` and `latest_request` under `delegated_progress`. The latest
 request uses admission order and `at` is Unix time in milliseconds. A zero count
 means Monitor has no retained requests for that worker. The call requires your
@@ -52,6 +61,11 @@ conversation identity or this option is unavailable.
 | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `see_page`  | Observe a tab (`mode="image"` default returns PNG + action `view`; `mode="text"` returns filtered top-document text with `max_chars`/`offset` windowing & heading outline) |
 | `find_text` | Find the next case-insensitive text match across top document and reachable iframes, reveal it, and return a fresh image                                                   |
+
+If a tool reports `page-capture-failed` with `input: "sent"`, the browser
+received the input. Check the result before repeating it. For example, scrolling
+through a large blank area can leave no usable image. Use `see_page` in text
+mode or `find_text` with a known phrase to locate content again.
 
 ## Navigation & Tab Management
 
@@ -87,6 +101,16 @@ separately in `navigation.loading_state`.
 | `click_sequence` | Click 1–8 targets sequentially (coordinates first, then exact unique semantic control labels; `observe="image"` or `"text"`)                                               |
 | `press_key`      | Send a single control key (`Enter`, `Escape`, `Backspace`, `Delete`, `Arrow*`, `Home`, `End`, `PageUp/Down`; `observe="image"` or `"text"`)                                |
 | `run_steps`      | Execute 1–8 ordered `click`, `write`, `key`, and `read_text` steps on a `view` or `tab`, then observe once (`observe="image"` or `"text"`)                                 |
+
+For app shortcuts, pass a pictured point and an object such as
+`key={"shortcut":"t"}` or `key={"shortcut":"b","meta":true}` to `press_key`. Use
+a lowercase letter or digit with optional `ctrl`, `meta`, `alt` and `shift`. For
+a custom editor, click its visible text first. At that same point in the
+returned view, add `"focused_editor":true` to the shortcut or send
+`key={"paste":"plain text"}` for a single paste event at the selection. Each
+event requires a new view. Check the result before proceeding. Pages can ignore
+synthetic input. No system clipboard access or browser shortcuts are involved.
+Use `write` for field replacement. Batch key steps accept control keys only.
 
 ## Attach a file to a webpage
 

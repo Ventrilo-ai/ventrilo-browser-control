@@ -219,6 +219,7 @@ const writeSource = compilePageFunctions([
   'selectionStartsEditor',
   'selectionEndsEditor',
   'write',
+  'withFieldFocus',
   'insertNatively',
   'retainCapture',
   'requirePreparedEditor',

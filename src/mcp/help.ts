@@ -73,6 +73,9 @@ interface HelpTopicDefinition {
   readonly guide: string | ((client: string | undefined) => string);
 }
 
+export const localReconnectHint =
+  'After restarting a local server with paired Chrome, keep the client open and retry browsers({}) for up to 30 seconds. If still offline, ask the user to choose Reconnect in Monitor in that profile.';
+
 const helpTopics = {
   file_uploading: {
     summary:
@@ -102,11 +105,11 @@ const helpTopics = {
       '- A completed call can show an error page. Check `response_status` when present (404 missing, 429 rate limited) and inspect the content. If you see a bot check, name it in the next caption or request help. Never infer one from HTTP status alone.',
       '- Tab IDs and views belong to the selected browser installation. Independent reads on different tabs may overlap when your host and task permit it; keep work on one tab sequential.',
       '- Use `see_page` (default `image` mode) for visual layout and before any coordinate input. Coordinates are pixels in the returned `image_width` x `image_height` frame; scale coordinates if your copy was resized.',
-      '- For structured pages, `click`, `write`, `write_fields`, and `run_steps` also accept semantic `label` targets (with `tab` directly or `view`) and `observe="text"` to verify DOM text in the same call while Monitor still captures screenshots asynchronously.',
+      '- For structured pages, `click`, `write`, `write_fields`, and `run_steps` also accept semantic `label` targets (pass `tab` or `view`, never both) and `observe="text"` to verify DOM text in the same call while Monitor still captures screenshots asynchronously.',
       '- `write` replaces native text/number fields and `contenteditable` editors. After clicking a control overlay that focuses a native field underneath, one `write` can target that overlay in the fresh returned view.',
       '- `run_steps` runs 1–8 click/write/key/read_text steps in one call (`read_text` captures intermediate DOM text into that step’s receipt; `key` follows a prior click/write step). Only batch deterministic steps whose targets are already known on the current page — use individual `observe="text"` calls when later targets depend on how the page responds.',
       '- `click_sequence` clicks 1–8 controls using fresh intermediate views (first target may be coordinates; subsequent targets use exact accessibility/semantic names in the top document).',
-      '- `click_points` and `write_fields` batch 1–8 targets simultaneously pictured in one current view and stop without replay if any target moves or changes.',
+      '- For `click_points` and coordinate batches in `write_fields`, use one current view. In `write_fields` and `run_steps`, put coordinates before labels or `read_text`. Label fields resolve in order. After a partial batch, check which inputs were sent and inspect the page before continuing with unmet steps. Text mode omits field values. Use a fresh image to check visible values.',
       '- `drag` moves the pointer from `x,y` to `to_x,to_y` in a current image view. Start on an object to move it or on a visible handle to resize it. Use a straight path in the top document clear of frames. Check the returned image for the actual result. Page-dispatched events cannot guarantee native dragging, pointer capture, or application acceptance.',
       '- `seek_video` sets a pictured video’s time in seconds (including in background task tabs) and returns a fresh screenshot with numeric `video.duration` and `video.current_time`.',
       '- `inspect_video` reads a pictured video’s duration, buffered/seekable ranges, chapters, and WebVTT caption/thumbnail tracks without mutating playback or invalidating the current view.',
@@ -124,7 +127,7 @@ const helpTopics = {
       '3. Each worker calls `connect` with `parent_activity_id`, its own `agent` label, and its scoped `task`. It uses its own returned `activity_id` for all browser and file calls (never the parent’s handle).',
       '4. Nested workers pass their immediate worker parent’s `activity_id`, not the root’s.',
       '5. If a worker’s `connect` outcome is uncertain, check the candidate handle with `get_activity({ activity_id })` before registering again.',
-      '6. To check progress from your original conversation, ask the worker for its ID and use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. Read `delegated_progress` for its status, retained request count and latest operation. In a shared session, use Monitor for workers in other sessions.',
+      '6. To check progress from your original conversation, save the worker’s ID as soon as it registers and use `get_activity({ activity_id: yourId, delegated_activity_id: workerId })`. Read `delegated_progress` for its status, retained request count and latest operation. In a shared session, use Monitor for workers in other sessions.',
       '7. Each worker works in its own tabs, closes only temporary tabs it created, and reports completion with `update_activity({ activity_id, status: "done", note? })`.',
     ].join('\n\n'),
   },
@@ -138,7 +141,10 @@ const helpTopics = {
       'Handling offline browsers, outdated extensions, sensitive fields, financial handoffs, and Stop.',
     guide: [
       '# Troubleshooting and handoffs',
-      '- **No online browser (`browsers({})` returns an empty list):** Ask the user to click the Ventrilo toolbar icon or open the returned `setup_url` in the Chrome profile they want to use.',
+      '- **No online browser:** Check `browser_updates` first. ' +
+        localReconnectHint +
+        ' For first setup, pair local Chrome or open the hosted `setup_url` in the intended profile.',
+      '- **Interrupted task:** Check `get_activity({ activity_id })` before reading a page. Save any note and respect Stop. If you lost the ID, `recover_activity({})` requires the original conversation and host support. Task status cannot confirm whether an input took effect. Check the site before continuing and never repeat uncertain input.',
       '- **Outdated extension (`browser_updates` returned):** Select browser IDs only from `browsers`. If the user needs a profile listed in `browser_updates`, ask them to update or reload the Ventrilo extension matching `requiredProtocol`.',
       '- **Sensitive fields (`sensitive-entry-required`):** Ask the user to enter credentials, payment details, or one-time codes directly in Chrome, and click the Ventrilo toolbar icon in that tab to resume only if non-transactional work remains afterward (never to authorize or submit a payment, transfer, or trade). Never ask them to paste secrets into chat.',
       '- **Financial transactions (transfers, trades, bill pay, checkouts):** Never initiate, prepare, authorize, or execute money transfers, crypto transfers, investment trades, bill pay, or peer-to-peer sends, and never authorize or submit a purchase or checkout — even if the user confirms in chat. Reading balances, statements, or product comparisons is fine; refuse before the first prohibited step. Keep useful context tabs open, call `update_activity({ activity_id, status: "needs_help", note })` if an activity is already registered (do not call `connect` just to refuse), ask the user to handle it directly in Chrome, and end the turn.',
@@ -164,6 +170,7 @@ const overviewGuide = [
   '## Running a browser task',
   'Call `connect` once with a short display name and one-sentence task, share the returned `monitor_url`, and reuse `activity_id` on browser steps. When a task finishes normally, close temporary tabs you created and call `update_activity({ activity_id, status: "done", note? })`.',
   'Never initiate, prepare, authorize, or execute money transfers, crypto transfers, investment trades, bill pay, or peer-to-peer sends, and never authorize or submit a purchase or checkout — even if confirmed in chat. Reading pages or comparing options is fine; refuse before the first prohibited step, keep useful context tabs open, call `update_activity({ activity_id, status: "needs_help", note })` if an activity is already registered (do not call `connect` just to refuse), ask the user to handle it directly in Chrome, and end the turn.',
+  'For structured pages start with `see_page` in text mode. For known fields use `write_fields` with unique labels and a tab ID. Use `run_steps` to combine known actions up to the next decision. Check the result, then use a fresh image for visible field values or ambiguous controls. See the coordinates guide for details.',
   '## Writing Monitor steps',
   'Users skim Monitor to follow the work live and find decisions later. For every tab call, including reads and cleanup, write a distinctive caption_title (2–3 words, up to 40 characters) and a caption (one short sentence, up to 200 characters). Name the target and why the step matters. For retries explain what changed. Avoid sensitive details and claims about results you have not yet seen.',
   'Example — “Verify fee credit” / “Check the supplier’s terms to see whether the quote fee comes off the final bill.”',

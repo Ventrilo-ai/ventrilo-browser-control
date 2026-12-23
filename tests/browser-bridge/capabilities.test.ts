@@ -9,6 +9,7 @@ import type {
 import { z } from 'zod';
 import {
   browserCapabilitiesQuery,
+  editorEventsCapability,
   browserFailureSchema,
   browserProtocol,
   browserResponseSchema,
@@ -704,6 +705,66 @@ void it('only requests document status when both the Worker and browser support 
         enabled ? 429 : undefined,
       );
     }
+  }
+});
+
+void it('routes editor events only to a supporting extension and preserves legacy keys', async (t) => {
+  const fx = createFixture(t);
+  await setupUsage(fx.namespace, account, false);
+  const thread = await fx.startActivity();
+  const browser = crypto.randomUUID();
+  const legacy = crypto.randomUUID();
+  const { socket } = await fx.connectBrowser(browser, editorEventsCapability);
+  const old = await fx.connectBrowser(legacy);
+  const view = crypto.randomUUID();
+  const point = { type: 'press_key', context: { thread }, view, x: 12, y: 23 };
+  for (const key of [
+    { shortcut: 't' },
+    { shortcut: 'b', meta: true, focused_editor: true },
+    { paste: 'Hello' },
+  ]) {
+    const rejected = await fx.sendCommand({
+      ...point,
+      key,
+      browser: legacy,
+      id: crypto.randomUUID(),
+    });
+    assert.equal(rejected.status, 409);
+    const { failure } = z
+      .object({ failure: browserFailureSchema })
+      .parse(await rejected.json());
+    assert.equal(failure.code, 'unsupported-browser-capability');
+    assert.equal(failure.action?.status, 'not-attempted');
+  }
+  assert.equal(old.socket.sent.length, 0);
+  for (const key of ['Enter', { shortcut: 'c' }, { paste: 'Hello' }]) {
+    const id = crypto.randomUUID();
+    const current = typeof key === 'string' ? old.socket : socket;
+    const count = current.sent.length;
+    const pending = fx.sendCommand({
+      ...point,
+      key,
+      browser: current === socket ? browser : legacy,
+      id,
+    });
+    await current.waitForSent(count + 1);
+    const sent = z
+      .object({ key: z.unknown() })
+      .parse(JSON.parse(current.sent[count] ?? ''));
+    assert.deepEqual(sent.key, key);
+    fx.respondChunked(current, {
+      id,
+      ok: true,
+      type: 'press_key',
+      page: {
+        view,
+        url: 'https://example.test/',
+        title: 'Example',
+        settling: 'settled',
+        png: 'iVBORw0KGgo=',
+      },
+    });
+    assert.equal((await pending).status, 200);
   }
 });
 

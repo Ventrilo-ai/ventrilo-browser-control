@@ -258,6 +258,10 @@ interface CurrentView {
   readonly tab: number;
   readonly createdAt: number;
   readonly source: SourceView;
+  readonly editorClick?: {
+    readonly documentId: string;
+    readonly transition: ClickTransition;
+  };
   readonly writeActivation?: {
     readonly documentId: string;
     readonly binding: WriteActivation;
@@ -715,14 +719,17 @@ async function sourceCommand(
       throw new Error('The pictured document did not return one result.');
     return result.result;
   }
-  async function run(): Promise<PageResult> {
-    if (!cleanup) await requireDocumentAccess(tab, source.documentId);
-    let raw = await invokeInstalled();
-    if (
+  function missingHelper(raw: unknown): boolean {
+    return (
       typeof raw === 'object' &&
       raw !== null &&
       Reflect.get(raw, 'type') === 'page-helper-missing'
-    ) {
+    );
+  }
+  async function run(): Promise<PageResult> {
+    if (!cleanup) await requireDocumentAccess(tab, source.documentId);
+    let raw = await invokeInstalled();
+    if (missingHelper(raw)) {
       // A missing helper confirms the probe never ran the command.
       if (options?.monitorLease) options.monitorLease.dispatched = false;
       await inject(
@@ -737,6 +744,15 @@ async function sourceCommand(
         options?.untilMs,
       );
       raw = await invokeInstalled();
+      // An unpacked update can leave Chrome running an older service worker.
+      if (missingHelper(raw)) {
+        if (options?.monitorLease) options.monitorLease.dispatched = false;
+        throw failure(
+          'The Ventrilo page helper is unavailable. Reload Ventrilo in chrome://extensions (or turn it off and on), then refresh this tab.',
+          'content-refresh-required',
+          'not-attempted',
+        );
+      }
     }
     return parsePageResult(raw, (page) => pageTextSchema.parse(page));
   }
@@ -1216,6 +1232,7 @@ async function measure(
       throw new Error('Page settling returned no observation.');
     const changing =
       sample.changed ||
+      layoutStatus.length > 0 ||
       advancement.advancedCallbacks > 0 ||
       advancement.pendingCallbacks > 0 ||
       advancement.completedEffects > 0 ||
@@ -2754,11 +2771,13 @@ interface BatchKey {
 async function pressSource(
   tab: number,
   point: RoutedPoint,
-  key: PageKey,
+  key: PressKeyInput['key'],
   batch: BatchKey | null,
+  editorClick?: ClickTransition,
 ): Promise<void> {
   const pressed = await sourceCommand(tab, point.source.frame, {
     type: 'press-key',
+    ...(editorClick === undefined ? {} : { editorClick }),
     captureId: point.source.captureId,
     elementId: point.elementId,
     x: point.x,
@@ -4021,6 +4040,10 @@ async function retainClickFocus(
 ): Promise<void> {
   const source = sourceDocument(view.source, documentId);
   if (source === undefined) return;
+  if (transition.proxy !== undefined) {
+    views.set(view.tab, { ...view, editorClick: { documentId, transition } });
+    return;
+  }
   requireCaptureBudget(budget);
   const completed = await sourceCommand(view.tab, source.frame, {
     type: 'complete-click',
@@ -4184,7 +4207,19 @@ async function act(
           status = 'succeeded';
         } else if (input.operation === 'press_key') {
           status = 'unknown';
-          await pressSource(tab, point, input.key, null);
+          if (
+            typeof input.key !== 'string' &&
+            ('paste' in input.key || input.key.focused_editor === true) &&
+            targetView.editorClick?.documentId === point.source.frame.documentId
+          )
+            clickTransition = targetView.editorClick;
+          await pressSource(
+            tab,
+            point,
+            input.key,
+            null,
+            clickTransition?.transition,
+          );
           status = 'succeeded';
         } else if (input.operation === 'drag') {
           status = 'unknown';

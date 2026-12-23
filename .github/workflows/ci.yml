@@ -59,6 +59,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+      - name:
+          Exercise Windows PowerShell installer with the selected Node version
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $stub = Join-Path $env:RUNNER_TEMP 'ventrilo-npx'
+          New-Item -ItemType Directory -Path $stub | Out-Null
+          Set-Content (Join-Path $stub 'npx.cmd') '@echo %* > "%RUNNER_TEMP%\ventrilo-args.txt"' -Encoding Ascii
+          $env:PATH = "$stub;$env:PATH"
+          $env:VENTRILO_VERSION = '1.2.3'
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $actual = (Get-Content -Raw "$env:RUNNER_TEMP\ventrilo-args.txt").Trim()
+          if ($actual -cne '-y -- @ventrilo-ai/browser-control@1.2.3 setup') { throw "Unexpected installer arguments $actual" }
       - run: node scripts/smoke-npm-package.ts
 
   dependency-review:

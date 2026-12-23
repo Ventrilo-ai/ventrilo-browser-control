@@ -21,6 +21,7 @@ export const browserCapabilitiesQuery = 'capabilities';
 export const openLinkWithoutTabCapability = 'open-link-without-tab';
 export const navigateTabDetailsCapability = 'navigate-tab-details';
 export const tabStatesCapability = 'tab-states';
+export const editorEventsCapability = 'editor-events';
 export const semanticActionsCapability = 'semantic-actions';
 export const pageStatusCapability = 'page-status';
 export const pointerDragCapability = 'pointer-drag';
@@ -571,7 +572,18 @@ export const PAGE_KEYS = [
 export const pageKeySchema = z.enum(PAGE_KEYS);
 export type PageKey = z.infer<typeof pageKeySchema>;
 export const pressKeyInputSchema = pointInputSchema.extend({
-  key: pageKeySchema,
+  key: z.union([
+    pageKeySchema,
+    z.strictObject({
+      shortcut: z.string().regex(/^[a-z0-9]$/u),
+      meta: z.boolean().optional(),
+      ctrl: z.boolean().optional(),
+      alt: z.boolean().optional(),
+      shift: z.boolean().optional(),
+      focused_editor: z.boolean().optional(),
+    }),
+    z.strictObject({ paste: writeTextSchema.min(1) }),
+  ]),
   observe: observeModeSchema.optional(),
 });
 export type PressKeyInput = z.infer<typeof pressKeyInputSchema>;

@@ -1092,6 +1092,32 @@ void describe('page interference: visible-tab pass-through and handoff fidelity'
     });
   });
 
+  void it('reports unsupported sizes separately from outstanding resize measurements', async () => {
+    const page = await setupPage({ hidden: true, layout: true });
+    execPage(
+      page,
+      `
+      defaultStyle.scrollbarGutter = 'stable';
+      const ro = new window.ResizeObserver(() => {});
+      const target = new HTMLElement();
+      ro.observe(target);
+    `,
+    );
+    const quiet = await runScheduler(page, 'advance');
+    assert.deepEqual(quiet.resizeIssues, ['reserved scrollbar gutters']);
+    assert.equal(quiet.runtimePending, false);
+    execPage(
+      page,
+      `
+      const extra = Array.from({length: 300}, () => new HTMLElement());
+      for (const item of extra) ro.observe(item);
+    `,
+    );
+    const pending = await runScheduler(page, 'advance');
+    assert.deepEqual(pending.resizeIssues, quiet.resizeIssues);
+    assert.equal(pending.runtimePending, true);
+  });
+
   void it('renews stacked upper ResizeObserver on visibility handoff for unsupported targets while reporting fresh live sizes for measurable targets', async () => {
     const page = await setupPage({
       hidden: false,
