@@ -46,6 +46,7 @@ class Transition extends Event {
 interface Actions {
   click(): void;
   prepare(): void;
+  write(): void;
   enter(): void;
 }
 function isActions(value: unknown): value is Actions {
@@ -56,6 +57,8 @@ function isActions(value: unknown): value is Actions {
     typeof value.click === 'function' &&
     'prepare' in value &&
     typeof value.prepare === 'function' &&
+    'write' in value &&
+    typeof value.write === 'function' &&
     'enter' in value &&
     typeof value.enter === 'function'
   );
@@ -67,6 +70,7 @@ const source = compilePageFunctions([
   'withFieldFocus',
   'clickPoint',
   'prepareWrite',
+  'write',
   'pressKey',
 ]);
 
@@ -99,6 +103,7 @@ function fixture() {
     ({
       click: () => clickPoint({x: 1, y: 1, popupEvents: null}),
       prepare: () => prepareWrite({captureId: 'view'}),
+      write: () => write({captureId: 'view', text: 'new value'}),
       enter: () => pressKey({key: 'Enter'})
     })`,
     {
@@ -114,6 +119,10 @@ function fixture() {
       PointerEvent: Event,
       KeyboardEvent: Event,
       FocusEvent: Transition,
+      ClipboardEvent: Event,
+      DataTransfer: class {
+        setData = () => undefined;
+      },
       window: {},
       document: page,
       Document: Page,
@@ -150,7 +159,10 @@ function fixture() {
       requirePreparedEditor: () => {
         if (capture.preparedWrite?.contents !== target.value)
           throw new Error('stale contents');
+        return capture.preparedWrite;
       },
+      writeSelectionMatches: () => target.selections === 1,
+      insertNatively: () => assert.fail('The page handled the paste.'),
       selectForWrite: () => {
         target.selections += 1;
       },
@@ -191,6 +203,25 @@ void it('opens a hidden draft once and reports a keydown departure before keyup'
     'keyup',
   ]);
   assert.equal(getEventListeners(previous, 'blur').length, 1);
+  assert.equal(getEventListeners(target, 'focusout').length, 1);
+});
+
+void it('reports departure once when a handled paste moves focus', () => {
+  const { page, target, previous, events, actions } = fixture();
+  page.active = target;
+  actions.prepare();
+  target.addEventListener('paste', (event) => {
+    event.preventDefault();
+    events.push('paste');
+    page.active = previous;
+  });
+  actions.write();
+  assert.deepEqual(events, [
+    'paste',
+    'target blur previous',
+    'target focusout previous',
+  ]);
+  assert.equal(getEventListeners(target, 'blur').length, 1);
   assert.equal(getEventListeners(target, 'focusout').length, 1);
 });
 

@@ -339,7 +339,7 @@ void it('performs no default when the page cancels the key or moves focus', () =
     field.handler = takeOver;
     fixture(field, page).press({ key: 'Enter' });
     assert.equal(form.submits, 0);
-    assert.equal(page.events.at(-1), 'keyup:Enter:13');
+    assert.deepEqual(page.events, ['keydown:Enter:13', 'keyup:Enter:13']);
   }
 });
 
