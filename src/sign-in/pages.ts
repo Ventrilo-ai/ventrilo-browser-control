@@ -5,8 +5,10 @@ import tokens from '../../dist/setup/tokens.css.txt';
 import localCliCss from '../../dist/setup/local-cli.css.txt';
 import {
   appSetupGuidesPath,
+  appStartUrls,
   browserUninstallPath,
   parseExtensionOriginId,
+  starterPrompts,
 } from '../monitor/index.ts';
 import { localCliPath } from './local-cli-contracts.ts';
 import { appAuthorizePath } from './return-to.ts';
@@ -49,146 +51,216 @@ export function monitorProfileHead(email: string | null): string {
   return `<style>${interFonts}</style>${email === null ? '' : `<meta name="ventrilo-account-email" content="${escape(email)}">`}`;
 }
 
-// The ventrilo.ai look: hero gradient fading to white, frosted cards, pill
-// buttons, Inter. Fonts and the backdrop are served from `/assets/`.
-const style = `:root{color-scheme:only light}
+// The setup design's look: a white page, purple actions, Inter. Fonts and
+// images are served from `/assets/`. Text uses the design's own shades, and
+// `antialiased` stops macOS from drawing it heavier than the design.
+const style = `:root{color-scheme:only light;--color-text:#0f172a;--color-muted:#475569;--color-subtle:#64748b;--tint:linear-gradient(135deg,#eef0ff,#fcf0fd);-webkit-font-smoothing:antialiased}
 ${interFonts}
-*{box-sizing:border-box}
-body{
-  margin:0;
-  min-height:100vh;
-  font:var(--text-base)/1.5 Inter,var(--font-ui);
-  color:var(--color-text);
-  background:
-    linear-gradient(var(--color-hero-scrim),var(--color-hero-scrim)) top center/100% 900px no-repeat,
-    url(/assets/hero-bg.jpg) top center/100% 900px no-repeat,
-    linear-gradient(120deg,#6f7cf2,#9fb6ff 45%,#e7a8f5) top center/100% 900px no-repeat,
-    var(--color-bg);
-  position:relative;
-  isolation:isolate;
-}
-body::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,transparent 300px,var(--color-bg) 900px)}
-main{max-width:720px;margin:0 auto;padding:var(--space-64) var(--space-24) 96px;display:flex;flex-direction:column;gap:var(--space-16)}
-main.auth{max-width:584px;padding:var(--space-64) var(--space-24) 96px}.auth .card{padding:var(--space-40)}.auth .brand{display:block;width:108px;height:20px;margin-bottom:var(--space-32);background:currentColor;forced-color-adjust:none;mask:url(/assets/wordmark.svg) no-repeat center/contain}.auth .card h1{font-size:40px;line-height:1.1;letter-spacing:-1.6px}.auth .lead{font-size:var(--text-lg);margin:0}.auth .actions{margin:var(--space-32) 0 0}.auth #status{margin-top:var(--space-16)}
-main.narrow{max-width:488px;min-height:100vh;justify-content:center;padding-block:var(--space-48)}
-h1{font-size:56px;line-height:1;letter-spacing:-2.8px;font-weight:400;margin:0}
-.card h1{font-size:28px;line-height:1.2;letter-spacing:-.8px;margin:0 0 var(--space-12)}
-.card{
-  background:var(--color-glass);
-  border:1px solid var(--color-glass-border);
-  border-radius:var(--radius-xl);
-  box-shadow:0 24px 32px light-dark(#2921611a,#0006);
-  backdrop-filter:blur(20px);
-  -webkit-backdrop-filter:blur(20px);
-  padding:var(--space-32);
-}
-h2{font-size:20px;line-height:30px;font-weight:600;letter-spacing:-.4px;margin:0}
+*,::before,::after{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;font:var(--text-base)/1.5 Inter,var(--font-ui);color:var(--color-text);background:var(--color-bg)}
+main{max-width:584px;min-height:100dvh;margin:0 auto;padding:var(--space-48) var(--space-24);display:flex;flex-direction:column;justify-content:center;gap:var(--space-16)}
+main.narrow{max-width:488px}
+.brand{display:block;width:130px;height:24px;background:currentColor;forced-color-adjust:none;mask:url(/assets/wordmark.svg) no-repeat left/contain}
+.card{padding:var(--space-40);border:1px solid var(--color-border-strong);border-radius:var(--radius-lg);background:var(--color-surface)}
+.card .brand{margin-bottom:var(--space-32)}
+h1{margin:0 0 var(--space-12);font-size:32px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
+/* Focused on reveal so screen readers start at the step; it is not a control. */
+h1:focus{outline:none}
+h2{margin:0;font-size:var(--text-lg);line-height:26px;font-weight:600}
 p{margin:0 0 var(--space-16);color:var(--color-muted)}
 p:last-child{margin-bottom:0}
+.lead{margin:0;font-size:var(--text-lg);line-height:var(--leading-lg)}
+.lead+p{margin-top:var(--space-16)}
 strong{color:var(--color-text);font-weight:500}
-a{color:var(--color-text)}
+a:not(.button){color:var(--color-text)}
 .actions{display:flex;flex-wrap:wrap;gap:var(--space-12);margin:0 0 var(--space-16)}
-button,a.button{
-  font:500 var(--text-lg)/1.5 Inter,var(--font-ui);
+.card .actions{margin:var(--space-24) 0 0}
+.auth #status{margin-top:var(--space-16)}
+:where(button,a.button){
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  padding:var(--space-12) var(--space-24);
-  border-radius:var(--radius-full);
-  border:1px solid var(--color-action);
-  background:var(--color-action);
-  color:var(--color-on-action);
+  gap:var(--space-6);
+  min-height:40px;
+  padding:var(--space-8) var(--space-14);
+  border:1px solid var(--color-accent);
+  border-radius:var(--radius-sm);
+  background:var(--color-accent);
+  color:#fff;
+  font:600 var(--text-sm)/22px Inter,var(--font-ui);
   text-decoration:none;
   cursor:pointer;
 }
-button.secondary,a.button.secondary,button[value=deny]{background:var(--color-surface);color:var(--color-text);border-color:var(--color-control-border)}
-button.google{font:500 var(--text-sm)/var(--leading-sm) Roboto,Inter,var(--font-ui);min-height:40px;padding:0 var(--space-16);gap:var(--space-10);background:#fff;color:#1f1f1f;border-color:#747775}
-button.google:hover:not(:disabled){background:#f2f2f2}
-button.google:focus-visible{outline:2px solid var(--color-accent);outline-offset:3px}
-button.google img{width:18px;height:18px;flex:none;object-fit:contain}
+:where(button:enabled,a.button):hover{background:color-mix(in srgb,var(--color-accent),#000 12%)}
+:where(button,a,input):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+button.secondary,a.button.secondary,button.google,button[value=deny]{background:var(--color-surface);color:var(--color-subtle);border-color:var(--color-border-strong)}
+button.ghost,a.button.ghost{background:none;color:var(--color-muted);border-color:transparent}
+button:is(.secondary,.google,.ghost,[value=deny]):enabled:hover,a.button:is(.secondary,.ghost):hover{background:var(--color-hover)}
 button:disabled{opacity:.6;cursor:default}
 #sign-in-page{margin-top:var(--space-24)}
 #sign-in-page .actions{margin:0}
 #sign-in-page .field{display:grid;gap:var(--space-6);margin:0 0 var(--space-16)}
 #sign-in-page label{font-size:var(--text-sm);font-weight:500;color:var(--color-text)}
-#sign-in-page input[type=password]{width:100%;font:14px/1.5 var(--font-code);padding:var(--space-10) var(--space-14);border:1px solid var(--color-control-border);border-radius:var(--radius-lg);background:var(--color-surface);color:var(--color-text)}
-#sign-in-page input[type=password]:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+#sign-in-page input[type=password]{width:100%;font:14px/1.5 var(--font-code);padding:var(--space-10) var(--space-14);border:1px solid var(--color-control-border);border-radius:var(--radius-md);background:var(--color-surface);color:var(--color-text)}
 #sign-in-page .hint{font-size:var(--text-sm);color:var(--color-muted);margin:var(--space-12) 0 0}
-#sign-in-page .provider-actions{display:grid;gap:var(--space-10)}
-.provider-actions button{font:500 var(--text-sm)/var(--leading-sm) Roboto,Inter,var(--font-ui);gap:var(--space-10);min-height:44px;padding:var(--space-10) var(--space-16);background:#fff;border-color:#747775;color:#1f1f1f}
-.provider-actions button:enabled:hover{background:#f2f2f2;border-color:#1f1f1f}
-.provider-actions button:focus-visible{outline:2px solid var(--color-accent);outline-offset:3px}
-.provider-actions button img{width:18px;height:18px;flex:none;object-fit:contain}
 /* The official Blossom includes clear space around the visible mark. */
-.provider-actions img[src="/assets/sign-in-openai-blossom.svg"]{scale:2}
-.terms-notice{margin:var(--space-12) 0 0;font-size:var(--text-sm);line-height:var(--leading-sm);color:var(--color-muted)}
-.terms-notice a{color:var(--color-accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
-.local-setup{margin:var(--space-24) 0 0;font-size:var(--text-sm);line-height:var(--leading-sm);color:var(--color-muted)}
-.local-setup a{color:var(--color-accent);text-decoration:underline;text-underline-offset:2px}
+img[src="/assets/sign-in-openai-blossom.svg"]{scale:2}
+.terms-notice{margin:0;font-size:var(--text-xs);line-height:18px;color:var(--color-text)}
+.terms-notice strong{font-weight:600}
+.terms-notice a{color:var(--color-link);text-underline-offset:2px;white-space:nowrap}
+.local-setup{margin:0;font-size:var(--text-xs);line-height:18px;color:var(--color-muted)}
+.local-setup a{color:var(--color-link);text-underline-offset:2px}
 a.button[aria-disabled]{pointer-events:none}
-button[hidden]{display:none}
 code{font:13px/1.5 var(--font-code);background:var(--color-sunken);padding:var(--space-2) var(--space-6);border-radius:var(--radius-sm);color:var(--color-text);overflow-wrap:anywhere}
-.copy{display:flex;align-items:center;gap:var(--space-8);background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:var(--space-6) var(--space-6) var(--space-6) var(--space-14);margin:0 0 var(--space-12)}
-.copy code{flex:1;background:none;padding:0;min-width:0}
-.copy button{font-size:var(--text-sm);padding:var(--space-6) var(--space-14)}
-main:has(#setup-apps:not([hidden])){max-width:1040px;padding-top:var(--space-28)}
-main:has(#setup-apps:not([hidden])) .card{padding:var(--space-28) var(--space-32)}
-main:has(#setup-apps:not([hidden])) .brand{margin-bottom:var(--space-16)}
-.apps-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 var(--space-16)}
-.apps-head a{font-size:var(--text-sm);font-weight:500;white-space:nowrap}
-#setup-apps h1{font-size:30px;letter-spacing:-1px;margin-bottom:var(--space-6)}
-/* Focused on reveal so screen readers start at the step; it is not a control. */
-#setup-apps h1:focus{outline:none}
-#setup-apps>p{margin-bottom:var(--space-12)}
-.apps{display:inline-flex;gap:var(--space-4);margin:0 0 var(--space-16);padding:var(--space-4);border:1px solid var(--color-border-strong);border-radius:var(--radius-full);background:var(--color-surface)}
-.apps label{position:relative;display:inline-flex;align-items:center;gap:var(--space-8);padding:var(--space-6) var(--space-14);border:1px solid transparent;border-radius:var(--radius-full);color:var(--color-subtle);font-weight:500;cursor:pointer}
-.apps input{position:absolute;inset:0;margin:0;opacity:0;cursor:inherit}
-.apps label:has(:checked){border-color:var(--color-control-border);background:var(--color-sunken);color:var(--color-text)}
-.apps label:has(:focus-visible){outline:2px solid var(--color-accent);outline-offset:2px}
-#setup-apps:has(input[value=claude]:checked) .walk[data-app=chatgpt],#setup-apps:has(input[value=chatgpt]:checked) .walk[data-app=claude],.walk [hidden]{display:none}
-.walk{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--space-36);align-items:start}
-.walk-steps{display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none;counter-reset:step}
-.walk-steps li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:var(--space-12);padding:var(--space-8) var(--space-12);border:1px solid transparent;border-radius:var(--radius-lg);counter-increment:step}
-.walk-steps li::before{content:counter(step);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--color-sunken);color:var(--color-subtle);font-size:var(--text-sm);font-weight:600}
-.walk-steps li[data-done]::before{content:"\\2713";background:var(--color-success-bg);color:var(--color-success)}
-.walk-steps li[aria-current]{border-color:var(--color-border-strong);background:var(--color-surface)}
-.walk-steps li[aria-current]::before{background:var(--color-accent-bg);color:var(--color-accent)}
-.walk-title{justify-content:flex-start;padding:0;border:0;border-radius:var(--radius-sm);background:none;color:var(--color-subtle);font-size:var(--text-base);line-height:28px;text-align:start}
-li[data-done] .walk-title{color:var(--color-muted)}
-li[aria-current] .walk-title{color:var(--color-text);font-weight:600}
-.walk-body{grid-column:2}
-.walk-body p{margin:var(--space-4) 0 0;font-size:var(--text-sm)}
-.walk-body .actions,.walk-body .copy{margin:var(--space-12) 0 0}
-.walk-body .copy code{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.walk-shot{--stage:clamp(240px,100dvh - 340px,460px);display:grid;place-items:center;height:var(--stage);padding:var(--space-12);border:1px solid var(--color-border-strong);border-radius:var(--radius-lg);background:var(--color-sunken)}
-.walk-shot img{display:block;max-width:100%;max-height:calc(var(--stage) - 2*var(--space-12));width:auto;height:auto;border-radius:var(--radius-md)}
-.walk-nav{display:flex;align-items:center;gap:var(--space-12);margin-top:var(--space-12)}
-.walk-progress{display:flex;flex:1;gap:var(--space-6)}
-.walk-progress span{flex:1;max-width:48px;height:4px;border-radius:2px;background:var(--color-border-strong)}
-.walk-progress span[data-on]{background:var(--color-accent)}
-.walk-count{color:var(--color-subtle);font-size:var(--text-sm)}
-.walk-nav button,.walk-nav a.button{padding:var(--space-6) var(--space-20);font-size:var(--text-base)}
-@media (max-width:820px){.walk{grid-template-columns:minmax(0,1fr);gap:var(--space-20)}.walk-shot{height:auto}.walk-shot img{max-height:none}}
-.warn{color:var(--color-warning)}
-button.link{background:none;border:0;color:var(--color-text);padding:0;font-size:var(--text-sm);text-decoration:underline}
+.copy{display:flex;align-items:center;gap:var(--space-8);min-height:40px;margin:0 0 var(--space-12);padding:var(--space-4) var(--space-4) var(--space-4) var(--space-12);border-radius:var(--radius-md);background:var(--color-hover)}
+.copy code{flex:1;min-width:0;padding:0;background:none}
+button.icon{flex:none;width:32px;min-height:32px;padding:0;border:0;background:none;color:var(--color-subtle)}
+button.icon:hover{background:var(--color-sunken)}
+button.icon::before,.sign-out::after{content:"";width:16px;height:16px;background:currentColor;mask:url(/assets/icon-copy.svg) center/contain no-repeat}
+button.icon[data-copied]::before{content:"\\2713";background:none;mask:none;color:var(--color-success);line-height:16px}
+.consent-note{margin:var(--space-16) 0 0;padding:var(--space-12) var(--space-14);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-hover);color:var(--color-subtle);font-size:var(--text-sm);line-height:20px}
+button.link{min-height:0;background:none;border:0;color:var(--color-text);padding:0;font-weight:500;text-decoration:underline}
 footer{text-align:center}
 #status:empty{display:none}
+/* Sign-in and the extension-removed page follow the reader's light or dark
+   setting; the other pages are light only. */
+:root:has(.themed){
+  color-scheme:light dark;
+  --color-text:light-dark(#101828,#f5f5f6);
+  --color-muted:light-dark(#64748b,#94a3b8);
+  --color-subtle:var(--color-muted);
+  --color-accent:#7c3aed;
+  --color-link:light-dark(#7c3aed,#a78bfa);
+  --color-surface:light-dark(#fff,#1b2534);
+  --art-panel:url(/assets/art-panel-light.jpg);
+  --art-page:url(/assets/art-page-light.jpg);
+  --art-task:url(/assets/art-task-light.jpg);
+  --art-activity:url(/assets/art-activity-light.jpg);
+}
+@media (prefers-color-scheme:dark){:root:has(.themed){
+  --art-panel:url(/assets/art-panel-dark.jpg);
+  --art-page:url(/assets/art-page-dark.jpg);
+  --art-task:url(/assets/art-task-dark.jpg);
+  --art-activity:url(/assets/art-activity-dark.jpg);
+}}
+.themed h1{line-height:40px;font-weight:500}
+.themed p:not(.terms-notice){font-weight:500}
+.themed :is(button:not(.link),a.button){width:100%;padding-block:7px;border-radius:var(--radius-md);font-weight:500;font-size:var(--text-base);line-height:24px}
+main.split{max-width:none;padding:0;display:grid;grid-template-columns:minmax(0,760fr) minmax(0,680fr);gap:0}
+/* The mockup keeps the design's proportions, touches the panel's right edge
+   and shrinks to stay whole in a short window. */
+.art{position:sticky;top:0;height:100dvh;display:grid;align-items:center;justify-items:end;overflow:hidden;background:var(--art-panel) center/cover}
+.art div{position:relative;container-type:inline-size;width:min(100%,(100dvh - 96px)*760/838);aspect-ratio:760/838}
+.art i{position:absolute;background:center/100% 100% no-repeat}
+.art i:first-child{inset:0 0 auto 8.42%;aspect-ratio:1392/1225;border-radius:1.9cqw 0 0 1.9cqw;background-image:var(--art-task);box-shadow:0 24px 56px -8px light-dark(#0d053338,#0d053380)}
+.art i:last-child{left:49.47%;bottom:0;width:42.1%;aspect-ratio:640/643;border-radius:1.26cqw;background-image:var(--art-activity);box-shadow:0 2px 6px light-dark(#0d053314,#0d05334d),0 12px 32px -4px light-dark(#0d053333,#0d05338c)}
+.sign-in{display:grid;grid-template:1fr auto 1fr/minmax(0,400px);justify-content:center;gap:var(--space-24);min-height:100dvh;padding:60px var(--space-24);background:linear-gradient(189deg,light-dark(#fff,#000) 31%,light-dark(#fcfcff,#0f172a) 55%,light-dark(#f7f8ff,#202a64) 78%,light-dark(#faf7ff,#292665))}
+.sign-in>div{grid-row:2}
+.sign-in .small-print{grid-row:3;align-self:end;display:grid;gap:var(--space-12)}
+.small-print footer,.small-print footer *{font-size:var(--text-xs);line-height:18px;text-align:start}
+.sign-in .brand{margin-bottom:var(--space-12)}
+.sign-in .actions{display:grid}
+.sign-in .actions button{min-height:48px;gap:var(--space-8)}
+.sign-in .actions img{width:16px;height:16px;flex:none}
+.sign-in img[src="/assets/sign-in-openai-blossom.svg"]{filter:invert(1)}
+.sign-in :is(#connect-install,#status){margin-top:var(--space-16);color:var(--color-muted)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes reveal{from{opacity:0}to{opacity:1}}
+#checking-extension,#app-connection[data-loading]{display:flex;align-items:center;gap:var(--space-8);color:var(--color-subtle)}
+#checking-extension::before,#app-connection[data-loading]::before{content:"";flex:none;width:15px;height:15px;border:2px solid var(--color-border-strong);border-top-color:var(--color-accent);border-radius:50%;animation:spin .7s linear infinite}
+.card:has(#checking-extension:not([hidden])) #oauth-consent{display:none}
+main:has(#checking-extension:not([hidden])) footer{visibility:hidden}
+.card:has(#app-callback){animation:reveal .2s ease-out .35s both}
+.card:has(#app-callback) .actions{animation:reveal .2s ease-out 2s both}
+.sign-in button[data-loading]{opacity:.85}
+.sign-in button[data-loading]::before{content:"";flex:none;width:15px;height:15px;border:2px solid color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor;border-radius:50%;animation:spin .7s linear infinite}
+.sign-in button[data-loading] img{display:none}
+main.removed{max-width:none;align-items:center;background:var(--art-page) center/cover}
+.removed .card{width:min(100%,457px);border-radius:var(--radius-xl);background:light-dark(#f8fafc,#0f172a);box-shadow:0 24px 64px light-dark(#12084033,#12084080);text-align:center}
+.removed .card::before{content:"";display:block;width:45.6px;height:55.8px;margin:0 auto var(--space-24);background:light-dark(#231f20,#fff);mask:url(/assets/wordmark.svg) left/auto 100% no-repeat}
+main.setup{max-width:none;padding:0;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr);gap:0}
+.apps-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 var(--space-16)}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--space-12) var(--space-16);min-height:72px;padding:var(--space-12) var(--space-24) var(--space-12) var(--space-32);border-bottom:1px solid var(--color-border-strong)}
+.switch{grid-column:2;justify-self:center;display:flex;gap:var(--space-2);padding:var(--space-4);border-radius:10px;background:var(--color-hover)}
+.switch button{gap:var(--space-8);padding:var(--space-6) var(--space-14) var(--space-6) var(--space-12);min-height:0;border-color:transparent;border-radius:7px;background:none;color:var(--color-subtle);font-weight:500;font-size:var(--text-base);line-height:24px;white-space:nowrap}
+.switch button[aria-pressed=true]{border-color:var(--color-border-strong);background:var(--color-surface);color:var(--color-text);box-shadow:var(--shadow-menu)}
+.switch img{width:16px;height:16px}
+.account{grid-column:3;justify-self:end;min-width:0;max-width:100%;display:flex;align-items:center;gap:var(--space-12);color:var(--color-subtle);font-size:var(--text-sm);font-weight:500}
+.account span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account form{flex:none}
+button.sign-out{min-height:36px;padding:var(--space-8) var(--space-12);border-radius:var(--radius-md);font-size:var(--text-xs);line-height:18px;color:var(--color-subtle)}
+.sign-out::after{mask-image:url(/assets/icon-sign-out.svg)}
+.setup #step-browser{place-self:center;width:min(100% - 48px,536px);margin-block:var(--space-32)}
+.setup #setup-apps{display:grid;grid-template-columns:auto minmax(0,1fr)}
+.rail{display:flex;flex-direction:column;width:264px;padding:var(--space-24);border-right:1px solid var(--color-border-strong);background:linear-gradient(#fff,#fdfcff 50%,#f5f2ff 80%,#fbeefd)}
+.rail ol{margin:var(--space-20) 0 0;padding:0;list-style:none;counter-reset:rail}
+.rail li{position:relative;display:flex;gap:var(--space-12);align-items:start;height:64px;counter-increment:rail}
+.rail li::before{content:"";flex:none;display:grid;place-items:center;width:20px;height:20px;margin:2px;border:1.5px dashed var(--color-control-border);border-radius:50%}
+.rail li:not(:last-child)::after{content:"";position:absolute;left:11px;top:26px;bottom:4px;width:1px;background:var(--color-border-strong)}
+.rail li[data-done]::before{content:counter(rail);border:0;background:var(--color-accent);color:#fff;font-size:var(--text-xs);font-weight:600}
+.rail li[data-done]::after{background:var(--color-accent)}
+.rail li[aria-current]::before{border:1.5px solid var(--color-accent)}
+.rail button{min-height:0;padding:var(--space-2) 0;border:0;background:none;color:var(--color-subtle);font-weight:400;line-height:20px;text-align:start}
+.rail li[data-done] button{color:var(--color-accent);font-weight:500}
+.rail li[aria-current] button{color:var(--color-text);font-weight:600}
+.rail .progress{margin-top:auto;display:grid;gap:var(--space-8);color:var(--color-muted);font-size:var(--text-xs);font-weight:500;line-height:16px;text-align:end}
+.progress i{height:4px;border-radius:2px;background:linear-gradient(var(--color-accent),var(--color-accent)) left/var(--done,20%) no-repeat var(--color-sunken)}
+.stage{display:grid;align-items:center;padding:var(--space-40) clamp(var(--space-24),6.7vw,96px)}
+.step{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);align-items:center;gap:clamp(var(--space-28),4vw,56px)}
+.step>div{display:grid;gap:var(--space-28)}
+.step h1{margin-bottom:var(--space-12);line-height:40px}
+.step .actions{margin:0;align-items:center}
+.step .eyebrow{margin:0 0 var(--space-12);color:var(--color-accent);font-size:13px;font-weight:600;line-height:18px;text-transform:uppercase}
+.step ol{margin:0;padding:0;list-style:none;counter-reset:step}
+.step li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-12) var(--space-14);align-items:start;padding:var(--space-16) 0;counter-increment:step}
+.step li::before{content:counter(step);display:grid;place-items:center;width:32px;height:32px;margin-block:-4px;border-radius:var(--radius-md);background:var(--tint);color:var(--color-accent);font-size:var(--text-sm)}
+.step li>.copy{grid-column:2;margin:0}
+.step li .copy code{font:var(--text-sm)/20px Inter,var(--font-ui)}
+.step>img{justify-self:center;max-width:100%;height:auto;max-height:calc(100dvh - 120px);object-fit:contain}
+.next{min-width:107px}
+.finish-status:empty{display:none}
+.step.choose{grid-template-columns:minmax(0,860px)}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-16)}
+.choices label{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:var(--space-2) var(--space-8);align-items:center;padding:var(--space-16);border:1px solid var(--color-border);border-radius:12px;color:var(--color-secondary);font-weight:500;cursor:pointer}
+.choices label:has(:checked){border-color:var(--color-accent);background:var(--tint)}
+.choices input{width:20px;height:20px;margin:0 var(--space-4) 0 0;accent-color:var(--color-accent)}
+.choices img{width:20px;height:20px}
+.choices span{color:var(--color-muted);font-weight:400}
+.choices span:last-child{grid-column:2/-1}
+.choices span:not(:last-child){color:var(--color-subtle)}
+.connected{display:grid;gap:var(--space-20);width:min(100%,680px);margin-inline:auto;padding:var(--space-32) var(--space-40);border-radius:20px;background:var(--color-surface);box-shadow:0 4px 10px #3321801a,0 16px 40px -8px #33218033}
+.connected h1{font-size:44px;line-height:52px}
+.connected h2{margin-bottom:var(--space-16);font-size:13px;line-height:18px}
+.connected .copy{margin-bottom:var(--space-16);padding-block:var(--space-14)}
+.connected .copy:last-child{margin:0}
+.connected .copy code{color:var(--color-subtle)}
+.connected code::before,.connected code::after{content:"\\22"}
+.connected .actions{justify-content:center;margin:0}
+.connected .actions a{flex:0 1 272px}
+.connected .note{color:var(--color-subtle);font-size:13px;text-align:center}
+.connected-art{display:flex;align-items:center;justify-content:center;gap:var(--space-8)}
+.connected-art span{display:grid;place-items:center;width:56px;height:56px;border:1px solid var(--color-border-strong);border-radius:var(--radius-lg);box-shadow:var(--shadow-menu)}
+.connected-art span img{width:28px;height:28px}
+.connected-art i{display:grid;place-items:center;width:72px;background:linear-gradient(var(--color-accent),var(--color-accent)) center/100% 1.5px no-repeat}
+.connected-art i::before{content:"\\2713";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--color-accent);box-shadow:0 0 0 2px var(--color-bg);color:#fff;font:600 12px/1 var(--font-ui)}
 @view-transition{navigation:auto}
 .narrow .card,.auth .card{view-transition-name:panel}
 ::view-transition-group(panel){animation-duration:.35s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
-@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}}
-@media (max-width:600px){main.auth{padding:var(--space-32) var(--space-12) var(--space-48)}.auth .card{padding:var(--space-24)}.auth .card h1{font-size:32px;letter-spacing:-1.2px}.auth .brand{margin-bottom:var(--space-24)}}
-@media (max-height:540px){main.auth{padding:var(--space-16) var(--space-16) var(--space-24)}.auth .card{padding:var(--space-20) var(--space-24)}.auth .brand{margin-bottom:var(--space-12)}.auth .card h1{font-size:28px;letter-spacing:-.8px;margin-bottom:var(--space-8)}.auth .lead{font-size:var(--text-base)}#sign-in-page{margin-top:var(--space-14)}#sign-in-page .provider-actions{gap:var(--space-8)}.provider-actions button{min-height:40px;padding:0 var(--space-16)}.terms-notice{margin-top:var(--space-8)}}
-@media (max-width:810px){h1{font-size:40px;letter-spacing:-2px}main{padding:var(--space-40) var(--space-12) var(--space-64)}.card{padding:var(--space-24)}}`;
+@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}.sign-in [data-loading]::before,#checking-extension::before,#app-connection[data-loading]::before,.card:has(#app-callback),.card:has(#app-callback) .actions{animation:none}}
+@media (max-width:960px){main.split{grid-template-columns:minmax(0,1fr)}.art{display:none}}
+@media (max-width:1080px){.setup #setup-apps{grid-template-columns:minmax(0,1fr);align-content:start}.rail{width:auto;padding:var(--space-16) var(--space-24);border:0;background:none}.rail ol{display:none}.rail .progress{margin-top:var(--space-12)}.stage{padding-top:var(--space-16)}.step{grid-template-columns:minmax(0,600px);justify-content:center}.account span{display:none}.step>img{max-height:none}}
+@media (max-width:820px){.bar{display:flex;flex-wrap:wrap;justify-content:space-between;padding-inline:var(--space-24)}.switch{order:1;width:100%}.switch button{flex:1 1 auto}}
+@media (max-width:600px){main{padding:var(--space-24) var(--space-12)}.card{padding:var(--space-24)}h1{font-size:28px}.choices{grid-template-columns:minmax(0,1fr)}.connected h1{font-size:32px;line-height:1.15}.connected .actions a{flex:1 1 100%}.connected{padding:var(--space-24)}}
+@media (max-height:540px){main{padding-block:var(--space-16)}.card{padding:var(--space-20) var(--space-24)}.card .brand{margin-bottom:var(--space-12)}}`;
 
 const pageStyles = `${tokens}\n${style}`.replace(
   /<\/style/giu,
   (match) => `<\\/${match.slice(2)}`,
 );
 
-// Fetched before first paint so the page doesn't flash white or reflow its text.
+// Fetched before first paint so the page doesn't reflow its text.
 const preload = [
-  '<link rel="preload" href="/assets/hero-bg.jpg" as="image">',
   ...['Regular', 'Medium', 'SemiBold'].map(
     (weight) =>
       `<link rel="preload" href="/assets/Inter-${weight}.woff2" as="font" type="font/woff2" crossorigin>`,
@@ -201,7 +273,8 @@ export function authPage(
   head = '',
   layout = 'narrow',
 ): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title>${preload}<style>${pageStyles}</style>${head}</head><body><main class="${layout}">${body}</main></body></html>`;
+  const scheme = layout.includes('themed') ? 'light dark' : 'light';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="${scheme}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title>${preload}<style>${pageStyles}</style>${head}</head><body><main class="${layout}">${body}</main></body></html>`;
 }
 
 const page = authPage;
@@ -229,23 +302,30 @@ export function extensionStoreMeta(install: unknown): string {
 const browserSetupScriptTag =
   '<script type="module" src="/setup/browser.js"></script>';
 
-function signOutForm(returnTo?: typeof appSetupGuidesPath): string {
+function signOutForm(
+  returnTo?: typeof appSetupGuidesPath,
+  bar = false,
+): string {
   const action =
     returnTo === undefined
       ? '/signout'
       : `/signout?${new URLSearchParams({ return: returnTo })}`;
-  return `<form method="post" action="${escape(action)}" aria-label="Sign out"><button type="submit" class="link">Sign out</button><p>Connected AI apps keep their access when you sign out.</p></form>`;
+  return `<form method="post" action="${escape(action)}" aria-label="Sign out">${
+    bar
+      ? '<button type="submit" class="secondary sign-out">Sign out</button>'
+      : '<button type="submit" class="link">Sign out</button><p>Connected AI apps keep their access when you sign out.</p>'
+  }</form>`;
 }
 
 export const signOutFooter = `<footer>${signOutForm()}</footer>`;
 
 // Step 1 on setup: the extension in this Chrome profile.
-function extensionStep(install: ExtensionInstall): string {
+function extensionStep(install: ExtensionInstall, card = false): string {
   const how =
     'store' in install
       ? `<div class="actions"><a class="button" href="${escape(install.store)}" target="_blank" rel="noopener">Add to Chrome</a></div>`
       : `<p>Developer build: in <code>chrome://extensions</code>, turn on Developer mode, then Load unpacked <code>${escape(install.unpacked)}</code>.</p>`;
-  return `<section id="step-browser"><p id="checking-extension" role="status">Checking this browser…</p>
+  return `<section id="step-browser"${card ? ' class="card"' : ''}><p id="checking-extension" role="status">Checking this browser…</p>
 <div id="install" hidden><h1>Set up this browser</h1>${how}</div>
 <p id="extension-error" hidden>Could not check this browser. <a href="">Reload to try again</a></p>
 <noscript>Enable JavaScript to check for the extension.</noscript></section>`;
@@ -289,17 +369,21 @@ export function signInPage(
     URL.parse(returnTo)?.pathname !== appAuthorizePath
       ? `<p class="local-setup">Using a terminal? <a href="${localCliPath}">Set up locally without an account</a>.</p>`
       : '';
+  const chatgptButton = chatgptProvider
+    ? `<button type="submit" value="${escape(chatgptProvider)}" data-oai-siwc-button disabled${termsRef}><img src="/assets/sign-in-openai-blossom.svg" alt="" width="16" height="16">Continue with ChatGPT</button>`
+    : '';
   return page(
     title,
-    `<section class="card"><span class="brand" role="img" aria-label="Ventrilo"></span><h1>${title}</h1>
-<p class="lead">${intro}</p>
+    `<div class="art" aria-hidden="true"><div><i></i><i></i></div></div>
+<section class="sign-in"><div><span class="brand" role="img" aria-label="Ventrilo"></span><h1>${title}</h1>
+<p>${intro}</p>
 <form id="sign-in-page" ${browser ? 'data-browser-connect' : ''} ${needsTerms ? `data-terms-version="${termsVersion}"` : ''} data-account-stamp="${escape(session?.stamp ?? '')}" data-api-key="${escape(config.apiKey)}" data-auth-domain="${escape(config.authDomain)}" data-project-id="${escape(config.projectId)}" data-return-to="${escape(returnTo)}">
-<div class="actions${chatgptProvider ? ' provider-actions' : ''}"><button id="sign-in"${googleSignIn ? ' class="google"' : ''} type="submit" disabled${termsRef}>${googleSignIn ? '<img src="/assets/mark-google.svg" alt="" width="18" height="18">' : ''}${label}</button>${chatgptProvider ? `<button type="submit" value="${escape(chatgptProvider)}" data-oai-siwc-button disabled${termsRef}><img src="/assets/sign-in-openai-blossom.svg" alt="" width="18" height="18">Continue with ChatGPT</button>` : ''}</div>
-${termsNotice}</form>
-${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}${localSetup}<p id="status" role="status"></p></section>${session ? signOutFooter : ''}`,
+<div class="actions">${chatgptButton}<button id="sign-in"${googleSignIn ? ' class="google"' : ''} type="submit" disabled${termsRef}>${googleSignIn ? '<img src="/assets/mark-google.svg" alt="" width="16" height="16">' : ''}${label}</button></div></form>
+${browser ? `<div id="connect-install" hidden>${'store' in browser.install ? `<a href="${escape(browser.install.store)}" target="_blank" rel="noopener">Add to Chrome</a>` : `Load <code>${escape(browser.install.unpacked)}</code> in <code>chrome://extensions</code>.`} <a href="">Check again</a> after installing or updating the extension.</div>` : ''}<p id="status" role="status"></p></div>
+<div class="small-print">${termsNotice}${localSetup}${session ? signOutFooter : ''}</div></section>`,
     (browser?.meta ?? '') +
       '<link rel="preload" as="image" href="/assets/wordmark.svg"><script type="module" src="/signin/page.js"></script>',
-    'auth',
+    'split themed',
   );
 }
 
@@ -365,24 +449,35 @@ function update() {
   const disabled = busy || !installed || firebase === undefined;
   for (const button of buttons) button.disabled = disabled;
 }
+function setLoading(active, activeButton) {
+  form.setAttribute?.('aria-busy', String(active));
+  for (const button of buttons) {
+    if (!button.dataset) continue;
+    if (active && button === activeButton) button.dataset.loading = '';
+    else delete button.dataset.loading;
+  }
+}
 update();
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy || !installed || firebase === undefined) return;
+  const submitter = event.submitter ?? buttons[0];
   busy = true;
   update();
   status.textContent = accountStamp && !connectingBrowser ? 'Saving…' : '';
+  if (!firebase) setLoading(true, submitter);
   try {
     let identity = { accountStamp };
     if (firebase) {
       const { sdk, auth } = firebase;
-      const providerId = event.submitter?.value;
+      const providerId = submitter?.value;
       const provider = providerId ? new sdk.OAuthProvider(providerId) : new sdk.GoogleAuthProvider();
       if (providerId) {
         provider.addScope('email');
         provider.addScope('profile');
       } else if (connectingBrowser) provider.setCustomParameters({prompt:'select_account'});
       const { user } = await sdk.signInWithPopup(auth, provider);
+      setLoading(true, submitter);
       identity = { idToken: await user.getIdToken(true) };
     }
     if (termsVersion) {
@@ -407,6 +502,7 @@ form.addEventListener('submit', async (event) => {
     if (connectingBrowser && next.pathname === '/authorize') next.hash = 'review';
     location.replace(next);
   } catch (error) {
+    setLoading(false);
     status.textContent = 'Sign-in did not finish: ' + (error instanceof Error ? error.message : String(error));
     busy = false;
     update();
@@ -426,23 +522,29 @@ export function consentPage(
   const installation = store
     ? `Add the Ventrilo extension to use this browser with ${name}.`
     : `In <code>chrome://extensions</code>, choose <strong>Load unpacked</strong> and select <code>${escape(install.unpacked)}</code>.`;
-  const access = `Access goes to <strong>${escape(details.redirectHost)}</strong>.`;
+  const host = escape(details.redirectHost);
   let publisher = '';
   if (details.clientDomain === undefined)
     publisher = 'This app registered itself, so its name is not verified. ';
   else if (details.clientDomain !== details.redirectHost)
     publisher = `Published by <strong>${escape(details.clientDomain)}</strong>. `;
+  const localTarget =
+    details.clientDomain === undefined
+      ? 'an app on this computer'
+      : `<strong>${name}</strong> on this computer`;
+  const destination = details.redirectIsLoopback
+    ? `Connects directly to ${localTarget} (<code>${host}</code>)—continue only if you just started connecting from it.`
+    : `Access goes to <strong>${host}</strong>.`;
   return page(
-    `Connect ${details.clientName} to Ventrilo`,
+    `Add Ventrilo to ${details.clientName}`,
     `<section class="card" id="step-app"><span class="brand" role="img" aria-label="Ventrilo"></span>
 <p id="checking-extension" role="status">Checking this browser…</p>
 <noscript>Enable JavaScript to check for the Ventrilo extension.</noscript>
 <div id="install" hidden><h1>Set up this browser</h1><p>${installation}</p></div>
-<div id="app-approval" hidden><h1>Connect ${name}?</h1>
+<div id="app-approval" hidden><h1>Add Ventrilo to ${name}</h1>
 <p>Signed in${email === null ? '' : ` as <strong>${escape(email)}</strong>`}.</p>
-<p>${name} and its AI agents can see and use pages in your browser and manage your Ventrilo Monitor settings.</p>
-<p>${publisher}${access}</p>
-${details.redirectIsLoopback ? '<p class="warn">This sends access to an app on your computer. Continue only if you just started connecting from it.</p>' : ''}</div>
+<p>${name} can read, click, type, and run multi-tab tasks in your logged-in Chrome browser—and manage your Ventrilo Monitor settings. Watch live, hit Stop, or revoke access anytime.</p>
+<p class="consent-note">${publisher}${destination}</p></div>
 <p id="extension-error" hidden>Could not check this browser. <a href="">Reload this page</a> to try again.</p>
 <form id="oauth-consent" method="post" class="actions">
 <input type="hidden" name="handle" value="${escape(handle)}">
@@ -574,6 +676,7 @@ export function browserUninstallPage(install: ExtensionInstall): string {
 <noscript><p>Open Monitor settings to check or remove the old browser.</p></noscript>
 <div class="actions"><a class="button" href="${escape(reinstallHref)}">Reinstall extension</a><a class="button secondary" href="/monitor/?settings=browsers">Open Monitor settings</a></div></section>`,
     `<script type="module" src="${browserUninstallPath}/page.js"></script>`,
+    'removed themed',
   );
 }
 
@@ -601,7 +704,7 @@ body.local-cli-hosted *,body.local-cli-hosted *::before,body.local-cli-hosted *:
   inset:0;
   background:
     linear-gradient(155deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.16) 50%,rgba(245,243,255,.42) 100%),
-    url(/assets/hero-bg.jpg) center/cover no-repeat;
+    url(/assets/art-page-light.jpg) center/cover no-repeat;
 }
 .lc-mockup{
   position:relative;
@@ -777,7 +880,7 @@ const localCliPageStyles =
   );
 
 const localCliPreload = [
-  '<link rel="preload" href="/assets/hero-bg.jpg" as="image">',
+  '<link rel="preload" href="/assets/art-page-light.jpg" as="image">',
   '<link rel="preload" href="/assets/local-cli-monitor-preview.jpg" as="image">',
   '<link rel="preload" href="/assets/wordmark.svg" as="image">',
   ...['Regular', 'Medium', 'SemiBold'].map(
@@ -899,12 +1002,22 @@ export const localCliPageHeaders: HeadersInit = {
   'X-Frame-Options': 'DENY',
 };
 
-interface AppStep {
+type SetupApp = 'Claude' | 'ChatGPT';
+
+const appMarks: Readonly<Record<SetupApp, string>> = {
+  Claude: '<img src="/assets/mark-claude.svg" alt="">',
+  ChatGPT: '<img src="/assets/sign-in-openai-blossom.svg" alt="">',
+};
+
+interface GuideStep {
+  readonly label: string;
   readonly title: string;
-  readonly body: string;
-  /** Trusted markup shown under the text: the step's button or copy field. */
-  readonly extra?: string;
-  /** The step's screenshot, served from `/assets/setup-<name>.jpg`; it opens full size. */
+  readonly lead: string;
+  /** Trusted markup, one numbered instruction each. */
+  readonly instructions: readonly string[];
+  /** Trusted markup for the link that opens the app; other steps show Next. */
+  readonly open?: string;
+  /** App screenshot served from `/assets/guide-<name>.jpg`. */
   readonly image: {
     readonly name: string;
     readonly alt: string;
@@ -913,37 +1026,204 @@ interface AppStep {
   };
 }
 
+function copyField(id: string, value: string, label: string): string {
+  return `<div class="copy"><code id="${id}">${escape(value)}</code><button type="button" class="icon" data-copy="${id}" aria-label="${escape(label)}"></button></div>`;
+}
+
+/** Choosing the app is step 1 for every guide, so `setupScript` can switch apps in place. */
+function guideRail(app: SetupApp, steps: readonly GuideStep[]): string {
+  const items = ['Choose your AI app', ...steps.map(({ label }) => label)]
+    .map(
+      (label, index) =>
+        `<li${index === 0 ? ' aria-current="step"' : ''}><button type="button">${escape(label)}</button></li>`,
+    )
+    .join('');
+  return `<ol role="list" data-app="${app}"${app === 'Claude' ? '' : ' hidden'}>${items}</ol>`;
+}
+
+function guideSteps(app: SetupApp, steps: readonly GuideStep[]): string {
+  return steps
+    .map(({ title, lead, instructions, open, image }, index) => {
+      const last = index === steps.length - 1;
+      const next = last
+        ? '<button type="button" class="finish">Finish setup</button>'
+        : '<button type="button" class="next">Next</button>';
+      return `<section class="step" data-app="${app}" data-step="${String(index + 1)}" hidden><div><div>${last ? '<p class="eyebrow">Final step</p>' : ''}<h1 tabindex="-1">${escape(title)}</h1><p class="lead">${escape(lead)}</p></div>
+<ol role="list">${instructions.map((item) => `<li>${item}</li>`).join('')}</ol>
+<div class="actions">${open ?? `<button type="button" class="ghost back">Back</button>${next}`}</div>${last ? '<p class="finish-status" role="status"></p>' : ''}</div>
+<img src="/assets/guide-${image.name}.jpg" alt="${escape(image.alt)}" width="${String(image.width)}" height="${String(image.height)}"></section>`;
+    })
+    .join('\n');
+}
+
+function claudeGuide(links: SetupLinks): readonly GuideStep[] {
+  const dialog = {
+    name: 'claude-continue',
+    alt: 'Claude’s Add custom connector dialog with the server URL marked.',
+    width: 603,
+    height: 350,
+  };
+  return [
+    {
+      label: 'Sign in and open Claude',
+      title: 'Open Claude and add Ventrilo',
+      lead: 'Sign in to Claude first if you haven’t already. The button fills in Ventrilo’s details for you.',
+      instructions: [
+        'Sign in to Claude at claude.ai, if you haven’t already.',
+        'Click “Add to Claude” below. Claude opens in a new tab.',
+      ],
+      open: `<a class="button" href="${escape(links.claude)}" target="_blank" rel="noopener">Add to Claude <span aria-hidden="true">↗</span></a>`,
+      image: dialog,
+    },
+    {
+      label: 'Check the URL',
+      title: 'Check the URL, then click “Continue”',
+      lead: 'Claude’s dialog already has the Ventrilo address.',
+      instructions: [
+        `<span><strong>Server URL:</strong> check that it matches the one below.</span>${copyField('claude-mcp-url', links.mcp, 'Copy server URL')}`,
+        'Click “Continue”.',
+      ],
+      image: dialog,
+    },
+    {
+      label: 'Add the connector',
+      title: 'Check the details, then click “Add”',
+      lead: 'Claude shows one more screen before it adds Ventrilo.',
+      instructions: ['Keep the details Claude filled in.', 'Click “Add”.'],
+      image: {
+        name: 'claude-add',
+        alt: 'The second screen of Claude’s Add custom connector dialog with the Add button marked.',
+        width: 616,
+        height: 384,
+      },
+    },
+    {
+      label: 'Connect and approve',
+      title: 'Click “Connect”, then approve in Ventrilo',
+      lead: 'Claude now lists Ventrilo, but it isn’t connected yet.',
+      instructions: [
+        'Click “Connect” on Claude’s Ventrilo page.',
+        'In the Ventrilo tab that opens, click “Connect”.',
+        'Come back to this tab and click “Finish setup”.',
+      ],
+      image: {
+        name: 'claude-connect',
+        alt: 'Ventrilo’s page in Claude, showing Not connected and the Connect button marked.',
+        width: 616,
+        height: 289,
+      },
+    },
+  ];
+}
+
+function chatgptGuide(links: SetupLinks): readonly GuideStep[] {
+  return [
+    {
+      label: 'Sign in and open Plugins',
+      title: 'Open ChatGPT and go to Plugins',
+      lead: 'Sign in to ChatGPT first if you haven’t already, then open the Plugins page.',
+      instructions: [
+        'Sign in to ChatGPT at chatgpt.com, if you haven’t already.',
+        'Click “Open ChatGPT Plugins” below. Plugins opens in a new tab, and we copy the server URL for you.',
+      ],
+      // ChatGPT can't be pre-filled, so opening it also copies the server URL.
+      open: `<a class="button" href="${escape(links.chatgpt)}" target="_blank" rel="noopener" data-copy-on-open="mcp-url">Open ChatGPT Plugins <span aria-hidden="true">↗</span></a>`,
+      image: {
+        name: 'chatgpt-open',
+        alt: 'ChatGPT’s Plugins page with Plugins marked in the sidebar.',
+        width: 520,
+        height: 336,
+      },
+    },
+    {
+      label: 'Add a custom MCP server',
+      title: 'Choose “Add custom MCP server”',
+      lead: 'Ventrilo isn’t in ChatGPT’s plugin list, so you add it yourself.',
+      instructions: [
+        'Click “Add” in the top right of the Plugins page.',
+        'Click “Add custom MCP server” in the menu.',
+        'When the form opens, come back here and click “Next”.',
+      ],
+      image: {
+        name: 'chatgpt-add',
+        alt: 'ChatGPT’s Add menu open, with Add custom MCP server marked.',
+        width: 517,
+        height: 336,
+      },
+    },
+    {
+      label: 'Fill in the form and create',
+      title: 'Fill in the form, then click “Create as a plugin”',
+      lead: 'Do these in order in ChatGPT’s form.',
+      instructions: [
+        '<span><strong>Name:</strong> type “Ventrilo”.</span>',
+        `<span><strong>Server URL:</strong> copy the URL below and paste it in.</span>${copyField('mcp-url', links.mcp, 'Copy server URL')}`,
+        '<span><strong>Authentication:</strong> select “OAuth”.</span>',
+        'Tick “I understand and want to continue”.',
+        'Click “Create as a plugin”.',
+      ],
+      image: {
+        name: 'chatgpt-form',
+        alt: 'ChatGPT’s Add custom MCP server form with the name, server URL, OAuth, the acknowledgment checkbox and Create as a plugin marked.',
+        width: 478,
+        height: 724,
+      },
+    },
+    {
+      label: 'Connect and approve',
+      title: 'Click “Continue to Ventrilo”, then approve',
+      lead: 'ChatGPT shows Ventrilo with a plain grey icon. That’s the right one.',
+      instructions: [
+        'Click “Continue to Ventrilo” on the Ventrilo plugin page.',
+        'In the Ventrilo tab that opens, click “Connect”.',
+        'Come back to this tab and click “Finish setup”.',
+      ],
+      image: {
+        name: 'chatgpt-continue',
+        alt: 'ChatGPT’s Ventrilo dialog with the Continue to Ventrilo button marked.',
+        width: 344,
+        height: 248,
+      },
+    },
+  ];
+}
+
 /**
- * One app's setup as a walkthrough: every step listed, the current one open
- * beside its screenshot. The first step is current until `setupScript` moves on;
- * on the last step Next gives way to the link that leaves for the Monitor.
+ * Replaces the steps once a new app has used its access. `redirectHost` is the
+ * verified host that received the grant; null covers every other app.
  */
-function walkthrough(app: string, steps: readonly AppStep[]): string {
-  const total = String(steps.length);
-  const list = steps
-    .map(
-      ({ title, body, extra = '' }, index) =>
-        `<li${index === 0 ? ' aria-current="step"' : ''}><button type="button" class="walk-title">${escape(title)}</button><div class="walk-body"${index === 0 ? '' : ' hidden'}><p>${escape(body)}</p>${extra}</div></li>`,
+function connectedPanel(
+  app: SetupApp | null,
+  redirectHost: string | null,
+): string {
+  const slug = app?.toLowerCase() ?? 'other';
+  const id = `connected-${slug}`;
+  const name = app ?? 'Your AI app';
+  const startUrl = app === null ? undefined : appStartUrls[app];
+  const prompts = starterPrompts
+    .map((prompt, index) =>
+      copyField(
+        `${id}-${String(index)}`,
+        prompt,
+        `Copy prompt ${String(index + 1)}`,
+      ),
     )
     .join('');
-  const shots = steps
-    .map(
-      ({ image }, index) =>
-        `<a class="walk-shot" href="/assets/setup-${image.name}.jpg" target="_blank" rel="noopener"${index === 0 ? '' : ' hidden'}><img src="/assets/setup-${image.name}.jpg" alt="${escape(image.alt)}" width="${String(image.width)}" height="${String(image.height)}" decoding="async"></a>`,
-    )
-    .join('');
-  const progress = steps
-    .map((_, index) => `<span${index === 0 ? ' data-on' : ''}></span>`)
-    .join('');
-  return `<div class="walk" data-app="${app}"><ol class="walk-steps" role="list">${list}</ol>
-<div class="walk-view">${shots}<div class="walk-nav"><span class="walk-progress" aria-hidden="true">${progress}</span><span class="walk-count" role="status">Step 1 of ${total}</span><button type="button" class="secondary walk-back" disabled>Back</button><button type="button" class="walk-next">Next</button><a class="button walk-done" href="/monitor/" hidden>I’m done</a></div></div></div>`;
+  return `<section class="connected" data-connected="${redirectHost ?? ''}"${app === null ? '' : ` data-app="${app}"`} aria-labelledby="${id}" hidden>
+${app === null ? '' : `<div class="connected-art" aria-hidden="true"><span>${appMarks[app]}</span><i></i><img src="/assets/mark-ventrilo.svg" alt="" width="56" height="56"></div>`}
+<div><h1 id="${id}" tabindex="-1">Ventrilo is connected${app === null ? '' : ` to ${app}`}</h1>
+<p>${name} can now see and use pages in this browser when you ask it to. You can close this tab.</p></div>
+<div><h2>Try one in ${app ?? 'your AI app'}:</h2>${prompts}</div>
+<div class="actions"><a class="button${startUrl === undefined ? '' : ' secondary'}" href="/monitor/">Open Monitor</a>${startUrl === undefined ? '' : `<a class="button" href="${startUrl}" target="_blank" rel="noopener">Start in ${name} <span aria-hidden="true">↗</span></a>`}</div>
+<p class="note">Signing out of this page doesn’t disconnect ${app ?? 'your AI app'}. It stays connected to this browser.</p></section>`;
 }
 
 function localAppsSection(mcpUrl: string, hidden: boolean): string {
   return `<section id="setup-apps" aria-labelledby="setup-apps-title"${hidden ? ' hidden' : ''}><div class="apps-head"><h1 id="setup-apps-title" tabindex="-1">Connect a local AI app</h1><a href="/monitor/">Open Monitor</a></div>
 <p>Add this URL to an MCP client on this computer, then approve the app in this Chrome profile.</p>
-<div class="copy"><code id="mcp-url">${escape(mcpUrl)}</code><button class="secondary" type="button" data-copy="mcp-url">Copy</button></div>
-<p>For a client that uses stdio, paste the JSON from <code>setup</code> instead. Web apps like claude.ai and chatgpt.com cannot reach this server.</p></section>`;
+${copyField('mcp-url', mcpUrl, 'Copy server URL')}
+<p>For a client that uses stdio, paste the JSON from <code>setup</code> instead. Web apps like claude.ai and chatgpt.com cannot reach this server.</p>
+<div class="actions"><a class="button" href="/monitor/">Open Monitor</a></div></section>`;
 }
 
 export function setupPage(
@@ -964,125 +1244,32 @@ ${localAppsSection(links.mcp, browser !== undefined)}</div>
       'auth',
     );
   }
+  const claude = claudeGuide(links);
+  const chatgpt = chatgptGuide(links);
+  const switchTo = (app: SetupApp) =>
+    `<button type="button" data-app="${app}" aria-pressed="${String(app === 'Claude')}">${appMarks[app]}${app}</button>`;
+  const choice = (app: SetupApp, duration: string, text: string) =>
+    `<label><input type="radio" name="setup-app" value="${app}"${app === 'Claude' ? ' checked' : ''}>${appMarks[app]}${app}<span>${duration}</span><span>${text}</span></label>`;
   return page(
     'Set up Ventrilo',
-    `<div class="card"><span class="brand" role="img" aria-label="Ventrilo"></span>
-${browser === undefined ? '' : extensionStep(browser.install)}
-<section id="setup-apps" aria-labelledby="setup-apps-title"${browser === undefined ? '' : ' hidden'}><div class="apps-head"><h1 id="setup-apps-title" tabindex="-1">Add Ventrilo to your AI app</h1><a href="/monitor/">I’m done</a></div>
-<p>Already added Ventrilo? Open your AI app and start a chat.</p>
-<div class="apps" role="radiogroup" aria-label="AI app"><label><input type="radio" name="setup-app" value="claude" checked>Claude</label><label><input type="radio" name="setup-app" value="chatgpt">ChatGPT</label></div>
-${walkthrough('claude', [
-  {
-    title: 'Open Claude’s connector settings',
-    body: 'Claude opens an Add custom connector dialog with Ventrilo’s name and server URL filled in.',
-    extra: `<div class="actions"><a class="button" id="claude-button" href="${escape(links.claude)}" target="_blank" rel="noopener">Add to Claude</a></div>`,
-    image: {
-      name: 'claude-continue',
-      alt: 'Claude’s Add custom connector dialog with the name Ventrilo and the server URL filled in.',
-      width: 1040,
-      height: 936,
-    },
-  },
-  {
-    title: 'Select Continue',
-    body: 'Check that the name is Ventrilo and the URL is the one below, then select Continue.',
-    extra: `<div class="copy"><code>${escape(links.mcp)}</code></div>`,
-    image: {
-      name: 'claude-continue',
-      alt: 'Claude’s Add custom connector dialog with the name Ventrilo, the server URL and the Continue button marked.',
-      width: 1040,
-      height: 936,
-    },
-  },
-  {
-    title: 'Select Add',
-    body: 'On the next screen, select Add.',
-    image: {
-      name: 'claude-add',
-      alt: 'The second screen of Claude’s Add custom connector dialog with the Add button marked.',
-      width: 1040,
-      height: 470,
-    },
-  },
-  {
-    title: 'Select Connect',
-    body: 'Claude shows Ventrilo as a custom connector that is not connected yet. Select Connect.',
-    image: {
-      name: 'claude-connect',
-      alt: 'Ventrilo’s connector page in Claude, showing Not connected and the Connect button marked.',
-      width: 1100,
-      height: 493,
-    },
-  },
-  {
-    title: 'Approve access',
-    body: 'On the Ventrilo page that opens, select Connect.',
-    image: {
-      name: 'claude-approve',
-      alt: 'Ventrilo’s Connect Claude? page with the Connect button marked.',
-      width: 1100,
-      height: 871,
-    },
-  },
-])}
-${walkthrough('chatgpt', [
-  {
-    title: 'Open ChatGPT’s Plugins page',
-    body: 'We copy the server URL for you when you open it.',
-    extra: `<div class="actions"><a class="button" id="chatgpt-button" href="${escape(links.chatgpt)}" target="_blank" rel="noopener" data-copy-on-open="mcp-url">Add to ChatGPT</a></div>`,
-    image: {
-      name: 'chatgpt-add-menu',
-      alt: 'ChatGPT’s Plugins page with its Add menu open.',
-      width: 510,
-      height: 425,
-    },
-  },
-  {
-    title: 'Add a custom MCP server',
-    body: 'Select Add, then Add custom MCP server.',
-    image: {
-      name: 'chatgpt-add-menu',
-      alt: 'ChatGPT’s Add menu open, with Add and then Add custom MCP server marked 1 and 2.',
-      width: 510,
-      height: 425,
-    },
-  },
-  {
-    title: 'Fill in the form',
-    body: 'Name it Ventrilo, paste the server URL below, choose OAuth, tick “I understand and want to continue”, then select Create as a plugin.',
-    extra: `<div class="copy"><code id="mcp-url">${escape(links.mcp)}</code><button class="secondary" type="button" data-copy="mcp-url">Copy</button></div>`,
-    image: {
-      name: 'chatgpt-form',
-      alt: 'ChatGPT’s Add custom MCP server form with the name, server URL, OAuth, the acknowledgment checkbox and Create as a plugin marked 1 to 5.',
-      width: 1100,
-      height: 1379,
-    },
-  },
-  {
-    title: 'Continue to Ventrilo',
-    body: 'Select Continue to Ventrilo.',
-    image: {
-      name: 'chatgpt-continue',
-      alt: 'ChatGPT’s Ventrilo dialog with the Continue to Ventrilo button marked.',
-      width: 706,
-      height: 522,
-    },
-  },
-  {
-    title: 'Approve access',
-    body: 'On the Ventrilo page that opens, select Connect.',
-    image: {
-      name: 'chatgpt-approve',
-      alt: 'Ventrilo’s Connect ChatGPT? page with the Connect button marked.',
-      width: 1100,
-      height: 788,
-    },
-  },
-])}</section></div>
-<footer>${email === null ? '' : `<p>Signed in as ${escape(email)}.</p>`}${signOutForm(browser === undefined ? appSetupGuidesPath : undefined)}</footer>`,
+    `<header class="bar"><span class="brand" role="img" aria-label="Ventrilo"></span>
+<div class="switch" role="group" aria-label="AI app" hidden>${switchTo('Claude')}${switchTo('ChatGPT')}</div>
+<div class="account">${email === null ? '' : `<span>Signed in as ${escape(email)}</span>`}${signOutForm(browser === undefined ? appSetupGuidesPath : undefined, true)}</div></header>
+${browser === undefined ? '' : extensionStep(browser.install, true)}
+<section id="setup-apps" aria-labelledby="setup-apps-title"${browser === undefined ? '' : ' hidden'}>
+<div class="rail"><h2 id="setup-apps-title">Connect <span class="app-name">Claude</span></h2>${guideRail('Claude', claude)}${guideRail('ChatGPT', chatgpt)}
+<div class="progress"><span role="status">Step 1 of ${String(claude.length + 1)}</span><i></i></div></div>
+<div class="stage"><section class="step choose" data-step="0"><div><div><h1 tabindex="-1">Which AI app do you want to connect to your browser?</h1><p class="lead">Pick one to start. You can connect others later.</p></div>
+<div class="choices" role="radiogroup" aria-label="AI app">${choice('Claude', '~1 min', 'Adds Ventrilo as a custom connector in claude.ai (works on web, Desktop & Claude Code).')}${choice('ChatGPT', '~2 min', 'Adds Ventrilo as a custom MCP plugin in chatgpt.com (works on web, Desktop & Codex).')}</div>
+<div class="actions"><button type="button" class="next"><span>Continue with <span class="app-name">Claude</span></span></button><a class="button ghost" href="/monitor/">Already connected? Open Monitor</a></div></div></section>
+${guideSteps('Claude', claude)}
+${guideSteps('ChatGPT', chatgpt)}
+${connectedPanel('Claude', 'claude.ai')}
+${connectedPanel('ChatGPT', 'chatgpt.com')}
+${connectedPanel(null, null)}</div></section>`,
     (browser === undefined ? '' : browser.meta + browserSetupScriptTag) +
       '<script type="module" src="/setup/page.js"></script>',
-    'auth',
+    'setup',
   );
 }
 

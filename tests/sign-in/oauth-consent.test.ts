@@ -105,9 +105,7 @@ async function fixture(
   }[] = [];
   let failSetupUsage = false;
   let failSessionAuth = false;
-  let failConnectedAppCheck = false;
   let deleteAtExchangeRecord = false;
-  let staleEmptyGrantList = false;
   let connectedAppCheckCalls = 0;
   let exchangeRecordCalls = 0;
   let grantListCalls = 0;
@@ -141,11 +139,7 @@ async function fixture(
       return Promise.resolve();
     },
     list({ prefix }: { prefix: string }) {
-      if (prefix.startsWith('grant:')) {
-        grantListCalls += 1;
-        if (staleEmptyGrantList)
-          return Promise.resolve({ keys: [], list_complete: true });
-      }
+      if (prefix.startsWith('grant:')) grantListCalls += 1;
       const keys = [...values.keys()]
         .filter((key) => key.startsWith(prefix))
         .map((name) => ({
@@ -229,6 +223,12 @@ async function fixture(
           lastUsedAt: usedGrants.get(id) ?? null,
         })),
       ),
+    readExchangedAppGrants: (_env, account, ids) => {
+      const exchanged = exchangedGrants.get(account);
+      return Promise.resolve(
+        new Set(ids.filter((id) => exchanged?.has(id) === true)),
+      );
+    },
     recordAppGrantExchange: (_env, account, id, onboarding, onConnected) => {
       exchangeRecordCalls += 1;
       if (deleteAtExchangeRecord) {
@@ -242,13 +242,9 @@ async function fixture(
       exchanged.add(id);
       exchangedGrants.set(account, exchanged);
       const recent = recentExchanges.get(account) ?? new Set<string>();
-      const hasPrior = [...recent].some(
-        (grantId) =>
-          grantId !== id && revokedGrants.get(account)?.has(grantId) !== true,
-      );
       recent.add(id);
       recentExchanges.set(account, recent);
-      if (onboarding !== undefined && !hasPrior) {
+      if (onboarding !== undefined) {
         onboardingReceipts.add(
           `${account}:${onboarding.session}:${onboarding.attempt}`,
         );
@@ -257,8 +253,6 @@ async function fixture(
     },
     hasConnectedAppGrant: (_env, account, check) => {
       connectedAppCheckCalls += 1;
-      if (failConnectedAppCheck)
-        return Promise.reject(new Error('Connected app check unavailable'));
       const revoked = revokedGrants.get(account);
       if (check.includeRecent) {
         const recent = recentExchanges.get(account);
@@ -608,17 +602,8 @@ async function fixture(
     setFailSessionAuth(value: boolean) {
       failSessionAuth = value;
     },
-    setFailConnectedAppCheck(value: boolean) {
-      failConnectedAppCheck = value;
-    },
     setDeleteAtExchangeRecord(value: boolean) {
       deleteAtExchangeRecord = value;
-    },
-    setStaleEmptyGrantList(value: boolean) {
-      staleEmptyGrantList = value;
-    },
-    clearRecentExchanges() {
-      recentExchanges.clear();
     },
     connectedAppCheckCalls: () => connectedAppCheckCalls,
     exchangeRecordCalls: () => exchangeRecordCalls,
@@ -842,7 +827,7 @@ void it('confirms onboarding for the approval session only after its app exchang
   );
 });
 
-void it('redirects returning users directly to the app callback without the Monitor handoff', async (context) => {
+void it('opens the Monitor handoff on approval even when apps are already connected and exposes exchanged state on /monitor/connected-apps', async () => {
   const app = await fixture();
   const session = await app.session(displayedAccount);
   const secondClient = await app.registerClient('Second OAuth Client');
@@ -870,27 +855,28 @@ void it('redirects returning users directly to the app callback without the Moni
   assert.equal(app.grantListCalls(), 0);
   assert.equal(app.connectedAppCheckCalls(), 0);
 
-  // Initial onboarding (0 prior connected apps): POST with finish=monitor returns appApprovalPage.
-  const staleInitialForm = await app.form(session, secondClient);
+  // Initial approval with finish=monitor returns appApprovalPage and stays unexchanged until token exchange.
   const abandonedApproval = await approveWithMonitor(initialForm, session);
   assert.equal(abandonedApproval.status, 200);
   assert.match(await abandonedApproval.text(), /Continue to your AI app/u);
+  const beforeExchange = connectedAppsSchema.parse(
+    await (
+      await app.fetch(connectedAppsPath, { headers: { Cookie: session } })
+    ).json(),
+  );
+  assert.equal(
+    beforeExchange.apps.some((entry) => entry.exchanged === true),
+    false,
+  );
 
-  // An unexchanged approval (callback/code exchange failed or aborted) does not suppress onboarding on retry.
-  const retryApproval = await approveWithMonitor(
+  // Approving a first and second app both return appApprovalPage and confirm Monitor handoff on code exchange.
+  const firstApproval = await approveWithMonitor(
     await app.form(session),
     session,
   );
-  assert.equal(retryApproval.status, 200);
-  const initialHtml = await retryApproval.text();
+  assert.equal(firstApproval.status, 200);
+  const initialHtml = await firstApproval.text();
   assert.match(initialHtml, /Continue to your AI app/u);
-  const secondDcrUnexchanged = await approveWithMonitor(
-    await app.form(session, secondClient),
-    session,
-  );
-  assert.equal(secondDcrUnexchanged.status, 200);
-  const secondHtml = await secondDcrUnexchanged.text();
-  assert.match(secondHtml, /Continue to your AI app/u);
 
   const parseOnboarding = (html: string) => {
     const attempt = /data-attempt="([^"]+)"/u.exec(html)?.[1];
@@ -907,9 +893,7 @@ void it('redirects returning users directly to the app callback without the Moni
     };
   };
 
-  // Overlapping approvals confirm Monitor handoff only for the first completed exchange.
   const firstOnboarding = parseOnboarding(initialHtml);
-  const secondOnboarding = parseOnboarding(secondHtml);
   const initialTokens = await app.exchangeCode(firstOnboarding.code);
   assert.equal(
     (
@@ -919,14 +903,18 @@ void it('redirects returning users directly to the app callback without the Moni
     ).status,
     204,
   );
-  await app.exchangeCode(secondOnboarding.code, secondClient);
+
+  // /monitor/connected-apps marks the exchanged grant even before its first MCP call (lastUsedAt === null).
+  const afterFirstExchange = connectedAppsSchema.parse(
+    await (
+      await app.fetch(connectedAppsPath, { headers: { Cookie: session } })
+    ).json(),
+  );
   assert.equal(
-    (
-      await app.fetch(secondOnboarding.statusPath, {
-        headers: { Cookie: session },
-      })
-    ).status,
-    404,
+    afterFirstExchange.apps.some(
+      (entry) => entry.exchanged === true && entry.lastUsedAt === null,
+    ),
+    true,
   );
 
   // Refreshing a token does not call recordAppGrantExchange again.
@@ -937,45 +925,24 @@ void it('redirects returning users directly to the app callback without the Moni
   );
   assert.equal(app.exchangeRecordCalls(), recordsBeforeRefresh);
 
-  // Stale KV right after a completed exchange still redirects directly via the DO recent-exchange record.
-  const listsBeforeReturningGet = app.grantListCalls();
-  const checksBeforeReturningGet = app.connectedAppCheckCalls();
-  const returningForm = await app.form(session, secondClient);
-  assert.equal(app.grantListCalls(), listsBeforeReturningGet);
-  assert.equal(app.connectedAppCheckCalls(), checksBeforeReturningGet);
-  app.setStaleEmptyGrantList(true);
-  const staleKvApproval = await approveWithMonitor(returningForm, session);
-  assert.equal(staleKvApproval.status, 302);
-  const staleKvLocation = staleKvApproval.headers.get('Location');
-  assert.ok(staleKvLocation);
-  const staleKvUrl = new URL(staleKvLocation);
-  assert.equal(`${staleKvUrl.origin}${staleKvUrl.pathname}`, redirectUri);
-  assert.ok(staleKvUrl.searchParams.get('code'));
-  app.setStaleEmptyGrantList(false);
-
-  // After the recent-exchange window expires, a returning user still redirects directly via KV + DO exchanged state.
-  app.clearRecentExchanges();
+  // Approving another app while an active app already exists STILL returns appApprovalPage and confirms Monitor handoff.
   const returningApproval = await approveWithMonitor(
     await app.form(session, secondClient),
     session,
   );
-  assert.equal(returningApproval.status, 302);
-  const returningLocation = returningApproval.headers.get('Location');
-  assert.ok(returningLocation);
-  const returningUrl = new URL(returningLocation);
-  assert.equal(`${returningUrl.origin}${returningUrl.pathname}`, redirectUri);
-  assert.ok(returningUrl.searchParams.get('code'));
+  assert.equal(returningApproval.status, 200);
+  const returningOnboarding = parseOnboarding(await returningApproval.text());
+  await app.exchangeCode(returningOnboarding.code, secondClient);
+  assert.equal(
+    (
+      await app.fetch(returningOnboarding.statusPath, {
+        headers: { Cookie: session },
+      })
+    ).status,
+    204,
+  );
 
-  // A consent page opened before initial approval also redirects directly once an active grant exists.
-  const staleApproval = await approveWithMonitor(staleInitialForm, session);
-  assert.equal(staleApproval.status, 302);
-  const staleLocation = staleApproval.headers.get('Location');
-  assert.ok(staleLocation);
-  const staleUrl = new URL(staleLocation);
-  assert.equal(`${staleUrl.origin}${staleUrl.pathname}`, redirectUri);
-  assert.ok(staleUrl.searchParams.get('code'));
-
-  // Another account with 0 active apps still receives initial onboarding.
+  // Account deletion racing at recordAppGrantExchange rejects the token response and revokes the grant.
   const otherSession = await app.session(otherAccount);
   const otherApproval = await approveWithMonitor(
     await app.form(otherSession),
@@ -983,8 +950,6 @@ void it('redirects returning users directly to the app callback without the Moni
   );
   assert.equal(otherApproval.status, 200);
   const otherOnboarding = parseOnboarding(await otherApproval.text());
-
-  // Account deletion racing at recordAppGrantExchange rejects the token response and revokes the grant.
   app.setDeleteAtExchangeRecord(true);
   const deletedExchange = await app.exchangeCodeResponse(otherOnboarding.code);
   assert.equal(deletedExchange.status, 400);
@@ -994,50 +959,6 @@ void it('redirects returning users directly to the app callback without the Moni
   );
   await app.assertNoGrant(otherAccount);
   app.setDeleteAtExchangeRecord(false);
-
-  // If checking existing grants fails, authorization still succeeds via direct 302.
-  const warnings: unknown[] = [];
-  context.mock.method(console, 'warn', (error: unknown) => {
-    warnings.push(error);
-  });
-  app.setFailConnectedAppCheck(true);
-  const failSafeApproval = await approveWithMonitor(
-    await app.form(session, secondClient),
-    session,
-  );
-  assert.equal(failSafeApproval.status, 302);
-  assert.ok(failSafeApproval.headers.get('Location'));
-  assert.equal(warnings.length, 1);
-  assert.match(
-    String(warnings[0]),
-    /Could not check existing connected AI apps/u,
-  );
-  app.setFailConnectedAppCheck(false);
-
-  // Revoking all active apps (even with stale KV rows retained and a pre-revocation consent page) restores initial onboarding.
-  const preRevokeForm = await app.form(session);
-  const listed = connectedAppsSchema.parse(
-    await (
-      await app.fetch(connectedAppsPath, { headers: { Cookie: session } })
-    ).json(),
-  );
-  app.retainStaleOAuthRows(true);
-  for (const connected of listed.apps) {
-    assert.equal(
-      (
-        await app.fetch(revokeConnectedAppPath, {
-          method: 'POST',
-          headers: { Cookie: session, Origin: origin.origin },
-          body: JSON.stringify({ id: connected.id }),
-        })
-      ).status,
-      200,
-    );
-  }
-  app.retainStaleOAuthRows(false);
-  const reonboardApproval = await approveWithMonitor(preRevokeForm, session);
-  assert.equal(reonboardApproval.status, 200);
-  assert.match(await reonboardApproval.text(), /Continue to your AI app/u);
 });
 
 void it('passes Do Not Track and Global Privacy Control during authorization of an MCP notification that produces no tool event', async () => {
@@ -1550,6 +1471,21 @@ void it('opens the guides without enrolling the current browser and keeps them o
   );
 });
 
+void it('renders the 2-card Claude and ChatGPT guides on /setup', async () => {
+  const app = await fixture(() => Promise.resolve());
+  const cookie = await app.session(displayedAccount);
+  const setupHtml = await (
+    await app.fetch('/setup?view=apps', { headers: { Cookie: cookie } })
+  ).text();
+  for (const label of ['Claude', 'ChatGPT']) {
+    assert.ok(
+      setupHtml.includes(`name="setup-app" value="${label}"`),
+      `expected ${label} choice on /setup`,
+    );
+  }
+  assert.ok(setupHtml.includes('Step 1 of 5'));
+});
+
 void it('shares versioned account acceptance between setup and the original client authorization', async () => {
   const f = await fixture();
   const legacy = await f.session(displayedAccount, displayedEmail, false);
@@ -1568,7 +1504,7 @@ void it('shares versioned account acceptance between setup and the original clie
   assert.ok(signedOut.includes('class="google"'));
   assert.ok(
     signedOut.includes(
-      'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+      'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
     ),
   );
   assert.ok(
@@ -1885,7 +1821,7 @@ void it('reuses only the exact recent session with current Terms after extension
     assert.ok(html.includes('class="google"'));
     assert.ok(
       html.includes(
-        'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+        'aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
       ),
     );
     assert.ok(
@@ -2104,16 +2040,15 @@ void it('names both Google and ChatGPT in the sign-in-wrap notice when ChatGPT s
   ]) {
     const html = await (await f.fetch(path)).text();
     assert.doesNotMatch(html, /type="checkbox"/u);
-    assert.ok(html.includes('class="actions provider-actions"'));
     assert.ok(html.includes(`data-terms-version="${termsVersion}"`));
     assert.ok(
       html.includes(
-        'id="sign-in" class="google" type="submit" disabled aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="18" height="18">Continue with Google</button>',
+        'id="sign-in" class="google" type="submit" disabled aria-describedby="terms-notice"><img src="/assets/mark-google.svg" alt="" width="16" height="16">Continue with Google</button>',
       ),
     );
     assert.ok(
       html.includes(
-        'type="submit" value="oidc.openai" data-oai-siwc-button disabled aria-describedby="terms-notice"><img src="/assets/sign-in-openai-blossom.svg" alt="" width="18" height="18">Continue with ChatGPT</button>',
+        'type="submit" value="oidc.openai" data-oai-siwc-button disabled aria-describedby="terms-notice"><img src="/assets/sign-in-openai-blossom.svg" alt="" width="16" height="16">Continue with ChatGPT</button>',
       ),
     );
     assert.ok(
@@ -2140,8 +2075,19 @@ void it('serves constant public sign-in assets without checking the account fenc
   server.markDeleted(displayedAccount);
   const checks = server.deletionChecks();
   for (const path of [
-    '/assets/hero-bg.jpg',
     '/assets/local-cli-monitor-preview.jpg',
+    '/assets/art-activity-dark.jpg',
+    '/assets/art-activity-light.jpg',
+    '/assets/art-page-dark.jpg',
+    '/assets/art-page-light.jpg',
+    '/assets/art-panel-dark.jpg',
+    '/assets/art-panel-light.jpg',
+    '/assets/art-task-dark.jpg',
+    '/assets/art-task-light.jpg',
+    '/assets/icon-copy.svg',
+    '/assets/icon-sign-out.svg',
+    '/assets/mark-claude.svg',
+    '/assets/mark-ventrilo.svg',
     '/assets/Inter-Regular.woff2',
     '/assets/Inter-Medium.woff2',
     '/assets/Inter-SemiBold.woff2',
@@ -2149,14 +2095,13 @@ void it('serves constant public sign-in assets without checking the account fenc
     '/assets/mark-google.svg',
     '/assets/sign-in-openai-blossom.svg',
     '/assets/Inter-LICENSE.txt',
-    '/assets/setup-claude-continue.jpg',
-    '/assets/setup-claude-add.jpg',
-    '/assets/setup-claude-connect.jpg',
-    '/assets/setup-claude-approve.jpg',
-    '/assets/setup-chatgpt-add-menu.jpg',
-    '/assets/setup-chatgpt-form.jpg',
-    '/assets/setup-chatgpt-continue.jpg',
-    '/assets/setup-chatgpt-approve.jpg',
+    '/assets/guide-claude-continue.jpg',
+    '/assets/guide-claude-add.jpg',
+    '/assets/guide-claude-connect.jpg',
+    '/assets/guide-chatgpt-open.jpg',
+    '/assets/guide-chatgpt-add.jpg',
+    '/assets/guide-chatgpt-form.jpg',
+    '/assets/guide-chatgpt-continue.jpg',
   ]) {
     const response = await server.fetch(path, { headers: { Cookie: session } });
     assert.equal(response.status, 200);

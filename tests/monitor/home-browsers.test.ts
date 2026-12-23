@@ -25,7 +25,7 @@ import {
 
 async function loadMonitorUi() {
   return withMonitorTsxHooks(async () => {
-    const { connectionLabel } =
+    const { appHost, appName, appSourceLabel, connectionLabel } =
       await import('../../extension/agents/connected-app-settings.tsx');
     const { ConnectionControl, Monitor } =
       await import('../../extension/agents/monitor.tsx');
@@ -41,6 +41,9 @@ async function loadMonitorUi() {
       shouldReadConnectedApps,
     } = await import('../../extension/agents/first-task.tsx');
     return {
+      appHost,
+      appName,
+      appSourceLabel,
       connectionLabel,
       ConnectionControl,
       Monitor,
@@ -58,6 +61,9 @@ async function loadMonitorUi() {
 }
 
 const {
+  appHost,
+  appName,
+  appSourceLabel,
   connectionLabel,
   ConnectionControl,
   Monitor,
@@ -620,33 +626,86 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
     assert.equal(html, '');
   });
 
-  void it('distinguishes unverified loopback grants without changing web app identity', () => {
+  void it('labels Codex, Claude Code, unknown local apps, and web apps truthfully without unverified or hash clutter in normal display', () => {
     const codex = {
       ...connectedApp('127.0.0.1'),
+      publisherHost: 'chatgpt.com',
       name: 'Codex',
       id: 'client_123456',
     };
-    assert.equal(connectionLabel(codex), 'Codex (unverified) · #123456');
+    assert.equal(appHost(codex), 'Codex');
+    assert.equal(appName(codex), 'Codex');
+    assert.equal(connectionLabel(codex), 'Codex');
+    assert.equal(appSourceLabel(codex), 'ChatGPT · Local app');
+    assert.equal(
+      connectionLabel(codex, appHost(codex), true),
+      'Codex (ID 123456)',
+    );
     assert.notEqual(
-      connectionLabel(codex),
-      connectionLabel({ ...codex, id: 'client_654321' }),
+      connectionLabel(codex, appHost(codex), true),
+      connectionLabel({ ...codex, id: 'client_654321' }, appHost(codex), true),
     );
-    assert.match(
-      connectionLabel({
-        ...codex,
-        redirectHost: 'localhost',
-        name: 'Ventrilo Local MCP (stdio)',
-      }),
-      /stdio.*unverified/u,
-    );
+
+    const claudeCode = {
+      ...connectedApp('localhost'),
+      publisherHost: null,
+      name: 'Claude Code',
+      id: 'client_abcdef',
+    };
+    assert.equal(appHost(claudeCode), 'Claude Code');
+    assert.equal(appName(claudeCode), 'Claude Code');
+    assert.equal(connectionLabel(claudeCode), 'Claude Code');
+    assert.equal(appSourceLabel(claudeCode), 'Local app · Self-registered');
     assert.equal(
-      connectionLabel({ ...codex, redirectHost: 'custom.example' }),
-      'custom.example',
+      appSourceLabel({ ...claudeCode, publisherHost: 'claude.ai' }),
+      'Claude · Local app',
     );
+
+    const unknownLocal = {
+      ...connectedApp('localhost'),
+      publisherHost: null,
+      name: 'Ventrilo Local MCP (stdio)',
+      id: 'client_999999',
+    };
+    assert.equal(appHost(unknownLocal), null);
+    assert.equal(appName(unknownLocal), 'Ventrilo Local MCP (stdio)');
+    assert.equal(appSourceLabel(unknownLocal), 'Local app · Self-registered');
+
+    const remoteUnverified = {
+      ...codex,
+      publisherHost: null,
+      redirectHost: 'custom.example',
+    };
+    assert.equal(appHost(remoteUnverified), null);
+    assert.equal(connectionLabel(remoteUnverified), 'custom.example');
+    assert.equal(appSourceLabel(remoteUnverified), 'custom.example');
+
+    const spoofedLoopbackCimd = {
+      ...connectedApp('127.0.0.1'),
+      publisherHost: 'evil.example',
+      name: 'Claude',
+      id: 'client_spoof1',
+    };
+    assert.equal(appHost(spoofedLoopbackCimd), null);
+    assert.equal(appName(spoofedLoopbackCimd), 'Claude');
     assert.equal(
-      connectionLabel({ ...codex, redirectHost: 'chatgpt.com' }),
-      'ChatGPT',
+      appSourceLabel(spoofedLoopbackCimd),
+      'evil.example · Local app',
     );
+
+    const mismatchedPublisher = {
+      ...connectedApp('127.0.0.1'),
+      publisherHost: 'claude.ai',
+      name: 'Codex',
+      id: 'client_spoof2',
+    };
+    assert.equal(appHost(mismatchedPublisher), 'Claude');
+    assert.equal(appSourceLabel(mismatchedPublisher), 'Claude · Local app');
+
+    const webChatgpt = { ...codex, redirectHost: 'chatgpt.com' };
+    assert.equal(appHost(webChatgpt), 'ChatGPT');
+    assert.equal(connectionLabel(webChatgpt), 'ChatGPT');
+    assert.equal(appSourceLabel(webChatgpt), 'chatgpt.com');
   });
 
   void it('deduplicates active AI app names and stays fail-safe while connected apps are loading or unavailable', () => {
@@ -709,18 +768,69 @@ void describe('buildSetupChecklist multi-device, probe, and AI app classificatio
     assert.match(html, /Starter prompts show up here/u);
   });
 
-  void it('marks the hand-off to the first task only after setup was shown', () => {
-    const render = (finishedSetup: boolean): string =>
+  void it('names the connected web app and links to it, except inside an AI app', () => {
+    const app = (redirectHost: string, lastUsedAt: number | null) => ({
+      id: redirectHost.replaceAll('.', '-'),
+      name: 'Self-declared name',
+      redirectHost,
+      publisherHost: null,
+      connectedAt: 1,
+      lastUsedAt,
+      revoked: false,
+    });
+    const render = (
+      connectedApps: Parameters<typeof FirstTask>[0]['connectedApps'],
+      embedded = false,
+    ): string =>
       renderToStaticMarkup(
         createElement(FirstTask, {
-          finishedSetup,
+          connectedApps,
+          embedded,
           onOpenAccess: () => undefined,
           onFocusLost: () => undefined,
         }),
       );
-    assert.match(render(true), /You’re all set/u);
-    assert.doesNotMatch(render(false), /You’re all set/u);
-    assert.match(render(false), /Copy a starter prompt/u);
+    const chatgpt = {
+      kind: 'loaded',
+      connected: true,
+      apps: [app('claude.ai', null), app('chatgpt.com', 1)],
+    } as const;
+    assert.match(render(chatgpt), /Ventrilo is connected to ChatGPT</u);
+    assert.match(render(chatgpt), /href="https:\/\/chatgpt\.com\/"/u);
+    assert.doesNotMatch(render(chatgpt, true), /Start in/u);
+
+    const newlyExchanged = render({
+      kind: 'loaded',
+      connected: true,
+      apps: [
+        { ...app('claude.ai', null), exchanged: false },
+        { ...app('chatgpt.com', null), exchanged: true },
+        app('claude.ai', 1),
+      ],
+    });
+    assert.match(newlyExchanged, /Ventrilo is connected to ChatGPT</u);
+
+    const localApp = render({
+      kind: 'loaded',
+      connected: true,
+      apps: [
+        {
+          ...app('127.0.0.1', null),
+          name: 'Claude',
+          exchanged: true,
+        },
+      ],
+    });
+    assert.match(localApp, /Ventrilo is connected to Claude</u);
+    assert.doesNotMatch(localApp, /Start in/u);
+
+    const unnamed = render({ ...chatgpt, apps: [app('example.com', 1)] });
+    assert.match(unnamed, /Ventrilo is connected</u);
+    assert.doesNotMatch(unnamed, /Self-declared name|Start in/u);
+
+    const unconfirmed = render({ kind: 'unavailable' });
+    assert.match(unconfirmed, /Run your first browser task/u);
+    assert.doesNotMatch(unconfirmed, /Ventrilo is connected</u);
   });
 });
 

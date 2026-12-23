@@ -9,36 +9,25 @@ import {
   type ReactElement,
   type RefObject,
 } from 'react';
-import type { ConnectedApp, MonitorBrowser } from '../../src/monitor/index.ts';
+import {
+  appStartUrls,
+  isLoopbackHost,
+  starterPrompts,
+  type AgentHost,
+  type ConnectedApp,
+  type MonitorBrowser,
+} from '../../src/monitor/index.ts';
 import { pointerArt } from '../agent-pointer.ts';
 import { BrandMark } from './agent.tsx';
 import { browserDisplayName } from './browser-names.ts';
-import { appName } from './connected-app-settings.tsx';
+import { appHost, appName } from './connected-app-settings.tsx';
 import { CheckIcon, ChevronIcon, CopyIcon, OpenIcon } from './icons.tsx';
 import type { BrowserAvailability } from './state.ts';
-
-const starters = [
-  {
-    label: 'Trending now',
-    prompt:
-      'Use Ventrilo to find what is trending right now. Check YouTube Trending, Google Trends and the front page of Reddit, and give me the 8 biggest topics today with a one-line summary and a content idea for each.',
-  },
-  {
-    label: 'Gift ideas',
-    prompt:
-      'Use Ventrilo to find 8 Christmas gifts under $50 that almost anyone would like. Browse a few gift guides and stores, and give me the price of each gift and who it suits best.',
-  },
-  {
-    label: 'Find leads',
-    prompt:
-      'Use Ventrilo to find 6 companies that could be customers for my business. Ask me what I sell and who buys it first. Then search the web, open each company’s website and give me a table with the company, what they do and why they fit.',
-  },
-] as const;
-
-type Starter = (typeof starters)[number];
+import { hostFamily } from './team.ts';
 
 /** One click's outcome; `count` makes each report a new status message. */
 interface CopyReport {
+  readonly prompt: string;
   readonly result: 'copied' | 'failed';
   readonly count: number;
 }
@@ -143,19 +132,20 @@ const steps: readonly {
 ];
 
 export function FirstTask({
-  finishedSetup,
+  connectedApps,
+  embedded,
   onOpenAccess,
   onFocusLost,
 }: {
-  /** Setup cards were on this page before, so mark the hand-off. */
-  readonly finishedSetup: boolean;
+  readonly connectedApps: ConnectedAppsState;
+  /** Inside an AI app already, so there is no app to open. */
+  readonly embedded: boolean;
   readonly onOpenAccess: () => void;
   readonly onFocusLost: () => void;
 }): ReactElement {
   const id = useId();
   const container = useRef<HTMLElement>(null);
   useRestoreFocusOnUnmount(container, onFocusLost);
-  const [starter, setStarter] = useState<Starter>(starters[0]);
   const [report, setReport] = useState<CopyReport | null>(null);
   const copies = useRef(0);
 
@@ -169,17 +159,22 @@ export function FirstTask({
     };
   }, [report]);
 
-  async function copy(): Promise<void> {
+  const { connected, host, web } = connectedApp(connectedApps);
+  const displayHost = host === 'Antigravity' ? 'Google Antigravity' : host;
+  const startUrl =
+    embedded || !web || host === null ? undefined : appStartUrls[host];
+
+  async function copy(prompt: string): Promise<void> {
     let result: CopyReport['result'] = 'copied';
     try {
-      await navigator.clipboard.writeText(starter.prompt);
+      await navigator.clipboard.writeText(prompt);
     } catch (cause) {
       // A host frame can deny clipboard access; the prompt stays selectable.
       console.warn('The starter prompt could not be copied.', cause);
       result = 'failed';
     }
     copies.current += 1;
-    setReport({ result, count: copies.current });
+    setReport({ prompt, result, count: copies.current });
   }
 
   let status = '';
@@ -193,67 +188,80 @@ export function FirstTask({
       className="first-task"
       aria-labelledby={`${id}-title`}
     >
-      <div className="first-task-intro">
-        {finishedSetup ? (
-          <p className="setup-pill">
+      {connected ? (
+        <div className="first-task-intro">
+          <div className="first-task-link" aria-hidden="true">
+            {host === null ? null : <BrandMark family={hostFamily(host)} />}
             <CheckIcon />
-            You’re all set
+            <svg className="first-task-logo" viewBox="0 0 32 32">
+              <path d={pointerArt.logoPath} />
+            </svg>
+          </div>
+          <h2 id={`${id}-title`}>
+            Ventrilo is connected
+            {displayHost === null ? '' : ` to ${displayHost}`}
+          </h2>
+          <p>
+            {displayHost ?? 'Your AI app'} can now see and use pages in your
+            browser when you ask it to. Tasks show up here, live.
           </p>
-        ) : null}
-        <h2 id={`${id}-title`}>Run your first browser task</h2>
-        <p>
-          Tasks start in your AI app, not on this page. Ask it to use Ventrilo
-          and the task shows up here.
-        </p>
-      </div>
-      <ol className="first-task-steps" role="list">
-        {steps.map((step) => (
-          <li key={step.title}>
-            <div className="first-task-art" aria-hidden="true">
-              {step.art}
-            </div>
-            <h3>{step.title}</h3>
-            <p>{step.body}</p>
-          </li>
-        ))}
-      </ol>
+        </div>
+      ) : (
+        <>
+          <div className="first-task-intro">
+            <h2 id={`${id}-title`}>Run your first browser task</h2>
+            <p>
+              Tasks start in your AI app, not on this page. Ask it to use
+              Ventrilo and the task shows up here.
+            </p>
+          </div>
+          <ol className="first-task-steps" role="list">
+            {steps.map((step) => (
+              <li key={step.title}>
+                <div className="first-task-art" aria-hidden="true">
+                  {step.art}
+                </div>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
       <div className="first-task-starter">
         <div className="first-task-starter-head">
-          <h3 id={`${id}-starter`}>Copy a starter prompt</h3>
-          <div
-            className="segmented"
-            role="radiogroup"
-            aria-labelledby={`${id}-starter`}
-          >
-            {starters.map((choice) => (
-              <label key={choice.label} className="segment">
-                <input
-                  type="radio"
-                  name={`${id}-starter`}
-                  checked={choice === starter}
-                  onChange={() => {
-                    setStarter(choice);
-                    setReport(null);
-                  }}
-                />
-                {choice.label}
-              </label>
-            ))}
+          <h3>Try one in {displayHost ?? 'your AI app'}</h3>
+          {startUrl === undefined ? null : (
+            <a
+              className="button primary"
+              href={startUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Start in {displayHost}
+              <OpenIcon />
+            </a>
+          )}
+        </div>
+        {starterPrompts.map((prompt) => (
+          <div key={prompt} className="first-task-prompt">
+            <p>{prompt}</p>
+            <button
+              type="button"
+              aria-label={`Copy prompt: ${prompt}`}
+              onClick={() => {
+                void copy(prompt);
+              }}
+            >
+              {report?.result === 'copied' && report.prompt === prompt ? (
+                <CheckIcon />
+              ) : (
+                <CopyIcon />
+              )}
+              Copy
+            </button>
           </div>
-        </div>
-        <div className="first-task-prompt">
-          <p>{starter.prompt}</p>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              void copy();
-            }}
-          >
-            {report?.result === 'copied' ? <CheckIcon /> : <CopyIcon />}
-            Copy prompt
-          </button>
-        </div>
+        ))}
         {/* Outside the button, so the outcome is announced as well as shown. */}
         <p
           className="first-task-copy-status"
@@ -263,12 +271,14 @@ export function FirstTask({
           {status}
         </p>
       </div>
-      <p className="first-task-setup">
-        Haven’t connected an AI app yet?{' '}
-        <button type="button" className="link" onClick={onOpenAccess}>
-          Open Access settings
-        </button>
-      </p>
+      {connected ? null : (
+        <p className="first-task-setup">
+          Haven’t connected an AI app yet?{' '}
+          <button type="button" className="link" onClick={onOpenAccess}>
+            Open Access settings
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -283,6 +293,26 @@ export type ConnectedAppsState =
       readonly apps: readonly ConnectedApp[];
       readonly connected?: boolean | undefined;
     };
+
+/** The newest active app, preferring one that has exchanged or used its access. */
+function connectedApp(state: ConnectedAppsState): {
+  readonly connected: boolean;
+  readonly host: AgentHost | null;
+  readonly web: boolean;
+} {
+  if (state.kind !== 'loaded')
+    return { connected: false, host: null, web: false };
+  const active = state.apps.filter((app) => !app.revoked);
+  const app =
+    active.find(
+      (item) => item.exchanged === true || item.lastUsedAt !== null,
+    ) ?? active[0];
+  return {
+    connected: state.connected ?? app !== undefined,
+    host: app === undefined ? null : appHost(app),
+    web: app !== undefined && !isLoopbackHost(app.redirectHost ?? ''),
+  };
+}
 
 export type SetupAction =
   | {

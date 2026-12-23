@@ -46,21 +46,31 @@ import {
   type AppGrantState,
   type ConnectedAppCheck,
 } from './connected-apps.ts';
-import heroBg from './assets/hero-bg.jpg';
+import artActivityDark from './assets/art-activity-dark.jpg';
+import artActivityLight from './assets/art-activity-light.jpg';
+import artPageDark from './assets/art-page-dark.jpg';
+import artPageLight from './assets/art-page-light.jpg';
+import artPanelDark from './assets/art-panel-dark.jpg';
+import artPanelLight from './assets/art-panel-light.jpg';
+import artTaskDark from './assets/art-task-dark.jpg';
+import artTaskLight from './assets/art-task-light.jpg';
+import iconCopy from './assets/icon-copy.svg';
+import iconSignOut from './assets/icon-sign-out.svg';
 import interMedium from './assets/Inter-Medium.woff2';
 import interRegular from './assets/Inter-Regular.woff2';
 import interSemiBold from './assets/Inter-SemiBold.woff2';
 import localCliMonitorPreview from './assets/local-cli-monitor-preview.jpg';
-import setupChatgptAddMenu from './assets/setup-chatgpt-add-menu.jpg';
-import setupChatgptApprove from './assets/setup-chatgpt-approve.jpg';
-import setupChatgptContinue from './assets/setup-chatgpt-continue.jpg';
-import setupChatgptForm from './assets/setup-chatgpt-form.jpg';
-import setupClaudeAdd from './assets/setup-claude-add.jpg';
-import setupClaudeApprove from './assets/setup-claude-approve.jpg';
-import setupClaudeConnect from './assets/setup-claude-connect.jpg';
-import setupClaudeContinue from './assets/setup-claude-continue.jpg';
+import guideChatgptAdd from './assets/guide-chatgpt-add.jpg';
+import guideChatgptContinue from './assets/guide-chatgpt-continue.jpg';
+import guideChatgptForm from './assets/guide-chatgpt-form.jpg';
+import guideChatgptOpen from './assets/guide-chatgpt-open.jpg';
+import guideClaudeAdd from './assets/guide-claude-add.jpg';
+import guideClaudeConnect from './assets/guide-claude-connect.jpg';
+import guideClaudeContinue from './assets/guide-claude-continue.jpg';
 import interLicense from './assets/Inter-LICENSE.txt';
+import markClaude from './assets/mark-claude.svg';
 import markGoogle from './assets/mark-google.svg';
+import markVentrilo from './assets/mark-ventrilo.svg';
 import signInBlossom from './assets/sign-in-openai-blossom.svg';
 import wordmark from './assets/wordmark.svg';
 import {
@@ -274,6 +284,11 @@ export interface SignInHandlers<Env extends SignInEnvironment> {
     account: string,
     ids: readonly string[],
   ) => Promise<readonly AppGrantState[]>;
+  readonly readExchangedAppGrants?: (
+    env: Env,
+    account: string,
+    ids: readonly string[],
+  ) => Promise<ReadonlySet<string>>;
   readonly recordAppGrantExchange: (
     env: Env,
     account: string,
@@ -409,11 +424,26 @@ const verifyFirebaseIdToken = createFirebaseVerifier({
 const assets: Readonly<
   Record<string, { readonly body: ArrayBuffer | string; readonly type: string }>
 > = {
-  '/assets/hero-bg.jpg': { body: heroBg, type: 'image/jpeg' },
   '/assets/local-cli-monitor-preview.jpg': {
     body: localCliMonitorPreview,
     type: 'image/jpeg',
   },
+  '/assets/art-activity-dark.jpg': {
+    body: artActivityDark,
+    type: 'image/jpeg',
+  },
+  '/assets/art-activity-light.jpg': {
+    body: artActivityLight,
+    type: 'image/jpeg',
+  },
+  '/assets/art-page-dark.jpg': { body: artPageDark, type: 'image/jpeg' },
+  '/assets/art-page-light.jpg': { body: artPageLight, type: 'image/jpeg' },
+  '/assets/art-panel-dark.jpg': { body: artPanelDark, type: 'image/jpeg' },
+  '/assets/art-panel-light.jpg': { body: artPanelLight, type: 'image/jpeg' },
+  '/assets/art-task-dark.jpg': { body: artTaskDark, type: 'image/jpeg' },
+  '/assets/art-task-light.jpg': { body: artTaskLight, type: 'image/jpeg' },
+  '/assets/icon-copy.svg': { body: iconCopy, type: 'image/svg+xml' },
+  '/assets/icon-sign-out.svg': { body: iconSignOut, type: 'image/svg+xml' },
   '/assets/Inter-LICENSE.txt': {
     body: interLicense,
     type: 'text/plain; charset=utf-8',
@@ -428,34 +458,32 @@ const assets: Readonly<
     body: signInBlossom,
     type: 'image/svg+xml',
   },
+  '/assets/mark-claude.svg': { body: markClaude, type: 'image/svg+xml' },
   '/assets/mark-google.svg': { body: markGoogle, type: 'image/svg+xml' },
-  '/assets/setup-claude-continue.jpg': {
-    body: setupClaudeContinue,
+  '/assets/mark-ventrilo.svg': { body: markVentrilo, type: 'image/svg+xml' },
+  '/assets/guide-claude-continue.jpg': {
+    body: guideClaudeContinue,
     type: 'image/jpeg',
   },
-  '/assets/setup-claude-add.jpg': { body: setupClaudeAdd, type: 'image/jpeg' },
-  '/assets/setup-claude-connect.jpg': {
-    body: setupClaudeConnect,
+  '/assets/guide-claude-add.jpg': { body: guideClaudeAdd, type: 'image/jpeg' },
+  '/assets/guide-claude-connect.jpg': {
+    body: guideClaudeConnect,
     type: 'image/jpeg',
   },
-  '/assets/setup-claude-approve.jpg': {
-    body: setupClaudeApprove,
+  '/assets/guide-chatgpt-open.jpg': {
+    body: guideChatgptOpen,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-add-menu.jpg': {
-    body: setupChatgptAddMenu,
+  '/assets/guide-chatgpt-add.jpg': {
+    body: guideChatgptAdd,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-form.jpg': {
-    body: setupChatgptForm,
+  '/assets/guide-chatgpt-form.jpg': {
+    body: guideChatgptForm,
     type: 'image/jpeg',
   },
-  '/assets/setup-chatgpt-continue.jpg': {
-    body: setupChatgptContinue,
-    type: 'image/jpeg',
-  },
-  '/assets/setup-chatgpt-approve.jpg': {
-    body: setupChatgptApprove,
+  '/assets/guide-chatgpt-continue.jpg': {
+    body: guideChatgptContinue,
     type: 'image/jpeg',
   },
 };
@@ -1293,24 +1321,6 @@ async function authorizeConsentSession<Env extends SignInEnvironment>(
   }
 }
 
-async function isInitialAppOnboarding<Env extends SignInEnvironment>(
-  oauth: Pick<OAuthHelpers, 'listUserGrants'>,
-  env: Env,
-  account: string,
-  handlers: Pick<SignInHandlers<Env>, 'hasConnectedAppGrant'>,
-): Promise<boolean> {
-  try {
-    return !(await hasActiveConnectedApp(oauth, account, (check) =>
-      handlers.hasConnectedAppGrant(env, account, check),
-    ));
-  } catch (cause) {
-    console.warn(
-      new Error('Could not check existing connected AI apps.', { cause }),
-    );
-    return false;
-  }
-}
-
 // The OAuth authorization endpoint: sign in, then ask before connecting the app.
 async function authorize<Env extends SignInEnvironment>(
   request: Request,
@@ -1392,8 +1402,7 @@ async function authorize<Env extends SignInEnvironment>(
         [approved.request.clientId, session.account],
       );
       const onboarding =
-        form.get('finish') === 'monitor' &&
-        (await isInitialAppOnboarding(oauth, env, session.account, handlers))
+        form.get('finish') === 'monitor'
           ? {
               attempt: crypto.randomUUID(),
               session: session.id,
@@ -1772,6 +1781,7 @@ async function connectedAppsResponse<Env extends SignInEnvironment>(
     if (!revoke) {
       const setup =
         new URL(request.url).searchParams.get(appConnectionsQuery) === '1';
+      const readExchanged = handlers.readExchangedAppGrants;
       const apps = setup
         ? {
             apps: [],
@@ -1786,6 +1796,9 @@ async function connectedAppsResponse<Env extends SignInEnvironment>(
             account,
             (ids) => handlers.readAppGrantStates(env, account, ids),
             await handlers.readRevokedApps(env, account),
+            readExchanged === undefined
+              ? undefined
+              : (ids) => readExchanged(env, account, ids),
           );
       if (!(await handlers.authorizeBrowserSession(env, session)))
         return message('This Monitor authorization has ended.', 401);

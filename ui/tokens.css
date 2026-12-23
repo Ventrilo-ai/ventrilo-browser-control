@@ -36,10 +36,6 @@
   /* Dims media; mix it with transparent for the strength you need. */
   --color-scrim: light-dark(#0f172a, #020617);
 
-  --color-hero-scrim: light-dark(#ffffff1f, #0b1220d9);
-  --color-glass: light-dark(#ffffffd6, #111a2ced);
-  --color-glass-border: light-dark(#ffffffbf, #ffffff26);
-
   --shadow-menu:
     0 12px 16px -4px light-dark(rgb(16 24 40 / 0.08), rgb(0 0 0 / 0.5)),
     0 4px 6px -2px light-dark(rgb(16 24 40 / 0.03), rgb(0 0 0 / 0.3));

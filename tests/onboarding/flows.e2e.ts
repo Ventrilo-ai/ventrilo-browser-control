@@ -30,6 +30,7 @@ import { verifyFileAttachment } from './attachment.ts';
 import { startClient, firstRead, callback } from './client.ts';
 import { localWorker, origin, project } from './worker.ts';
 
+const guideTitle = 'Which AI app do you want to connect to your browser?';
 const local = localWorker();
 before(async () => {
   await local.ready();
@@ -415,7 +416,7 @@ async function verifyActivityInteractions(
 async function expectMonitorFocus(
   activeTab: () => Promise<string | undefined>,
 ): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 15_000;
   let active: string | undefined;
   do {
     active = await activeTab();
@@ -432,18 +433,19 @@ async function expectMonitorFocus(
   );
 }
 
-async function verifyReturningAppSkipsMonitor(
+async function verifyReturningAppFocusesMonitor(
   context: BrowserContext,
   endpoint: URL,
   activeTab: () => Promise<string | undefined>,
 ): Promise<void> {
+  const existingPages = new Set(context.pages());
   const second = await startClient(endpoint);
   const page = await context.newPage();
   let secondClient: Client | undefined;
   try {
     await page.goto(second.authorization.href);
     await page
-      .getByRole('heading', { name: 'Connect Onboarding test?' })
+      .getByRole('heading', { name: 'Add Ventrilo to Onboarding test' })
       .waitFor();
     assert.equal(
       await page.locator('input[name="finish"][value="monitor"]').count(),
@@ -455,24 +457,21 @@ async function verifyReturningAppSkipsMonitor(
         new URL(response.url()).pathname === '/authorize',
     );
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    assert.equal((await approval).status(), 302);
+    assert.equal((await approval).status(), 200);
     await page.waitForURL((u) => u.origin + u.pathname === callback);
-    secondClient = await second.finish(new URL(page.url()));
-    await delay(500);
     assert.equal(
       await activeTab(),
       page.url(),
-      'Returning app authorization stays on the app callback without focusing Monitor',
+      'Monitor waits for token exchange on returning app authorization',
     );
-    assert.equal(
-      context
-        .pages()
-        .some((tab) => tab.url().startsWith(`${origin}/setup/app-connection`)),
-      false,
-    );
+    secondClient = await second.finish(new URL(page.url()));
+    await expectMonitorFocus(activeTab);
   } finally {
     await secondClient?.close();
-    await page.close();
+    for (const opened of context.pages()) {
+      if (!existingPages.has(opened) && !opened.isClosed())
+        await opened.close();
+    }
   }
 }
 
@@ -531,7 +530,9 @@ async function observeDelayedConnection(
   );
   const changesBeforeExchange = changes;
   return async () => {
-    await monitor.getByText('You’re all set', { exact: true }).waitFor();
+    await monitor
+      .getByRole('heading', { name: 'Ventrilo is connected', exact: true })
+      .waitFor();
     assert.ok(changes > changesBeforeExchange);
     assert.ok(setupReads > initialReads);
     assert.equal(documentLoads, 1);
@@ -602,6 +603,7 @@ for (const [order, provider] of [
       const tab = await context.newPage();
       await tab.goto(url);
       const endpoint = new URL('/mcp', origin);
+      let setup: Page | undefined;
       let page = context.pages()[0];
       assert.ok(page);
       if (order === 'extension') {
@@ -630,27 +632,29 @@ for (const [order, provider] of [
             exact: true,
           })
           .click();
-        const guide = page.getByRole('heading', {
-          name: 'Add Ventrilo to your AI app',
-        });
+        const guide = page.getByRole('heading', { name: guideTitle });
         await page.waitForURL(origin + '/setup');
         await guide.waitFor();
         await page.reload();
         await guide.waitFor();
         assert.equal(page.url(), origin + '/setup');
-        await page.getByRole('button', { name: 'Select Continue' }).click();
+        await page.getByRole('button', { name: 'Check the URL' }).click();
         assert.equal(
           await page
             .getByRole('img', {
               name: /^Claude’s Add custom connector dialog/u,
             })
             .getAttribute('src'),
-          '/assets/setup-claude-continue.jpg',
+          '/assets/guide-claude-continue.jpg',
         );
-        await page.getByRole('radio', { name: 'ChatGPT' }).check();
+        const apps = page.getByRole('group', { name: 'AI app' });
+        await apps.getByRole('button', { name: 'ChatGPT' }).click();
+        await page
+          .getByRole('button', { name: 'Sign in and open Plugins' })
+          .click();
         assert.equal(
           await page
-            .getByRole('link', { name: 'Add to ChatGPT' })
+            .getByRole('link', { name: 'Open ChatGPT Plugins' })
             .getAttribute('href'),
           'https://chatgpt.com/plugins',
         );
@@ -659,11 +663,12 @@ for (const [order, provider] of [
           await page
             .getByRole('img', { name: /ChatGPT’s Add custom MCP server form/u })
             .getAttribute('src'),
-          '/assets/setup-chatgpt-form.jpg',
+          '/assets/guide-chatgpt-form.jpg',
         );
+        await page.getByRole('button', { name: 'Choose your AI app' }).click();
         await page.getByRole('radio', { name: 'Claude' }).check();
         await page
-          .getByRole('button', { name: 'Open Claude’s connector settings' })
+          .getByRole('button', { name: 'Continue with Claude' })
           .click();
         const picker = page.getByRole('link', { name: 'Add to Claude' });
         const href = await picker.getAttribute('href');
@@ -678,6 +683,7 @@ for (const [order, provider] of [
         );
         const handoff = context.waitForEvent('page');
         await picker.click();
+        setup = page;
         page = await handoff;
       }
       const oauth = await startClient(endpoint);
@@ -711,7 +717,7 @@ for (const [order, provider] of [
         await connect.click();
       }
       await page
-        .getByRole('heading', { name: 'Connect Onboarding test?' })
+        .getByRole('heading', { name: 'Add Ventrilo to Onboarding test' })
         .waitFor();
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
       await page.waitForURL((u) => u.origin + u.pathname === callback);
@@ -760,10 +766,43 @@ for (const [order, provider] of [
       const verifyPush = monitor
         ? await observeDelayedConnection(monitor)
         : undefined;
+      const connected = setup?.getByRole('heading', {
+        name: 'Ventrilo is connected',
+        exact: true,
+      });
+      if (setup && connected) {
+        // Approved but not exchanged: returning to setup keeps the guide.
+        const read = setup.waitForResponse(
+          (response) => new URL(response.url()).pathname === connectedAppsPath,
+        );
+        await setup.evaluate(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await read;
+        assert.equal(await connected.isVisible(), false);
+        await setup
+          .getByRole('button', { name: 'Connect and approve' })
+          .click();
+        await setup.getByRole('button', { name: 'Finish setup' }).click();
+        await setup
+          .getByText(/^Not connected yet\./u)
+          .filter({ visible: true })
+          .waitFor();
+        assert.equal(await connected.isVisible(), false);
+      }
       const client = await oauth.finish(callbackUrl);
       t.after(() => client.close());
       await verifyPush?.();
       await expectMonitorFocus(activeTab);
+      if (setup && connected) {
+        await setup.bringToFront();
+        await connected.waitFor();
+        assert.equal(
+          await setup.getByRole('button', { name: 'Finish setup' }).isVisible(),
+          false,
+        );
+        await setup.close();
+      }
       const landing = context
         .pages()
         .findLast((tab) => tab.url().startsWith(`${origin}/monitor/`));
@@ -802,7 +841,7 @@ for (const [order, provider] of [
         'the setup link is bound to the authorized account',
       );
       await landing
-        .getByRole('button', { name: 'Open Access settings' })
+        .getByRole('button', { name: 'Settings', exact: true })
         .click();
       await landing
         .getByRole('list', { name: 'Connected app connections' })
@@ -811,14 +850,8 @@ for (const [order, provider] of [
       await landing.getByRole('link', { name: 'Add an AI app' }).click();
       const guides = await openedGuides;
       await guides.waitForURL(new URL('/setup?view=apps', origin).href);
-      await guides
-        .getByRole('heading', { name: 'Add Ventrilo to your AI app' })
-        .waitFor();
-      await guides.getByRole('button', { name: 'Approve access' }).click();
-      await guides
-        .locator('.walk-nav')
-        .getByRole('link', { name: 'I’m done', exact: true })
-        .click();
+      await guides.getByRole('heading', { name: guideTitle }).waitFor();
+      await guides.getByRole('link', { name: 'Open Monitor' }).click();
       await guides.waitForURL(new URL('/monitor/', origin).href);
       await guides.close();
       await landing
@@ -835,8 +868,8 @@ for (const [order, provider] of [
       await verifyToolUsage(usageFixture, legacyTracking);
       if (order === 'extension') {
         await t.test(
-          'returns subsequent AI app authorizations straight to the callback without focusing Monitor',
-          () => verifyReturningAppSkipsMonitor(context, endpoint, activeTab),
+          'focuses Monitor after subsequent AI app authorizations complete token exchange',
+          () => verifyReturningAppFocusesMonitor(context, endpoint, activeTab),
         );
         await t.test(
           'refreshes the saved browser nickname and hides the default profile email',

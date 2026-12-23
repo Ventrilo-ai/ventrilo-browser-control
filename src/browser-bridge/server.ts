@@ -128,6 +128,7 @@ import {
 export {
   allowAppGrant,
   readAppGrantStates,
+  readExchangedAppGrants,
   recordAppGrantExchange,
   hasConnectedAppGrant,
   appOnboardingReceipt,

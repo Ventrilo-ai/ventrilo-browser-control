@@ -62,6 +62,10 @@ const requestSchema = z.discriminatedUnion('kind', [
     ids: z.array(grantIdSchema).max(readBatchSize),
   }),
   z.strictObject({
+    kind: z.literal('read-exchanged'),
+    ids: z.array(grantIdSchema).max(readBatchSize),
+  }),
+  z.strictObject({
     kind: z.literal('allow'),
     id: grantIdSchema,
     recordUse: z.boolean(),
@@ -78,6 +82,7 @@ const stateSchema = z.strictObject({
   lastUsedAt: z.int().nonnegative().nullable(),
 });
 const statesSchema = z.array(stateSchema.extend({ id: grantIdSchema }));
+const exchangedIdsSchema = z.strictObject({ ids: z.array(grantIdSchema) });
 type GrantState = z.infer<typeof stateSchema>;
 type NamedGrantState = Readonly<z.infer<typeof statesSchema.element>>;
 
@@ -113,6 +118,26 @@ export async function readAppGrantStates(
     states.push(...statesSchema.parse(await response.json()));
   }
   return states;
+}
+
+export async function readExchangedAppGrants(
+  namespace: DurableObjectNamespace,
+  account: string,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const exchanged = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += readBatchSize) {
+    const response = await requestAppGrant(namespace, account, {
+      kind: 'read-exchanged',
+      ids: ids.slice(offset, offset + readBatchSize),
+    });
+    if (response.status === 400) return exchanged;
+    if (!response.ok)
+      throw new Error('AI app exchange state could not be read.');
+    for (const id of exchangedIdsSchema.parse(await response.json()).ids)
+      exchanged.add(id);
+  }
+  return exchanged;
 }
 
 export async function readRevokedApps(
@@ -312,6 +337,12 @@ export async function respondAppGrant(
     return Response.json(
       input.ids.map((id) => ({ id, ...readState(storage, id) })),
     );
+  if (input.kind === 'read-exchanged')
+    return Response.json({
+      ids: input.ids.filter(
+        (id) => storage.get(exchangedKey(id)) !== undefined,
+      ),
+    });
   const historyPrefix = 'ai-app-grant:history:';
   if (input.kind === 'history')
     return Response.json(
@@ -360,15 +391,11 @@ export async function respondAppGrant(
     const activeArbitration = Object.entries(recent).filter(
       ([, exchangedAt]) => now - exchangedAt < onboardingArbitrationMs,
     );
-    const hasPriorExchange = activeArbitration.some(
-      ([grantId]) =>
-        grantId !== input.id && !readState(storage, grantId).revoked,
-    );
     storage.put(recentExchangesKey, {
       ...Object.fromEntries(activeArbitration),
       [input.id]: now,
     });
-    if (input.onboarding !== undefined && !hasPriorExchange) {
+    if (input.onboarding !== undefined) {
       const receipts = onboardingReceipts.parse(
         storage.get(onboardingKey) ?? {},
       );

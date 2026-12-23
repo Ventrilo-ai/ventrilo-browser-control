@@ -17,6 +17,7 @@ export const connectedAppSchema = z.object({
   publisherHost: z.string().nullable(),
   connectedAt: timestamp,
   lastUsedAt: timestamp.nullable(),
+  exchanged: z.boolean().optional(),
   // A grant still visible in OAuth storage after its access was blocked.
   revoked: z.boolean(),
   revokedAt: timestamp.optional(),
