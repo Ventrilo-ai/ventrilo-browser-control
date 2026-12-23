@@ -94,14 +94,17 @@ function execNpm(
   return exec(npmCmd, args, cwd, env, process.platform === 'win32');
 }
 
-async function waitForLocalServer(timeoutMs = 15_000): Promise<void> {
+async function waitForLocalServer(
+  ready: () => boolean,
+  timeoutMs = 15_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${origin}/signin`, {
         signal: AbortSignal.timeout(1_000),
       });
-      if (res.status === 200) return;
+      if (res.status === 200 && ready()) return;
     } catch {
       // keep polling until ready
     }
@@ -210,27 +213,39 @@ async function main(): Promise<void> {
       installDir,
       isolatedEnv,
     );
-    assert.match(setupOut, /local setup complete/u);
+    assert.match(setupOut, /start --pair/u);
     assert.doesNotMatch(setupOut, /@latest/u);
     console.log(`Isolated setup succeeded (${versionOut})`);
 
     // 4. Boot live Miniflare 5 server from the isolated npm install.
-    const startServer = () => {
+    const startServer = (pair = false) => {
       const child = spawn(
         process.execPath,
-        [cliJs, 'start', '--home', homeDir],
+        [
+          cliJs,
+          'start',
+          '--home',
+          homeDir,
+          ...(pair ? ['--pair', '--no-open'] : []),
+        ],
         {
           cwd: installDir,
           env: isolatedEnv,
           stdio: ['ignore', 'pipe', 'pipe'],
         },
       );
+      let stdout = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
       let stderr = '';
       child.stderr.on('data', (chunk: Buffer) => {
         stderr += chunk.toString('utf8');
       });
       return {
         child,
+        ready: () =>
+          !pair || /\/signin\?pair=1#code=[A-Za-z0-9_-]{32,}/u.test(stdout),
         stop: async () => {
           child.kill('SIGTERM');
           await new Promise<void>((resolveStop) => {
@@ -247,13 +262,13 @@ async function main(): Promise<void> {
       };
     };
 
-    let server = startServer();
+    let server = startServer(true);
     let sessionCookie = '';
     let clientId = '';
     let refreshToken = '';
 
     try {
-      await waitForLocalServer();
+      await waitForLocalServer(server.ready);
       console.log('Live Miniflare server ready on http://127.0.0.1:47821');
 
       // Verify Miniflare debug endpoints are NOT exposed.
@@ -274,10 +289,10 @@ async function main(): Promise<void> {
         isolatedEnv,
       );
       const pairUrl =
-        /http:\/\/127\.0\.0\.1:47821\/signin#code=([A-Za-z0-9_-]+)/u.exec(
+        /http:\/\/127\.0\.0\.1:47821\/signin\?pair=1#code=([A-Za-z0-9_-]+)/u.exec(
           pairOut,
         );
-      assert.ok(pairUrl?.[1], `Missing pairing URL in output: ${pairOut}`);
+      assert.ok(pairUrl?.[1], 'Missing pairing URL in output');
       const redeem = await fetch(`${origin}/signin/access-key`, {
         method: 'POST',
         headers: {
@@ -391,7 +406,7 @@ async function main(): Promise<void> {
     // 5. Cold restart: verify KV + SQLite state persisted across restart!
     server = startServer();
     try {
-      await waitForLocalServer();
+      await waitForLocalServer(server.ready);
       const monitorAfterRestart = await fetch(`${origin}/monitor/`, {
         headers: { Cookie: sessionCookie },
       });

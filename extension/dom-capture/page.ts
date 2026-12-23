@@ -3557,7 +3557,7 @@ export async function inspectDocument(
     if (command.popupEvents !== null) {
       dispatchClickEvent(document, new Event(command.popupEvents.enter));
     }
-    try {
+    function sendClick(): void {
       requireClickTarget();
       inputState.invoked = true;
       consumeInputCapture(command.captureId, command.retainCapture);
@@ -3602,6 +3602,9 @@ export async function inspectDocument(
         hit,
         new PointerEvent('click', { ...pointerInit, buttons: 0 }),
       );
+    }
+    try {
+      withFieldFocus(hit, sendClick);
     } finally {
       if (command.popupEvents !== null) {
         dispatchClickEvent(document, new Event(command.popupEvents.leave));
@@ -3686,15 +3689,17 @@ export async function inspectDocument(
     } = { ready: 0, target: null, ambiguous: false, cause: undefined };
     function onInput(event: Event): void {
       const origin = event.composedPath()[0];
-      const relay = event instanceof SubmitEvent ? event : null;
+      const relay = event instanceof TouchEvent ? event : null;
       const connected = relay === null;
-      const input = relay === null ? origin : relay.submitter;
+      const input =
+        relay === null ? origin : relay.changedTouches.item(0)?.target;
       if (
         !(input instanceof Element) ||
         !isNativeFileInput(input) ||
         ofNode(input, 'ownerDocument') !== document ||
         ofNode(input, 'isConnected') !== connected ||
-        (!connected && origin !== hit)
+        (relay !== null &&
+          (origin !== hit || relay.changedTouches.length !== 1))
       ) {
         activation.cause = new Error(
           'Picker activation did not identify a native file input.',
@@ -3985,6 +3990,98 @@ export async function inspectDocument(
       active = inner;
     }
     return active;
+  }
+
+  // A background document can change activeElement without firing any focus
+  // events. Observe one synchronous input, never an open-ended editing session.
+  // Only announce entry to the bound field and exit from its actual predecessor.
+  // An application redirect does not authorize input to another field.
+  function withFieldFocus<T>(target: Element, action: () => T): T {
+    function background(): boolean {
+      return (
+        ofDocument(document, 'hidden') &&
+        !Document.prototype.hasFocus.call(document)
+      );
+    }
+    if (!background() || !isTextControl(target)) return action();
+    const previous = focusedElement();
+    const observed = new Set<string>();
+    const listeners = new AbortController();
+    function observe(
+      field: HTMLInputElement | HTMLTextAreaElement,
+      events: readonly string[],
+    ): void {
+      function record(event: Event): void {
+        if (event.target === field) observed.add(event.type);
+      }
+      for (const type of events)
+        field.addEventListener(type, record, {
+          capture: true,
+          signal: listeners.signal,
+        });
+    }
+    const origin = rootOf(target);
+    const priorRoot = previous === null ? null : rootOf(previous);
+    try {
+      if (previous !== null && isTextControl(previous))
+        observe(previous, ['blur', 'focusout']);
+      if (previous !== target) observe(target, ['focus', 'focusin']);
+      const result = action();
+      const next = focusedElement();
+      if (previous === next || (previous !== target && next !== target))
+        return result;
+      resolveStyle();
+      function notify(
+        field: Element,
+        type: string,
+        other: Element | null,
+      ): void {
+        if (
+          observed.has(type) ||
+          !background() ||
+          focusedElement() !== next ||
+          !ofNode(field, 'isConnected') ||
+          ofNode(field, 'ownerDocument') !== document ||
+          rootOf(target) !== origin ||
+          (field === previous && rootOf(field) !== priorRoot) ||
+          !isTextControl(field) ||
+          field.readOnly ||
+          attributeOf(field, 'aria-readonly') === 'true' ||
+          !isEnabled(field) ||
+          fieldAncestor(field, fields.sensitive) ||
+          ofDocument(document, 'designMode') === 'on'
+        )
+          return;
+        const relatedTarget =
+          other !== null &&
+          other !== ofDocument(document, 'body') &&
+          ofNode(other, 'isConnected') &&
+          ofNode(other, 'ownerDocument') === document
+            ? other
+            : null;
+        dispatch(
+          field,
+          new FocusEvent(type, {
+            bubbles: type === 'focusin' || type === 'focusout',
+            composed: true,
+            view: window,
+            relatedTarget,
+          }),
+        );
+        resolveStyle();
+      }
+      if (previous !== null && isTextControl(previous)) {
+        notify(previous, 'blur', next);
+        notify(previous, 'focusout', next);
+      }
+      if (next === target) {
+        notify(target, 'focus', previous);
+        notify(target, 'focusin', previous);
+      }
+      return result;
+    } finally {
+      listeners.abort();
+    }
   }
 
   function completeClick(
@@ -4311,8 +4408,12 @@ export async function inspectDocument(
     requirePreparedEditor(command);
     requireBatchLifetime(capture);
     inputState.invoked = true;
-    focusElement(editor);
+    withFieldFocus(editor, () => {
+      focusElement(editor);
+    });
     requirePreparedEditor(command);
+    if (!hasEditorFocus(editor))
+      throw new Error('The editor lost focus before selection.');
     const selection = selectForWrite(editor);
     if (prepared.number !== null) prepared.number.selection = selection;
     requirePreparedEditor(command);
@@ -4605,7 +4706,7 @@ export async function inspectDocument(
         throw new Error('The numeric selection changed before paste.');
     }
     inputState.invoked = true;
-    try {
+    function replaceSelection(): void {
       consumeInputCapture(command.captureId, command.retainCapture);
       if (pasting) {
         // The text travels on the event, never on the system clipboard. An
@@ -4643,6 +4744,9 @@ export async function inspectDocument(
             'Native deletion did not leave the bound editor empty.',
           );
       }
+    }
+    try {
+      withFieldFocus(editor, replaceSelection);
       return { type: 'written' };
     } finally {
       number?.release();
@@ -5804,7 +5908,11 @@ export async function inspectDocument(
         );
       requireBatchLifetime(capture);
       const previous = capture.nodes.get(command.elementId)?.node;
-      if (previous === undefined || !ofNode(previous, 'isConnected'))
+      if (
+        previous === undefined ||
+        !ofNode(previous, 'isConnected') ||
+        ofNode(previous, 'ownerDocument') !== document
+      )
         throw new StaleSourceReferenceError(
           "The previous step's target left the page. The key was not sent.",
         );
@@ -5845,6 +5953,15 @@ export async function inspectDocument(
       throw new Error(
         'Native select menus require browser input that this key path does not support.',
       );
+    // Adoption into another document preserves isConnected. No later part
+    // of a key may follow the recipient there, even its release.
+    function requireKeyDocument(): void {
+      if (ofNode(recipient, 'ownerDocument') !== document)
+        throw new StaleSourceReferenceError(
+          'The key target changed documents. Remaining events were not sent.',
+        );
+    }
+    requireKeyDocument();
     requireOrdinaryInput(hit);
     requireOrdinaryInput(recipient);
     requireEnabled(recipient);
@@ -5898,9 +6015,14 @@ export async function inspectDocument(
       const { x, y } = command;
       const layers = livePointSignature(x, y);
       const under = hitAtPoint(x, y);
-      focusElement(recipient);
+      const toFocus = recipient;
+      withFieldFocus(toFocus, () => {
+        focusElement(toFocus);
+      });
+      requireKeyDocument();
       if (
         !ofNode(recipient, 'isConnected') ||
+        (isTextControl(recipient) && focusedElement() !== recipient) ||
         hitAtPoint(x, y) !== under ||
         livePointSignature(x, y) !== layers
       )
@@ -5913,14 +6035,23 @@ export async function inspectDocument(
     if (liveEditor !== null && liveEditor !== recipient)
       requireOrdinaryInput(liveEditor);
     const ownsFocus = focusedElement() === recipient;
-    let allowed = dispatch(recipient, new KeyboardEvent('keydown', init));
+    function sendKey(event: KeyboardEvent): boolean {
+      requireKeyDocument();
+      return withFieldFocus(recipient, () => dispatch(recipient, event));
+    }
+    let allowed = sendKey(new KeyboardEvent('keydown', init));
     // Only a key that produces a character has a keypress: Enter, here.
-    if (allowed && command.key === 'Enter' && ofNode(recipient, 'isConnected'))
-      allowed = dispatch(
-        recipient,
+    if (
+      allowed &&
+      command.key === 'Enter' &&
+      ofNode(recipient, 'isConnected') &&
+      (!ownsFocus || focusedElement() === recipient)
+    )
+      allowed = sendKey(
         new KeyboardEvent('keypress', { ...init, charCode: 13 }),
       );
     resolveStyle();
+    requireKeyDocument();
     // A handler that moved focus or removed the control took the key over.
     if (
       allowed &&
@@ -5928,9 +6059,11 @@ export async function inspectDocument(
       ofNode(recipient, 'isConnected') &&
       focusedElement() === recipient
     )
-      keyDefault(recipient, command.key);
+      withFieldFocus(recipient, () => {
+        keyDefault(recipient, init.key);
+      });
     if (ofNode(recipient, 'isConnected'))
-      dispatch(recipient, new KeyboardEvent('keyup', init));
+      sendKey(new KeyboardEvent('keyup', init));
     return { type: 'key-pressed' };
   }
 

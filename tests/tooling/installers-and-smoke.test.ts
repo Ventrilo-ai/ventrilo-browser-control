@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  realpath,
   readFile,
   rm,
   stat,
@@ -206,7 +207,9 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
 
   void it('validates inputs, neutralizes untrusted .npmrc, preserves mirrors/relative paths, handles relative TMPDIR, and avoids option-swallowing in install.sh', async () => {
     if (process.platform === 'win32') return;
-    const root = await mkdtemp(path.join(tmpdir(), 'ventrilo-install-sh-'));
+    const root = await mkdtemp(
+      path.join(await realpath(tmpdir()), 'ventrilo-install-sh-'),
+    );
     try {
       const fakeBin = path.join(root, 'bin');
       const untrustedCwd = path.join(root, 'untrusted-cwd');
@@ -299,7 +302,7 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
       assert.deepEqual(defaultOut.args, [
         '-y',
         '--',
-        '@ventrilo-ai/browser-control@1.0.5',
+        '@ventrilo-ai/browser-control@0.1.0',
         'setup',
       ]);
       await assert.rejects(stat(defaultOut.pwd));
@@ -375,7 +378,7 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
       assert.deepEqual(doubleDashOut.args, [
         '-y',
         '--',
-        '@ventrilo-ai/browser-control@1.0.5',
+        '@ventrilo-ai/browser-control@0.1.0',
         'setup',
         '--home',
         '--',
@@ -492,7 +495,7 @@ void describe('smoke-npm-package env scrubbing and hardened installers', () => {
     assert.equal(absUncRe.test('./ventrilo'), false);
 
     // Behavioral contracts (without pinning internal helper variable names).
-    assert.match(ps1, /-notcmatch/u);
+    assert.match(ps1, /-cnotmatch/u);
     assert.doesNotMatch(ps1, /--registry=/u);
     assert.match(ps1, /'package\.json'/u);
     assert.match(ps1, /'\.npmrc'/u);

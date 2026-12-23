@@ -164,6 +164,7 @@ import {
 } from './account-data.ts';
 import {
   browserWatchdogAlarm,
+  matchesLocalServer,
   healthyConnection,
   recordConnectionEvent,
   canReconnectBrowser,
@@ -207,6 +208,9 @@ const updateToolbar = createToolbarStatus(
 );
 
 const recoveryKey = 'ventrilo-browser-recovery';
+const localServerKey = 'ventrilo-local-server-started-at';
+const wakeKey = 'ventrilo-local-server-wake-until';
+const loopback = serverOrigin === 'http://127.0.0.1:47821';
 let browserIdentity: string | undefined;
 let browserIdentityLoading: Promise<string> | undefined;
 let connection: WebSocket | undefined;
@@ -1848,6 +1852,8 @@ function connectSocket(
         return;
       }
       await recoveryStorage.write(retry);
+      if (loopback && confirmedAt !== undefined && stopped === undefined)
+        await chrome.storage.session.remove(wakeKey);
       await waitForRecovery(retry, detail);
     });
   }
@@ -1876,7 +1882,44 @@ async function ensureConnectionWatchdog(): Promise<void> {
   });
 }
 
+async function localServerHealth(): Promise<Response | undefined> {
+  try {
+    return await fetch(`${serverOrigin}/health`, {
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(1_000),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+async function probeLocalServer(): Promise<
+  'offline' | 'same' | { started: string }
+> {
+  const response = await localServerHealth();
+  if (
+    !response?.ok ||
+    !matchesLocalServer(
+      await response.json().catch(() => null),
+      chrome.runtime.id,
+    )
+  )
+    return 'offline';
+  // This public hint only schedules a background attempt. The session, grant
+  // and socket handshake still have to pass their normal checks.
+  const started = response.headers.get('X-Ventrilo-Started-At');
+  if (started === null || !/^\d{13}$/u.test(started)) return 'same';
+  if (
+    (await chrome.storage.local.get(localServerKey))[localServerKey] === started
+  )
+    return 'same';
+  return { started };
+}
+
 const recoveryStorage = {
+  ...(loopback ? { probeLocalServer } : {}),
   async read(): Promise<unknown> {
     const updateRequired = (await chrome.storage.session.get(recoveryKey))[
       recoveryKey
@@ -1884,7 +1927,7 @@ const recoveryStorage = {
     if (updateRequired !== undefined) return updateRequired;
     return (await chrome.storage.local.get(recoveryKey))[recoveryKey];
   },
-  async write(recovery: BrowserRecovery): Promise<void> {
+  async write(recovery: BrowserRecovery, localStart?: string): Promise<void> {
     if (recovery.state === 'update-required') {
       // Chrome clears this stop on reload or update. Keep the usual boot state
       // readable by a matching build installed over this one.
@@ -1894,7 +1937,10 @@ const recoveryStorage = {
     }
     if (recovery.state === 'enabled') await ensureConnectionWatchdog();
     await chrome.storage.session.remove(recoveryKey);
-    await chrome.storage.local.set({ [recoveryKey]: recovery });
+    await chrome.storage.local.set({
+      [recoveryKey]: recovery,
+      ...(localStart === undefined ? {} : { [localServerKey]: localStart }),
+    });
   },
   hasEnabledAccount: () => hasEnabledAccount(accountStorage),
 };
@@ -1915,11 +1961,31 @@ function updateConnection<T>(work: () => Promise<T>): Promise<T> {
   return result;
 }
 
+// Cover a client launching just after Chrome starts or the last client quits.
+// Once this short burst ends, only the existing alarm checks for a new server.
+async function scheduleRecovery(remaining: number): Promise<void> {
+  await ensureConnectionWatchdog();
+  if (loopback) {
+    const saved: unknown = (await chrome.storage.session.get(wakeKey))[wakeKey];
+    const until = typeof saved === 'number' ? saved : Date.now() + 10_000;
+    if (saved !== until) await chrome.storage.session.set({ [wakeKey]: until });
+    // An early check can detect a new launch. The same launch still has to
+    // wait for its stored retry deadline before opening a socket.
+    if (Date.now() < until) remaining = Math.min(remaining, 1_000);
+  }
+  if (remaining < 30_000)
+    reconnectTimer = setTimeout(startConnection, remaining);
+}
+
 async function waitForRecovery(
-  recovery: BrowserRecovery,
+  recovery: BrowserRecovery | { state: 'waiting-for-server' },
   detail = 'Ventrilo Browser: disconnected.',
 ): Promise<void> {
   clearTimeout(reconnectTimer);
+  if (recovery.state === 'waiting-for-server') {
+    showStatus('Ventrilo Browser: waiting for the local server.');
+    return scheduleRecovery(30_000);
+  }
   if (recovery.state === 'update-required') {
     showStatus(
       `Ventrilo Browser: reload the extension build for browser protocol ${recovery.requiredProtocol} to connect.`,
@@ -1940,17 +2006,20 @@ async function waitForRecovery(
     showStatus(
       `${message} Click the Ventrilo toolbar icon to ${requiresBrowserConnect(recovery.reason) ? 'sign in and connect' : 'reconnect'}.`,
     );
+    if (
+      loopback &&
+      recovery.reason === 'exhausted' &&
+      (await recoveryStorage.hasEnabledAccount())
+    )
+      return scheduleRecovery(30_000);
     await chrome.alarms.clear(browserWatchdogAlarm);
     return;
   }
-  await ensureConnectionWatchdog();
   const remaining = Math.max(0, recovery.retryAt - Date.now());
   showStatus(
     `${detail} Next reconnect attempt (${String(recovery.attempts + 1)}/${String(retryLimit)}) due in ${String(Math.ceil(remaining / 1_000))}s.`,
   );
-  // The alarm takes over when an extended backoff outlives the worker.
-  if (remaining < 30_000)
-    reconnectTimer = setTimeout(startConnection, remaining);
+  await scheduleRecovery(remaining);
 }
 
 async function openConnect(): Promise<void> {
@@ -2011,7 +2080,10 @@ function startConnection(
         'extension_version',
         chrome.runtime.getManifest().version,
       );
-      const email = await readChromeProfileEmail();
+      const email =
+        loopback && trigger === 'background'
+          ? undefined
+          : await readChromeProfileEmail();
       if (revision !== enrollmentRevision) return;
       const session = await fetch(status.href, {
         method: 'POST',
@@ -2556,16 +2628,9 @@ chrome.tabs.onRemoved.addListener((tab) => {
   });
 });
 async function shouldOpenLoopbackSetupOnInstall(): Promise<boolean> {
-  if (serverOrigin !== 'http://127.0.0.1:47821') return true;
-  try {
-    const response = await fetch(`${serverOrigin}/health`, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(1_000),
-    });
-    return response.ok || response.status === 503;
-  } catch {
-    return false;
-  }
+  if (!loopback) return true;
+  const response = await localServerHealth();
+  return response?.ok === true || response?.status === 503;
 }
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
@@ -2842,9 +2907,7 @@ sweepFiles();
 initializeContentLifecycle();
 initializeAgentTabGroups();
 tabResidency.initialize();
-void initializeSnapshotResources(
-  serverOrigin === 'http://127.0.0.1:47821' ? serverOrigin : undefined,
-);
+void initializeSnapshotResources(loopback ? serverOrigin : undefined);
 initializeBackgroundMedia();
 initializeLiveTabOverlay({ onStopTask: stopTaskFromBrowser });
 void ensureOfflineExclusionsLoaded().catch((cause: unknown) => {

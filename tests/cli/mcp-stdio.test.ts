@@ -15,7 +15,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
 import { verifyLocalServerIdentity } from '../../cli/local-server.ts';
@@ -439,7 +439,7 @@ void describe('CLI mcp-stdio OAuth callback and lockfile ownership', () => {
     }
   });
 
-  void it('re-verifies loopback identity before sending cached Bearer tokens, retrying after 401, or exchanging OAuth codes and sets redirect:error on all OAuth calls', async () => {
+  void it('re-verifies loopback identity before sending cached Bearer tokens or exchanging OAuth codes and sets redirect:error on all OAuth calls', async () => {
     const accessKey = generateAccessKey();
     const originalFetch = globalThis.fetch;
     const tempHome = await mkdtemp(join(tmpdir(), 'ventrilo-stdio-hijack-'));
@@ -581,7 +581,7 @@ void describe('CLI mcp-stdio OAuth callback and lockfile ownership', () => {
       const input3 = new PassThrough();
       const output3 = new PassThrough();
       const error3 = new PassThrough();
-      input3.end('{"jsonrpc":"2.0","id":3,"method":"ping"}\n');
+      input3.write('{"jsonrpc":"2.0","id":3,"method":"ping"}\n');
       await assert.rejects(
         runMcpStdio({
           homeDir: tempHome,
@@ -631,7 +631,7 @@ void describe('CLI mcp-stdio OAuth callback and lockfile ownership', () => {
       const input4 = new PassThrough();
       const output4 = new PassThrough();
       const error4 = new PassThrough();
-      input4.end('{"jsonrpc":"2.0","id":4,"method":"ping"}\n');
+      input4.write('{"jsonrpc":"2.0","id":4,"method":"ping"}\n');
       await runMcpStdio({
         homeDir: tempHome,
         input: input4,
@@ -644,13 +644,11 @@ void describe('CLI mcp-stdio OAuth callback and lockfile ownership', () => {
           await sendLoopbackHttp(
             `${redirectUri}?code=valid-code&state=${state}`,
           );
+          input4.end();
           return true;
         },
       });
       assert.equal(exchangeRedirect, 'error');
-
-      // 5. 401 retry: hijacking loopback right after 401 prevents both /oauth/token and retried /mcp.
-      await assert401RetryLoopbackHijack(tempHome, paths, accessKey);
     } finally {
       globalThis.fetch = originalFetch;
       await rm(tempHome, { recursive: true, force: true });
@@ -658,11 +656,8 @@ void describe('CLI mcp-stdio OAuth callback and lockfile ownership', () => {
   });
 });
 
-async function assert401RetryLoopbackHijack(
-  homeDir: string,
-  paths: ReturnType<typeof resolveVentriloPaths>,
-  accessKey: string,
-): Promise<void> {
+void it('re-verifies server identity before refreshing and resending after 401', async (context) => {
+  const { homeDir, paths, accessKey } = await stdioFixture(context);
   const cases = [
     {
       clientId: 'client-401',
@@ -750,73 +745,203 @@ async function assert401RetryLoopbackHijack(
     assert.equal(tokenCalls, scenario.expectedTokenCalls);
     assert.ok(verifyCalls >= scenario.minVerifyCalls);
   }
-}
+});
 
-void it('returns one correlated error per failed HTTP request and keeps forwarding lines', async () => {
+async function stdioFixture(context: TestContext) {
   const homeDir = await mkdtemp(join(tmpdir(), 'ventrilo-stdio-http-'));
   const paths = resolveVentriloPaths(homeDir);
   const accessKey = generateAccessKey();
   const originalFetch = globalThis.fetch;
-  try {
-    await writeOwnerOnlyFile(paths.accessKeyPath, accessKey);
-    await writeOwnerOnlyFile(
-      paths.oauthClientPath,
-      JSON.stringify({
-        clientId: 'client',
-        refreshToken: 'refresh',
-        accessToken: 'access',
-        accessTokenExpiresAt: Date.now() + 3_600_000,
-      }),
-    );
-    const success = { jsonrpc: '2.0', id: 4, result: {} };
-    let calls = 0;
-    globalThis.fetch = createLoopbackVerifyFetchStub(accessKey, {
-      fallback: (url) => {
-        assert.ok(url.endsWith('/mcp'));
-        calls += 1;
-        if (calls === 5) return Response.json(success);
-        return new Response('upstream diagnostic', { status: 503 });
-      },
-    });
-    const input = new PassThrough();
-    const output = new PassThrough();
-    const errorOutput = new PassThrough();
-    let replies = '';
-    let diagnostics = '';
-    output.on('data', (chunk: Buffer) => {
-      replies += chunk.toString();
-    });
-    errorOutput.on('data', (chunk: Buffer) => {
-      diagnostics += chunk.toString();
-    });
-    input.end(
-      [
-        '{"jsonrpc":"2.0","method":"ping","id":0}',
-        '{"jsonrpc":"2.0","method":"notifications/initialized"}',
-        '{"jsonrpc":"2.0","result":{},"id":2}',
-        '{"jsonrpc":"2.0","method":"ping","id":"abc"}',
-        '{"jsonrpc":"2.0","method":"ping","id":4}',
-      ].join('\n'),
-    );
-    await runMcpStdio({ homeDir, input, output, errorOutput });
-    const error = {
-      code: -32000,
-      message: 'Local MCP request failed (HTTP 503)',
-    };
-    assert.deepEqual(
-      replies
-        .trim()
-        .split('\n')
-        .map((line): unknown => JSON.parse(line)),
-      [
-        { jsonrpc: '2.0', id: 0, error },
-        { jsonrpc: '2.0', id: 'abc', error },
-        success,
-      ],
-    );
-    assert.match(diagnostics, /upstream diagnostic/u);
-  } finally {
+  context.after(async () => {
     globalThis.fetch = originalFetch;
     await rm(homeDir, { recursive: true, force: true });
-  }
+  });
+  await writeOwnerOnlyFile(paths.accessKeyPath, accessKey);
+  await writeOwnerOnlyFile(
+    paths.oauthClientPath,
+    JSON.stringify({
+      clientId: 'client',
+      refreshToken: 'refresh',
+      accessToken: 'access',
+      accessTokenExpiresAt: Date.now() + 3_600_000,
+    }),
+  );
+  return { homeDir, paths, accessKey };
+}
+
+void it('ends a pending approval when the stdio client disconnects even if the opener hangs', async (context) => {
+  const { homeDir, paths, accessKey } = await stdioFixture(context);
+  await rm(paths.oauthClientPath);
+  globalThis.fetch = createLoopbackVerifyFetchStub(accessKey, {
+    fallback(url) {
+      assert.ok(url.endsWith('/oauth/register'));
+      return Response.json({ client_id: 'waiting' });
+    },
+  });
+  const input = new PassThrough();
+  input.write('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n');
+  await assert.rejects(
+    runMcpStdio({
+      homeDir,
+      input,
+      output: new PassThrough(),
+      errorOutput: new PassThrough(),
+      openUrl: () => {
+        input.end();
+        return Promise.withResolvers<boolean>().promise;
+      },
+    }),
+    /disconnected before approval/u,
+  );
+  await assert.rejects(lstat(paths.oauthClientPath), { code: 'ENOENT' });
+});
+
+void it('takes over a dead owner before the next line, verifies the replacement and drops the old session', async (context) => {
+  const { homeDir, paths, accessKey } = await stdioFixture(context);
+  await writeFile(
+    paths.lockPath,
+    JSON.stringify({ pid: await allocateDeadPid() }),
+  );
+  const sessions: (string | null)[] = [];
+  let online = true;
+  let unavailable = 0;
+  let verified = false;
+  const trusted = createLoopbackVerifyFetchStub(accessKey, {
+    fallback(url, init) {
+      assert.ok(url.endsWith('/mcp'));
+      assert.ok(verified);
+      sessions.push(new Headers(init?.headers).get('Mcp-Session-Id'));
+      online = false;
+      verified = false;
+      return new Response(null, {
+        status: 202,
+        headers: { 'Mcp-Session-Id': 'old-session' },
+      });
+    },
+  });
+  globalThis.fetch = (input, init) => {
+    if (requestUrlFromFetchInput(input).endsWith('/signin/verify-server')) {
+      if (!online) {
+        unavailable += 1;
+        return Promise.reject(new Error('ECONNREFUSED'));
+      }
+      verified = true;
+    }
+    return trusted(input, init);
+  };
+  const input = new PassThrough();
+  input.end(
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'.repeat(2),
+  );
+  const stop = context.mock.fn(() => Promise.resolve());
+  await runMcpStdio({
+    homeDir,
+    input,
+    output: new PassThrough(),
+    async startServer() {
+      assert.ok((await lstat(paths.lockPath)).isFile());
+      online = true;
+      return { stop };
+    },
+  });
+  assert.deepEqual(sessions, [null, null]);
+  assert.ok(unavailable <= 2, 'a dead lock should not require polling');
+  assert.equal(stop.mock.callCount(), 1);
+  await assert.rejects(lstat(paths.lockPath), { code: 'ENOENT' });
+});
+
+void it('does not replay a request when the borrowed server disappears during POST', async (context) => {
+  const { homeDir, accessKey } = await stdioFixture(context);
+  let sends = 0;
+  globalThis.fetch = createLoopbackVerifyFetchStub(accessKey, {
+    fallback() {
+      sends += 1;
+      throw new Error('connection reset after send');
+    },
+  });
+  const input = new PassThrough();
+  input.end('{"jsonrpc":"2.0","id":1,"method":"tools/call"}\n');
+  await assert.rejects(
+    runMcpStdio({
+      homeDir,
+      input,
+      output: new PassThrough(),
+      startServer: () => assert.fail('must not take over after a send'),
+    }),
+    /connection reset after send/u,
+  );
+  assert.equal(sends, 1);
+});
+
+void it('bounds the wait for a live owner and preserves its lock', async (context) => {
+  const { homeDir, paths } = await stdioFixture(context);
+  const lock = await acquireServerLock(paths.lockPath);
+  assert.ok(lock);
+  context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  globalThis.fetch = () => {
+    context.mock.timers.tick(13_000);
+    return Promise.reject(new Error('ECONNREFUSED'));
+  };
+  const input = new PassThrough();
+  input.end();
+  await assert.rejects(
+    runMcpStdio({
+      homeDir,
+      input,
+      startServer: () => assert.fail('must not take over from a live owner'),
+    }),
+    /did not become ready/u,
+  );
+  assert.equal(await lock.release(), true);
+});
+
+void it('returns one correlated error per failed HTTP request and keeps forwarding lines', async (context) => {
+  const { homeDir, accessKey } = await stdioFixture(context);
+  const success = { jsonrpc: '2.0', id: 4, result: {} };
+  let calls = 0;
+  globalThis.fetch = createLoopbackVerifyFetchStub(accessKey, {
+    fallback: (url) => {
+      assert.ok(url.endsWith('/mcp'));
+      calls += 1;
+      if (calls === 5) return Response.json(success);
+      return new Response('upstream diagnostic', { status: 503 });
+    },
+  });
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const errorOutput = new PassThrough();
+  let replies = '';
+  let diagnostics = '';
+  output.on('data', (chunk: Buffer) => {
+    replies += chunk.toString();
+  });
+  errorOutput.on('data', (chunk: Buffer) => {
+    diagnostics += chunk.toString();
+  });
+  input.end(
+    [
+      '{"jsonrpc":"2.0","method":"ping","id":0}',
+      '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+      '{"jsonrpc":"2.0","result":{},"id":2}',
+      '{"jsonrpc":"2.0","method":"ping","id":"abc"}',
+      '{"jsonrpc":"2.0","method":"ping","id":4}',
+    ].join('\n'),
+  );
+  await runMcpStdio({ homeDir, input, output, errorOutput });
+  const error = {
+    code: -32000,
+    message: 'Local MCP request failed (HTTP 503)',
+  };
+  assert.deepEqual(
+    replies
+      .trim()
+      .split('\n')
+      .map((line): unknown => JSON.parse(line)),
+    [
+      { jsonrpc: '2.0', id: 0, error },
+      { jsonrpc: '2.0', id: 'abc', error },
+      success,
+    ],
+  );
+  assert.match(diagnostics, /upstream diagnostic/u);
 });

@@ -23,7 +23,8 @@ export const activityReminder =
 
 export const connectReminder =
   'Keep this activity_id for later calls and share monitor_url with the user. If you delegate browser work to subagents, give each child this activity_id as parent_activity_id so each worker calls connect and uses its own returned activity_id. ' +
-  'For users following or revisiting the work, you and each worker must give every tab call a caption_title and a caption explaining what you are checking and why. ' +
+  'Give every tab call a caption_title and caption explaining what and why. ' +
+  'Prefer see_page(mode="text") for structured pages. Use tab with unique labels and observe="text" for known controls. Use an image for field values, layout or repeated labels. ' +
   activityReminder;
 
 const stoppedReminder = 'The user stopped this task. End this turn now.';
@@ -143,6 +144,12 @@ export function withActivity(
     options.mode === 'full'
       ? {
           ...(activityId === undefined ? {} : { activity_id: activityId }),
+          ...(binding.agent_index === undefined
+            ? {}
+            : { agent_index: binding.agent_index }),
+          ...(binding.agent_label === undefined
+            ? {}
+            : { agent_label: binding.agent_label }),
           ...(monitorUrl === undefined ? {} : { monitor_url: monitorUrl }),
           ...(binding.chat_link_note === undefined
             ? {}

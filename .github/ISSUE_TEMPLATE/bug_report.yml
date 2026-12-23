@@ -5,14 +5,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Privacy reminder:** Never attach Monitor screenshots, session cookies, `vnt_sk_...` access keys, or HAR files containing personal data or credentials. For security vulnerabilities, see [SECURITY.md](https://github.com/Ventrilo-ai/ventrilo-browser-control/security/policy).
+        **Privacy reminder:** Never attach Monitor screenshots, session cookies, access keys, pairing or approval links, or HAR files containing personal data or credentials. For security vulnerabilities, see [SECURITY.md](https://github.com/Ventrilo-ai/ventrilo-browser-control/security/policy).
   - type: dropdown
     id: mode
     attributes:
       label: Mode
       options:
-        - Local Zero-Auth (Chrome Native Messaging)
-        - Local Loopback Server (127.0.0.1:47821)
+        - Local CLI (Chrome Native Messaging)
+        - Local MCP (127.0.0.1:47821)
         - Self-Hosted Cloudflare Worker
         - Managed Cloud (mcp.ventrilo.ai)
     validations:
@@ -21,9 +21,12 @@ body:
     id: health
     attributes:
       label: Diagnostic output (sanitized)
-      description:
-        Paste `GET /health` JSON (self-hosted/loopback) or `npx
-        @ventrilo-ai/browser-control status` (local), plus Chrome version & OS.
+      description: |
+        Include Chrome version and OS. If a check fails, include the sanitized error.
+        - **Local CLI** — `npx -y @ventrilo-ai/browser-control status`
+        - **Local MCP** — open http://127.0.0.1:47821/health and paste the JSON
+        - **Self-hosted Cloudflare Worker** — `GET /health` on your Worker
+        - **Managed Cloud** — describe the error shown in the app
     validations:
       required: true
   - type: textarea

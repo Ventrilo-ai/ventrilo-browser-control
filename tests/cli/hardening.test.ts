@@ -19,6 +19,7 @@ import {
   nativeHostName,
   resolveNativeSocketCandidates,
   uninstallNativeHostManifests,
+  windowsChromeHostRegistered,
 } from '../../cli/native-messaging.ts';
 import {
   dataDirOwnershipMarker,
@@ -175,7 +176,8 @@ void describe('CLI platform hardening: Windows opener, safe remove, manifest sco
   });
 
   void it('removes only known Ventrilo files/subdirs and preserves unrelated user files, unmarked data/extension dirs, and non-Ventrilo capture/host files', async () => {
-    const tempRoot = await mkdtemp(join(tmpdir(), 'ventrilo-safe-remove-'));
+    // Keep the XDG fixture socket below the 96-byte limit on macOS.
+    const tempRoot = await mkdtemp(join(tmpdir(), 'v-'));
     const sharedHome = join(tempRoot, 'shared-dir');
     try {
       await mkdir(join(sharedHome, 'data'), { recursive: true });
@@ -455,6 +457,18 @@ void describe('CLI platform hardening: Windows opener, safe remove, manifest sco
         }
         return Promise.resolve({ stdout: '', stderr: '' });
       };
+      const manifest = `C:\\Users\\Alice\\HOME-A\\native-host\\${nativeHostName}.json`;
+      assert.equal(
+        await windowsChromeHostRegistered(manifest, winRunner),
+        true,
+      );
+      assert.equal(
+        await windowsChromeHostRegistered(
+          manifest.replace('HOME-A', 'other-home'),
+          winRunner,
+        ),
+        false,
+      );
       const winRemoved = await uninstallNativeHostManifests({
         homeDir: 'C:\\Users\\Alice\\home-a',
         platform: 'win32',

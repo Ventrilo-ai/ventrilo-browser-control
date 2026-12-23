@@ -231,7 +231,7 @@ export function assertLoopbackPortAvailable(): Promise<void> {
       if (error.code === 'EADDRINUSE') {
         rejectPromise(
           new Error(
-            `Port ${String(localPort)} on ${localHost} is already in use. Stop the process using ${localOrigin} before starting Ventrilo.`,
+            `Port ${String(localPort)} on ${localHost} is already in use. Check for a running Ventrilo server or forwarded port. If your server is already running, keep it open and skip this second start. Otherwise identify the listener before stopping anything.`,
           ),
         );
         return;
@@ -455,6 +455,10 @@ export async function startLocalServer(
     host: localHost,
     port: localPort,
     resourcePersistencePath: paths.dataDir,
+    // mcp-stdio can own this server. Reserve stdout for JSON-RPC frames.
+    handleStructuredLogs: ({ message }) => {
+      console.error(message);
+    },
     cf: false,
     telemetry: { enabled: false },
     unsafeLocalExplorer: false,
@@ -483,6 +487,10 @@ export async function startLocalServer(
             AUTH_MODE: { type: 'text', value: 'access-key' },
             SELF_HOST_ACCESS_KEY: { type: 'text', value: accessKey },
             MCP_ORIGIN: { type: 'text', value: localOrigin },
+            LOCAL_SERVER_STARTED_AT: {
+              type: 'text',
+              value: String(Date.now()),
+            },
             EXTENSION_ORIGIN: {
               type: 'text',
               value: bundle.manifest.extensionOrigin,
@@ -497,7 +505,10 @@ export async function startLocalServer(
     ],
   });
 
-  const readyUrl = await mf.ready;
+  const readyUrl = await mf.ready.catch(async (cause: unknown) => {
+    await mf.dispose();
+    throw cause;
+  });
   return {
     url: readyUrl.origin,
     miniflare: mf,

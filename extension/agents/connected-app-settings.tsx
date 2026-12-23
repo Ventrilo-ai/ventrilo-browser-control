@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   appSetupGuidesPath,
+  isLoopbackHost,
   oauthAgentHost,
   type ConnectedApp,
 } from '../../src/monitor/index.ts';
@@ -38,6 +39,9 @@ function appHost(app: ConnectedApp) {
 }
 
 export function appName(app: ConnectedApp, host = appHost(app)): string {
+  // Loopback registrations supply their own names. Never use those names for branding.
+  if (isLoopbackHost(app.redirectHost ?? '') && app.name)
+    return `${app.name} (unverified)`;
   if (host === 'Antigravity') return 'Google Antigravity';
   return (
     host ??
@@ -46,6 +50,17 @@ export function appName(app: ConnectedApp, host = appHost(app)): string {
     app.name ??
     'Unknown AI app'
   );
+}
+
+// Separate grants can have the same client name, host and last-used minute.
+export function connectionLabel(
+  app: ConnectedApp,
+  host = appHost(app),
+): string {
+  const name = appName(app, host);
+  return isLoopbackHost(app.redirectHost ?? '')
+    ? `${name} · #${app.id.slice(-6)}`
+    : name;
 }
 
 function time(value: number, dateOnly = false): ReactElement {
@@ -99,13 +114,13 @@ function RevokeAppDialog({
     >
       <h4 id={confirmationTitle} className="popup-title">
         {selected.revoked ? 'Finish removing ' : 'Revoke '}
-        <bdi>{appName(selected)}</bdi>
+        <bdi>{connectionLabel(selected)}</bdi>
         {selected.revoked ? '?' : '’s access?'}
       </h4>
       <p id={confirmationDescription} className="popup-body">
         {selected.revoked
           ? 'Ventrilo will finish removing credentials for this connection.'
-          : `This connection will lose access to your browsers. You can connect again from ${appName(selected)} at any time.`}
+          : 'This connection will lose access to your browsers. You can approve it again from the app.'}
       </p>
       <div className="popup-actions">
         <button
@@ -244,7 +259,7 @@ function AppInventory({
         >
           {inventory.apps.map((app) => {
             const host = appHost(app);
-            const name = appName(app, host);
+            const name = connectionLabel(app, host);
 
             return (
               <li key={app.id} className="app-row" data-revoked={app.revoked}>

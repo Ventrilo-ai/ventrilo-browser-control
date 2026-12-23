@@ -222,7 +222,7 @@ export async function readNativeToken(homeDir: string): Promise<string | null> {
   }
   if (!nativeTokenPattern.test(raw)) {
     throw new Error(
-      `Malformed native IPC token at ${nativeTokenPath}. Re-run \`npx @ventrilo-ai/browser-control init\`.`,
+      `Malformed native IPC token at ${nativeTokenPath}. Close Chrome, move this file aside, then rerun init with the same home and reopen Chrome.`,
     );
   }
   return raw;
@@ -747,27 +747,7 @@ export async function installNativeHost(options: {
     const target = join(nativeHostDir, `${nativeHostName}.json`);
     await writeOwnerOnlyFile(target, manifestBody);
     manifestPaths.push(target);
-    const regKeys = [
-      `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${nativeHostName}`,
-      `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${nativeHostName}`,
-      `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${nativeHostName}`,
-    ];
-    for (const regKey of regKeys) {
-      try {
-        await defaultExecFile('reg.exe', [
-          'add',
-          regKey,
-          '/ve',
-          '/t',
-          'REG_SZ',
-          '/d',
-          target,
-          '/f',
-        ]);
-      } catch {
-        // Ignore secondary browsers if registry key write fails.
-      }
-    }
+    await registerWindowsHost(target);
   } else {
     const targets = await resolvePosixManifestPaths();
     for (const target of targets) {
@@ -849,6 +829,37 @@ async function manifestPointsInsideHome(
   return false;
 }
 
+const chromeRegistryKey = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${nativeHostName}`;
+const windowsHostKeys = [
+  chromeRegistryKey,
+  `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${nativeHostName}`,
+  `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${nativeHostName}`,
+];
+
+async function registerWindowsHost(target: string): Promise<void> {
+  for (const regKey of windowsHostKeys) {
+    try {
+      await defaultExecFile('reg.exe', [
+        'add',
+        regKey,
+        '/ve',
+        '/t',
+        'REG_SZ',
+        '/d',
+        target,
+        '/f',
+      ]);
+    } catch (cause) {
+      if (regKey === chromeRegistryKey)
+        throw new Error(
+          'Chrome could not register the Local CLI host. Check Windows registry permissions and rerun init.',
+          { cause },
+        );
+      // Secondary browsers are optional.
+    }
+  }
+}
+
 function parseWindowsRegistryDefaultValue(stdout: string): string | null {
   for (const line of stdout.split(/\r?\n/u)) {
     const match = /REG_SZ\s+(.+)$/u.exec(line.trim());
@@ -859,13 +870,31 @@ function parseWindowsRegistryDefaultValue(stdout: string): string | null {
   return null;
 }
 
+export async function windowsChromeHostRegistered(
+  manifest: string,
+  runExec: ExecFileRunner = defaultExecFile,
+): Promise<boolean> {
+  try {
+    const { stdout } = await runExec('reg.exe', [
+      'query',
+      chromeRegistryKey,
+      '/ve',
+    ]);
+    const registered = parseWindowsRegistryDefaultValue(stdout);
+    return (
+      registered !== null && win32Path.relative(manifest, registered) === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function uninstallWindowsRegistryManifests(
   targetHome: string,
   runExec: ExecFileRunner,
 ): Promise<readonly string[]> {
   const removed: string[] = [];
-  for (const browser of ['Google\\Chrome', 'Chromium', 'Microsoft\\Edge']) {
-    const regKey = `HKCU\\Software\\${browser}\\NativeMessagingHosts\\${nativeHostName}`;
+  for (const regKey of windowsHostKeys) {
     try {
       const { stdout } = await runExec('reg.exe', ['query', regKey, '/ve']);
       const manifestFile = parseWindowsRegistryDefaultValue(stdout);
@@ -940,13 +969,21 @@ export async function isNativeHostManifestInstalled(
 ): Promise<boolean> {
   const platform = options.platform ?? process.platform;
   const targetHome = resolveTargetHome(options.homeDir, platform);
+  const launcher =
+    platform === 'win32'
+      ? win32Path.join(targetHome, 'native-host', 'run.cmd')
+      : posixPath.join(targetHome, 'native-host', 'run.sh');
+  if (!(await pathExists(launcher))) return false;
   if (platform === 'win32' && options.manifestPathsOverride === undefined) {
     const localManifest = win32Path.join(
       targetHome,
       'native-host',
       `${nativeHostName}.json`,
     );
-    return pathExists(localManifest);
+    return (
+      (await pathExists(localManifest)) &&
+      windowsChromeHostRegistered(localManifest)
+    );
   }
   const targets =
     options.manifestPathsOverride ??

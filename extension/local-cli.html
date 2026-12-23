@@ -45,30 +45,30 @@
             </button>
           </div>
           <div class="cli-cmd-wrap">
-            <h2>Terminal setup command</h2>
-            <p>
-              Run this once in your terminal to register the local Native
-              Messaging host:
-            </p>
-            <div class="copy">
-              <code id="local-cli-init-cmd"
-                >npx @ventrilo-ai/browser-control init</code
-              >
-              <span class="copy-wrap">
-                <button
-                  type="button"
-                  class="secondary"
-                  command="--copy"
-                  commandfor="local-cli-init-cmd"
-                >
-                  Copy
-                </button>
-                <span class="copy-tip" role="status"></span>
-              </span>
+            <div id="local-cli-next" hidden>
+              <h2 id="local-cli-next-title"></h2>
+              <p id="local-cli-check-profile">
+                Run this in your terminal and look for a familiar tab before
+                asking your agent to act.
+              </p>
+              <div class="copy">
+                <code id="local-cli-command"></code>
+                <span class="copy-wrap">
+                  <button
+                    type="button"
+                    class="secondary"
+                    command="--copy"
+                    commandfor="local-cli-command"
+                  >
+                    Copy
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
+              </div>
             </div>
             <p>
-              Your blocked sites and in-tab live indicator with its Stop button
-              remain active during local CLI sessions.
+              Keep Local CLI enabled in just one profile. Your site blocks still
+              apply. Use <strong>Stop</strong> in the tab to pause control.
             </p>
           </div>
         </div>
