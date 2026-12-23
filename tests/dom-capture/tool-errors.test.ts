@@ -176,6 +176,7 @@ function captureFixture(t: TestContext, includeChild = false) {
   const monitorLeases: string[] = [];
   const state: {
     scheduler: (documentId: string) => unknown;
+    observation?: () => { changed: boolean };
     render: (request: RenderRequest) => Promise<unknown>;
     clicks: number;
     executeScripts: number;
@@ -274,9 +275,12 @@ function captureFixture(t: TestContext, includeChild = false) {
         state.observations++;
         return { type: 'observed', changed: false };
       case 'sample-observation':
-        return { type: 'observed', changed: false };
+        return {
+          type: 'observed',
+          ...(state.observation?.() ?? { changed: false }),
+        };
       case 'capture':
-        assert.ok('captureId' in command);
+        assert.ok('captureId' in command && 'settling' in command);
         return {
           type: 'captured',
           page: {
@@ -285,7 +289,7 @@ function captureFixture(t: TestContext, includeChild = false) {
             url,
             title: isChild ? 'Child page' : parentTitle,
             capturedAt: '2026-01-01T00:00:00.000Z',
-            settling: 'settled',
+            settling: command.settling,
             width: isChild ? bounds.width : 100,
             height: isChild ? bounds.height : 100,
             elements: [],
@@ -679,6 +683,82 @@ async function advanceUntilSettled<T>(
   }
   return work;
 }
+
+void it('keeps observing unmarked delayed changes through the full budget when layout is uncertain', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  const warnings = [
+    'reserved scrollbar gutters',
+    'scrollbar-dependent box geometry',
+  ];
+  state.scheduler = () => ({ ...settled, resizeIssues: warnings });
+  for (const delay of [1400, 1800]) {
+    const start = Date.now();
+    let arrived = false;
+    state.observation = () => {
+      const changed = !arrived && Date.now() - start >= delay;
+      arrived ||= changed;
+      return { changed };
+    };
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(arrived, true);
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'changing');
+    assert.deepEqual(
+      Array.from(page.background_layout_incomplete ?? []),
+      warnings,
+    );
+    assert.ok(Date.now() - start >= 2000);
+  }
+});
+
+void it('keeps the full budget for queued work, changing warnings and other limitations', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  const warning = { ...settled, resizeIssues: ['reserved scrollbar gutters'] };
+  let alternate = false;
+  for (const scheduler of [
+    () => ({ ...warning, runtimePending: true }),
+    () => ({ ...warning, pendingCallbacks: 1 }),
+    () => ({ ...warning, deliveredIntersections: 1 }),
+    () => ({
+      ...warning,
+      resizeIssues: [...warning.resizeIssues, 'vertical writing modes'],
+    }),
+    () => ({ ...warning, resizeIssues: [diagnostic] }),
+    () => {
+      alternate = !alternate;
+      return alternate
+        ? warning
+        : { ...warning, resizeIssues: ['scrollbar-dependent box geometry'] };
+    },
+  ]) {
+    state.scheduler = scheduler;
+    const start = Date.now();
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'changing');
+    assert.ok(Date.now() - start >= 2000);
+    assert.equal(JSON.stringify(page).includes(diagnostic), false);
+  }
+});
+
+void it('waits for a fresh quiet interval after a layout warning clears', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { state, seePage } = captureFixture(t);
+  for (const duration of [0, 400]) {
+    const until = Date.now() + duration;
+    state.scheduler = () =>
+      Date.now() <= until
+        ? { ...settled, resizeIssues: ['reserved scrollbar gutters'] }
+        : settled;
+    const page = await advanceUntilSettled(t, seePage({ tab }));
+    assert.equal(page.mode, 'image');
+    assert.equal(page.settling, 'settled');
+    assert.equal(page.background_layout_incomplete, undefined);
+    assert.ok(Date.now() - until >= 250 && Date.now() - until < 500);
+  }
+});
 
 void it('requests an extension reload if the installed page helper still mismatches', async (t) => {
   const { state, seePage, renders } = captureFixture(t);

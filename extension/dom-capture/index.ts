@@ -1227,6 +1227,7 @@ async function measure(
       throw new Error('Page settling returned no observation.');
     const changing =
       sample.changed ||
+      layoutStatus.length > 0 ||
       advancement.advancedCallbacks > 0 ||
       advancement.pendingCallbacks > 0 ||
       advancement.completedEffects > 0 ||
