@@ -433,11 +433,12 @@ async function expectMonitorFocus(
   );
 }
 
-async function verifyReturningAppSkipsMonitor(
+async function verifyReturningAppFocusesMonitor(
   context: BrowserContext,
   endpoint: URL,
   activeTab: () => Promise<string | undefined>,
 ): Promise<void> {
+  const existingPages = new Set(context.pages());
   const second = await startClient(endpoint);
   const page = await context.newPage();
   let secondClient: Client | undefined;
@@ -456,24 +457,21 @@ async function verifyReturningAppSkipsMonitor(
         new URL(response.url()).pathname === '/authorize',
     );
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    assert.equal((await approval).status(), 302);
+    assert.equal((await approval).status(), 200);
     await page.waitForURL((u) => u.origin + u.pathname === callback);
-    secondClient = await second.finish(new URL(page.url()));
-    await delay(500);
     assert.equal(
       await activeTab(),
       page.url(),
-      'Returning app authorization stays on the app callback without focusing Monitor',
+      'Monitor waits for token exchange on returning app authorization',
     );
-    assert.equal(
-      context
-        .pages()
-        .some((tab) => tab.url().startsWith(`${origin}/setup/app-connection`)),
-      false,
-    );
+    secondClient = await second.finish(new URL(page.url()));
+    await expectMonitorFocus(activeTab);
   } finally {
     await secondClient?.close();
-    await page.close();
+    for (const opened of context.pages()) {
+      if (!existingPages.has(opened) && !opened.isClosed())
+        await opened.close();
+    }
   }
 }
 
@@ -870,8 +868,8 @@ for (const [order, provider] of [
       await verifyToolUsage(usageFixture, legacyTracking);
       if (order === 'extension') {
         await t.test(
-          'returns subsequent AI app authorizations straight to the callback without focusing Monitor',
-          () => verifyReturningAppSkipsMonitor(context, endpoint, activeTab),
+          'focuses Monitor after subsequent AI app authorizations complete token exchange',
+          () => verifyReturningAppFocusesMonitor(context, endpoint, activeTab),
         );
         await t.test(
           'refreshes the saved browser nickname and hides the default profile email',
