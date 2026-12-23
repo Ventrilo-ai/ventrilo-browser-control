@@ -4,28 +4,92 @@ import { parseArgs } from 'node:util';
 
 import { z } from 'zod';
 
+import {
+  PAGE_KEYS,
+  runStepsInputSchema,
+  type RunStepsInput,
+} from '../src/browser-bridge/index.ts';
 import { runVerifyCwsCli } from '../scripts/verify-cws.ts';
-import { formatPageResult, runInit, sendNativeAction } from './actions.ts';
+import {
+  formatNativeStatus,
+  formatPageResult,
+  runInit,
+  sendNativeAction,
+} from './actions.ts';
 import { startLocalServer } from './local-server.ts';
 import { runMcpStdio } from './mcp-stdio.ts';
 import { startNativeHost } from './native-host.ts';
 import { uninstallNativeHostManifests } from './native-messaging.ts';
 import { runPair } from './pair.ts';
-import { readPackageMeta, resolvePackageRoot } from './paths.ts';
+import {
+  localCliEnableUrl,
+  npxCommand,
+  quoteShellPath,
+  readPackageMeta,
+  resolvePackageRoot,
+} from './paths.ts';
 import { runRemove } from './remove.ts';
 import { formatSetupSummary, runSetup } from './setup.ts';
 
-function printHelp(): void {
-  console.log(`Ventrilo Browser Control CLI
+const batchExample = `run-steps <view> '[{"action":"write","label":"City","text":"Oslo"},{"action":"click","label":"Preview"}]'`;
 
-Usage:
-  ventrilo-browser-control <command> [options]
+function parseView(value: string | undefined): string {
+  const view = z.uuid().safeParse(value);
+  if (!view.success)
+    throw new Error(
+      'Expected a view ID. Run see <tab> with the numeric tab ID, then pass the view from the image result.',
+    );
+  return view.data;
+}
 
-Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP ports):
-  init                                    Register Chrome Native Messaging host for the CWS / local extension
-  status                                  Show local Chrome Native Messaging bridge status
+function parseSteps(
+  view: string,
+  raw: string | undefined,
+): RunStepsInput['steps'] {
+  const usage = `Pass one JSON array of 1–8 steps, each with an "action" field. Example: ${batchExample}`;
+  if (raw === undefined) throw new Error(usage);
+  let steps: unknown;
+  try {
+    steps = JSON.parse(raw);
+  } catch (cause) {
+    throw new Error(usage, { cause });
+  }
+  const parsed = runStepsInputSchema.safeParse({ view, steps });
+  if (!parsed.success) {
+    // Only print fixed contract guidance, never user-provided field contents.
+    const rule = parsed.error.issues.find(
+      (issue) => issue.code === 'custom' && issue.path.length === 0,
+    );
+    throw new Error(
+      rule?.message ??
+        `${usage} Use label or x/y for click/write, text for write, and a supported key (${PAGE_KEYS.join(', ')}) for key.`,
+    );
+  }
+  return parsed.data.steps;
+}
+
+function printHelp(command?: string): void {
+  const header =
+    'Ventrilo Browser Control CLI\nUsage: ventrilo-browser-control';
+  if (command === 'init') {
+    console.log(`${header} init [--no-open] [--home <dir>]
+Install the Chrome Web Store extension and Enable Local CLI in one profile at ${localCliEnableUrl}.
+Use --no-open to choose the profile yourself. Verify with tabs.`);
+    return;
+  }
+  console.log(`${header} <command> [options]`);
+  if (!command) {
+    console.log(`
+Choose one route:
+  init    Direct CLI. Enable Local CLI in one Chrome profile, then check tabs.
+  setup   Local MCP with Monitor and Replay. Follow the printed steps.`);
+  }
+  if (!command || isDirectCommand(command)) {
+    console.log(`
+Direct CLI:
+  status                                  Check the Local CLI bridge
   tabs                                    List open Chrome tabs as JSON
-  see <tab> [--mode image|text] [--out f] Capture a tab (default: image -> PNG file + view ID; or text)
+  see <tab> [--mode image|text] [--out f] Read text or save a PNG and view ID (default)
   click <view> <x> <y> [--out f]          Click pictured coordinates in a view
   write <view> <x> <y> <text> [--out f]   Replace an editable field in a view
   scroll <view> <x> <y> <dir> [--out f]   Scroll up|down|left|right at coordinates
@@ -33,26 +97,46 @@ Local Zero-Auth Commands (Chrome Native Messaging — 0 accounts, 0 open TCP por
   navigate <tab> <url>                    Navigate an existing tab to a URL
   close <tab...>                          Close one or more tab IDs
   press-key <view> <x> <y> <key>          Press Enter|Escape|Backspace|Delete|Arrow* at coordinates
-  run-steps <view> <steps-json>           Execute 1-8 click/write/key steps in one view
-
-Local Loopback Server & MCP Commands (Miniflare 5 on http://127.0.0.1:47821):
-  setup       Extract the local Chrome extension, generate ~/.ventrilo/access-key, and print pinned MCP configs
-  start       Start the local Ventrilo server on http://127.0.0.1:47821
-  pair        Mint a 60-second one-time pairing link and open it in Chrome
-  mcp-stdio   Bridge stdio MCP clients to http://127.0.0.1:47821/mcp via OAuth 2.1
-  verify      Verify a Chrome Web Store CRX3 against an expected build ZIP
-  remove      Remove ~/.ventrilo local data, access key, Native Messaging manifests, and extracted extension
-
-Options:
-  --home <dir>            Override ~/.ventrilo state directory
-  --extension-dir <dir>   Override extracted extension directory
-  --mode <image|text>     Mode for \`see\` (default: image)
-  --out <file.png>        Output PNG path for image commands
-  --open                  Open extension folder after setup
-  --no-open               Do not open browser automatically during init or pair
-  --rotate-key            Regenerate ~/.ventrilo/access-key during setup
-  -v, --version           Print CLI version
-  -h, --help              Show this help message`);
+  run-steps <view> <steps-json>           Run 1-8 known click/write/key/read_text steps
+  Match a familiar tab first. For reading use see <tab> --mode text (field values omitted).
+  For actions use see <tab>, inspect image_path and use the latest view ID.`);
+    if (command === 'run-steps') {
+      console.log(`  In run-steps, unique labels resolve in order on visible top-page controls.
+  Batch writes need native fields. Stop before navigation or waiting for a new control.
+    ventrilo-browser-control ${batchExample}
+  For ambiguous or missing labels, use pictured x/y. Put coordinates before labels or read_text.
+  A key follows a click or write, e.g. {"action":"key","key":"Enter"}. Stop at decisions.
+  Check state and steps[].input even on exit 0. A read_text step sends no input.
+  If stopped, inspect page.image_path. Verify sent or unknown input before continuing.
+  A not_sent step did not send input.
+  Resume only unfinished work with page.view.
+  If the view is missing or stale, run see <tab> again. Verify the final result on the page.`);
+    } else {
+      console.log(
+        '  See run-steps --help for examples and how to resume a partial batch.',
+      );
+    }
+  }
+  if (!command || (isLifecycleCommand(command) && command !== 'remove')) {
+    console.log(`
+Local MCP:
+  setup [--open]       Prepare the unpacked extension and print client settings
+  start [--pair]       Run the local server. Add --pair to pair Chrome.
+  pair                 Pair Chrome on this computer with a running server
+  mcp-stdio            Let an MCP client start or reuse the local server
+  --extension-dir <dir>  Override the unpacked folder for setup, start or mcp-stdio
+  --open                 Open the extension folder after setup
+  --rotate-key           Replace the access key during setup
+  --no-open              Choose the Chrome profile yourself for init, start --pair or pair`);
+  }
+  if (!command || command === 'remove') {
+    console.log(`
+  remove      Clear both local modes including keys, captures and host registration
+  verify      Check the Web Store package against a build ZIP
+  -v, --version          Show CLI version
+  -h, --help             Show command help`);
+  }
+  console.log('  --home <dir>           Override ~/.ventrilo');
 }
 
 const DIRECT_COMMANDS = [
@@ -134,7 +218,7 @@ async function runDirectAction(
   switch (command) {
     case 'status': {
       const result = await sendNativeAction({ type: 'status' }, target);
-      console.log(JSON.stringify(result, null, 2));
+      console.log(JSON.stringify(formatNativeStatus(result), null, 2));
       return;
     }
     case 'tabs': {
@@ -144,7 +228,9 @@ async function runDirectAction(
     }
     case 'see': {
       const tab = parseIntArg(positionals[0], 'tab');
-      const mode = options.mode === 'text' ? 'text' : 'image';
+      const mode = options.mode ?? 'image';
+      if (mode !== 'text' && mode !== 'image')
+        throw new Error('Use see <tab> --mode text or --mode image.');
       const result = await sendNativeAction(
         { type: 'see_page', tab, mode },
         target,
@@ -157,7 +243,7 @@ async function runDirectAction(
       return;
     }
     case 'click': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const result = await sendNativeAction(
@@ -174,7 +260,7 @@ async function runDirectAction(
       return;
     }
     case 'write': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const text = positionals.slice(3).join(' ');
@@ -193,7 +279,7 @@ async function runDirectAction(
       return;
     }
     case 'scroll': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
       const direction = z
@@ -240,12 +326,14 @@ async function runDirectAction(
       return;
     }
     case 'press-key': {
-      const view = z.uuid().parse(positionals[0]);
+      const view = parseView(positionals[0]);
       const x = parseNumberArg(positionals[1], 'x');
       const y = parseNumberArg(positionals[2], 'y');
-      const key = z.string().min(1).parse(positionals[3]);
+      const key = z.enum(PAGE_KEYS).safeParse(positionals[3]);
+      if (!key.success)
+        throw new Error(`Expected a supported key (${PAGE_KEYS.join(', ')}).`);
       const result = await sendNativeAction(
-        { type: 'press_key', view, x, y, key },
+        { type: 'press_key', view, x, y, key: key.data },
         target,
       );
       console.log(
@@ -258,11 +346,8 @@ async function runDirectAction(
       return;
     }
     case 'run-steps': {
-      const view = z.uuid().parse(positionals[0]);
-      const rawSteps = positionals[1];
-      if (rawSteps === undefined)
-        throw new Error('Usage: run-steps <view> <steps-json>');
-      const steps: unknown = JSON.parse(rawSteps);
+      const view = parseView(positionals[0]);
+      const steps = parseSteps(view, positionals[1]);
       const result = await sendNativeAction(
         { type: 'run_steps', view, steps },
         target,
@@ -276,6 +361,20 @@ async function runDirectAction(
       );
       return;
     }
+  }
+}
+
+async function pairChrome(
+  homeDir: string | undefined,
+  noOpen: boolean,
+): Promise<void> {
+  const result = await runPair({ homeDir, open: !noOpen });
+  if (result.opened) {
+    console.log('Pairing opened in your default browser.');
+  } else {
+    console.log(
+      `Open this private link in Chrome within 60 seconds:\n${result.url}`,
+    );
   }
 }
 
@@ -305,6 +404,7 @@ async function run(): Promise<void> {
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h', default: false },
+      pair: { type: 'boolean', default: false },
       home: { type: 'string' },
       'extension-dir': { type: 'string' },
       mode: { type: 'string' },
@@ -317,9 +417,11 @@ async function run(): Promise<void> {
   });
 
   if (values.help) {
-    printHelp();
+    printHelp(command);
     return;
   }
+  if (values.pair && command !== 'start')
+    throw new Error('Use --pair with start.');
 
   if (resolved.kind === 'direct') {
     await runDirectAction(resolved.name, positionals, {
@@ -340,24 +442,25 @@ async function run(): Promise<void> {
       const homeFlag =
         values.home === undefined
           ? ''
-          : ` --home ${JSON.stringify(values.home)}`;
-      console.log('Ventrilo local Native Messaging host installed.');
-      console.log(`  Launcher:  ${result.launcherPath}`);
-      console.log(`  IPC:       ${result.socketPath} (zero open TCP ports)`);
-      for (const path of result.manifestPaths) {
-        console.log(`  Manifest:  ${path}`);
-      }
-      console.log(`  Enable UI: ${result.enableUrl}`);
-      console.log('');
-      console.log('Next steps:');
+          : ` --home ${quoteShellPath(values.home)}`;
+      console.log('Local CLI host installed.');
+      if (homeFlag)
+        console.log(`Append${homeFlag} to CLI commands copied from Chrome.`);
+      if (
+        process.platform === 'linux' &&
+        !result.manifestPaths.some((path) => path.includes('/chromium/'))
+      )
+        console.log(
+          'Using Chromium? Launch it once and rerun init to register the host.',
+        );
       console.log(
-        `  1. Enable Local CLI in Chrome: ${result.enableUrl}${result.opened ? ' (opened in browser)' : ''}`,
+        `${result.opened ? 'Opened in your default browser' : 'Open in Chrome'}: ${result.enableUrl}`,
       );
       console.log(
-        `  2. Verify the connection:      npx @ventrilo-ai/browser-control tabs${homeFlag}`,
+        'Install the Store extension if needed, then choose Enable Local CLI and allow access.',
       );
       console.log(
-        `  3. Capture a tab:              npx @ventrilo-ai/browser-control see <tab>${homeFlag}`,
+        `Check for a familiar tab with ${npxCommand} -y @ventrilo-ai/browser-control tabs${homeFlag}`,
       );
       return;
     }
@@ -390,8 +493,6 @@ async function run(): Promise<void> {
         extensionDir: values['extension-dir'],
         skipExtensionCheck: values['skip-extension-check'],
       });
-      console.log(`Ventrilo local server listening at ${server.url}`);
-      console.log('Press Ctrl+C to stop.');
       const stop = (): void => {
         void server.stop().finally(() => {
           process.exit(0);
@@ -399,20 +500,26 @@ async function run(): Promise<void> {
       };
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
+      console.log(
+        `Ventrilo local server listening at ${server.url}. Keep this terminal open.`,
+      );
+      if (values.pair) {
+        try {
+          await pairChrome(values.home, values['no-open']);
+        } catch (cause) {
+          await server.stop();
+          throw cause;
+        }
+        console.log(
+          'Choose Connect this browser if prompted, then add Ventrilo to your MCP client. With stdio, close this terminal after quitting the app.',
+        );
+      }
       await new Promise(() => undefined);
       return;
     }
-    case 'pair': {
-      const result = await runPair({
-        homeDir: values.home,
-        open: !values['no-open'],
-      });
-      console.log(`One-time pairing link (valid 60s): ${result.url}`);
-      if (!result.opened && !values['no-open']) {
-        console.log('Open the URL above in Chrome to finish signing in.');
-      }
+    case 'pair':
+      await pairChrome(values.home, values['no-open']);
       return;
-    }
     case 'mcp-stdio': {
       await runMcpStdio({
         homeDir: values.home,

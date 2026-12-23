@@ -115,6 +115,7 @@ async function rpc(
   },
   fallbackHost?: AgentHost | null,
   record?: RecordUsage,
+  monitorUrl = 'https://mcp.ventrilo.ai/monitor/',
 ): Promise<unknown> {
   const hostname = 'mcp-diagnostics.ventrilo.ai';
   const response = await handleMcpRequest(
@@ -132,7 +133,7 @@ async function rpc(
     account,
     discovery,
     factory,
-    'https://mcp.ventrilo.ai/monitor/',
+    monitorUrl,
     tracking,
     unexpected,
     undefined,
@@ -419,6 +420,36 @@ void test('activity-free browser discovery reports an empty account inventory wi
   );
 });
 
+void test('only a local empty inventory suggests waiting for Chrome to reconnect', async () => {
+  for (const origin of ['http://127.0.0.1:47821', 'https://mcp.ventrilo.ai']) {
+    const result = toolResult(
+      await rpc(
+        'tools/call',
+        { name: 'browsers', arguments: {} },
+        unexpected,
+        'account-a',
+        unexpected,
+        {
+          browsers: () =>
+            Promise.resolve({ browsers: [], browser_updates: [] }),
+          tabs: unexpected,
+        },
+        undefined,
+        undefined,
+        origin + '/monitor/',
+      ),
+    );
+    const catalog = z
+      .object({ next_step: z.string(), setup_url: z.string() })
+      .parse(JSON.parse(result.content[0]?.text ?? ''));
+    assert.equal(catalog.setup_url, origin + '/connect-browser');
+    assert.equal(
+      catalog.next_step.includes('retry browsers({}) for up to 30 seconds'),
+      origin === 'http://127.0.0.1:47821',
+    );
+  }
+});
+
 void test('discovery reports a no-input failure when the bridge cannot return inventory', async () => {
   for (const [name, arguments_, failure, expected] of [
     [
@@ -689,6 +720,8 @@ void test('catalog has explicit activity inputs and no monitor-to-agent or nativ
   assert.deepEqual(Object.keys(update?.inputSchema.properties ?? {}).sort(), [
     'activity_id',
     'chat_url',
+    'directive_id',
+    'directive_reply',
     'note',
     'status',
     'stop_id',
@@ -3483,6 +3516,8 @@ void test('connect accepts symmetric chat_url bookmarks, guards Codex mismatches
       label,
     );
     assert.equal(value.reminder, connectReminder, label);
+    assert.match(value.reminder, /unique labels.*observe="text"/u);
+    assert.match(value.reminder, /image for field values/u);
   }
 });
 
@@ -3709,6 +3744,8 @@ void test('get_ventrilo_help serves overview and guides without creating tasks o
   );
   assert.notEqual(troubleshooting.isError, true);
   const troubleshootingText = troubleshooting.content[0]?.text ?? '';
+  assert.match(troubleshootingText, /keep the client open and retry/u);
+  assert.match(troubleshootingText, /get_activity.*before reading a page/u);
   for (const requirement of [
     /money transfers/iu,
     /crypto transfers/iu,

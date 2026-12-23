@@ -3,6 +3,7 @@ import { it } from 'node:test';
 import {
   canReconnectBrowser,
   healthyConnection,
+  matchesLocalServer,
   recordConnectionEvent,
   reserveConnection,
   retryAfter,
@@ -71,6 +72,123 @@ void it('reserves a retry before dispatch and honors its deadline on the next wa
     attempts: 1,
     retryAt: 6_500,
   });
+});
+
+void it('distinguishes the local build from unrelated or degraded health responses', () => {
+  const health = {
+    status: 'ok',
+    authMode: 'access-key',
+    origin: 'http://127.0.0.1:47821',
+    checks: { extensionOrigin: { extensionId: 'local' } },
+  };
+  assert.ok(matchesLocalServer(health, 'local'));
+  assert.equal(matchesLocalServer(health, 'another'), false);
+  for (const invalid of [
+    null,
+    {},
+    { ...health, status: 'degraded' },
+    { ...health, authMode: 'firebase' },
+    { ...health, origin: 'https://example.org' },
+  ])
+    assert.equal(matchesLocalServer(invalid, 'local'), false);
+});
+
+void it('reserves once per local launch even across a stored delay or exhaustion', async () => {
+  const launch = '1700000000000';
+  for (const saved of [
+    { state: 'enabled', attempts: 5, retryAt: 180_000 },
+    { state: 'stopped', reason: 'exhausted' },
+  ] satisfies BrowserRecovery[]) {
+    const persisted = storage(saved);
+    let committed: string | undefined;
+    let listening = false;
+    const local = {
+      ...persisted,
+      async write(value: BrowserRecovery, stamp?: string) {
+        await persisted.write(value);
+        committed = stamp;
+      },
+      probeLocalServer(): Promise<'offline' | 'same' | { started: string }> {
+        if (!listening) return Promise.resolve('offline');
+        return Promise.resolve(
+          committed === launch ? 'same' : { started: launch },
+        );
+      },
+    };
+    assert.deepEqual(await reserveConnection(local, 'background', 100), {
+      state: 'waiting-for-server',
+    });
+    assert.deepEqual(await persisted.read(), saved);
+    listening = true;
+    await assert.rejects(
+      reserveConnection(
+        { ...local, write: () => Promise.reject(new Error('interrupted')) },
+        'background',
+        150,
+      ),
+      /interrupted/u,
+    );
+    assert.equal(committed, undefined);
+    assert.deepEqual(await reserveConnection(local, 'background', 200), {
+      state: 'attempt',
+      attempts: 0,
+    });
+    assert.equal(committed, launch);
+    assert.deepEqual(await reserveConnection(local, 'background', 201), {
+      state: 'enabled',
+      attempts: 0,
+      retryAt: 1200,
+    });
+    await persisted.write(saved);
+    assert.deepEqual(await reserveConnection(local, 'background', 202), saved);
+  }
+});
+
+void it('never uses a local server restart to override consent or a protocol rejection', async () => {
+  const probeLocalServer = (): never => assert.fail('must not probe');
+  for (const reason of [
+    'manual',
+    'sign-in-required',
+    'connect-required',
+    'account-deleted',
+    'browser-removed',
+  ]) {
+    const saved = { state: 'stopped', reason };
+    assert.deepEqual(
+      await reserveConnection(
+        { ...storage(saved), probeLocalServer },
+        'background',
+        100,
+      ),
+      saved,
+    );
+  }
+  const update = { state: 'update-required', requiredProtocol: '5' };
+  assert.deepEqual(
+    await reserveConnection(
+      { ...storage(update), probeLocalServer },
+      'background',
+      100,
+    ),
+    update,
+  );
+  const exhausted = { state: 'stopped', reason: 'exhausted' };
+  assert.deepEqual(
+    await reserveConnection(
+      { ...storage(exhausted, false), probeLocalServer },
+      'background',
+      100,
+    ),
+    exhausted,
+  );
+  assert.deepEqual(
+    await reserveConnection(
+      { ...storage(undefined, false), probeLocalServer },
+      'background',
+      100,
+    ),
+    { state: 'stopped', reason: 'connect-required' },
+  );
 });
 
 void it('keeps the three fast retries and caps the jittered outage backoff', () => {

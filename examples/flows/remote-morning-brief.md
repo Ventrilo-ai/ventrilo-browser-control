@@ -8,7 +8,8 @@ self-hosted Cloudflare Worker (`AUTH_MODE=access-key`).
 1. Self-host your Worker via [SELF-HOSTING.md](../../SELF-HOSTING.md)
    (`pnpm self-host --origin https://<your-worker>.workers.dev`).
 2. Configure your remote MCP client or VPS agent with your Worker's `/mcp`
-   endpoint and OAuth 2.1 grant (or [`SKILL.md`](../../SKILL.md)).
+   endpoint and OAuth 2.1 grant (or
+   [`SKILL.md`](../../skills/ventrilo-browser-control/SKILL.md)).
 
 ## Flow
 

@@ -9,113 +9,79 @@ same codebase.
 - **Website & docs:** [ventrilo.ai/mcp](https://ventrilo.ai/mcp) ·
   [Self-Hosting](SELF-HOSTING.md) · [Tool Reference](docs/TOOLS.md) ·
   [Store Verification](VERIFICATION.md) · [简体中文](README_CN.md)
-- **Extension:**
-  [Chrome Web Store](https://chromewebstore.google.com/detail/lmpoohfhlmpcnkhajlomnblkdaanncip),
-  or build it yourself below
 - **CLI & local runtime:**
   [`@ventrilo-ai/browser-control`](https://www.npmjs.com/package/@ventrilo-ai/browser-control)
-  on npm (requires Node.js `>=22.12.0`)
+  on npm
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 ---
 
-## How it works
+## Quick start
 
-The Chrome extension captures background tabs synthetically without requesting
-`chrome.debugger` (no yellow debugging banner, no DevTools lock). Every durable
-screenshot and task file stays inside your Chrome profile's local IndexedDB
-(auto-pruned after 30 days). Sensitive fields are masked before captures leave
-the page, incognito tabs are blocked (`"incognito": "not_allowed"`), and you can
-block domains, watch live, scrub step replays, or press **Stop** at any time.
+| Choose                                         | Use it when                                                            |
+| ---------------------------------------------- | ---------------------------------------------------------------------- |
+| [1a. Local CLI](#1a-local-cli)                 | Your agent can run shell commands. This is the fastest setup.          |
+| [1b. Local MCP](#1b-local-mcp)                 | You want MCP tools, Monitor, Replay or app approvals on this computer. |
+| [Self-hosted Cloudflare](SELF-HOSTING.md)      | You run the server for remote clients.                                 |
+| [Managed Cloud](https://mcp.ventrilo.ai/setup) | Ventrilo hosts the server for you.                                     |
 
-In local Zero-Auth mode, the CLI talks to Chrome directly over Chrome Native
-Messaging (`0600` Unix socket / Windows named pipe, zero open TCP ports). In
-local Miniflare, self-hosted Cloudflare, or managed Cloud mode, the exact same
-Cloudflare Worker relays commands and keeps only task metadata in SQLite Durable
-Objects — never persistent screenshot or file bytes.
+For either local route, use Chrome and Node.js 22.12+ on the same computer. No
+account required. Your AI provider may receive the content your agent reads.
 
-| Folder                   | Responsibility                                                                                       |
-| :----------------------- | :--------------------------------------------------------------------------------------------------- |
-| `extension/`             | MV3 service worker, background tab control, Native Messaging client, local IndexedDB storage         |
-| `extension/dom-capture/` | Synthetic background DOM capture, sandboxed offscreen rasterizer, private-network fetch restrictions |
-| `extension/agents/`      | Live Monitor, step Replay player, Settings, blocked sites, and Connected apps UI                     |
-| `cli/`                   | `@ventrilo-ai/browser-control` CLI, Native Messaging host, local Miniflare server, stdio MCP         |
-| `src/`                   | Cloudflare Worker: OAuth 2.1 MCP server (`src/mcp/`), relay (`src/browser-bridge/`), sign-in         |
-| `tests/`                 | Unit and onboarding tests (`node:test`) mirroring each zone                                          |
+### 1a. Local CLI
 
----
-
-## Works with
-
-Any MCP client or CLI agent can drive Ventrilo Browser Control:
-
-- **Local CLI & IDE agents:** Claude Code, Antigravity, Codex, Cursor, Windsurf,
-  Cline, OpenCode, Pi, or any local agent that can run a CLI or connect to a
-  stdio MCP server
-- **Remote, web & mobile clients:** Claude, ChatGPT, OpenClaw, Hermes, or any
-  hosted, desktop, mobile, or VPS agent that speaks OAuth 2.1 HTTP MCP
-
----
-
-## Quick start (three ways in)
-
-| Mode                                        | Accounts needed                   | Setup  | Best for                                                               |
-| :------------------------------------------ | :-------------------------------- | :----: | :--------------------------------------------------------------------- |
-| **1a. Local Zero-Auth** (`init` + CLI)      | **None**                          |  <30s  | Local CLI & IDE agents — zero open TCP ports, ~100 tok startup         |
-| **1b. Local Miniflare** (`setup` + `start`) | **None**                          | ~1 min | Full offline Monitor UI + Replay + OAuth 2.1 MCP on `127.0.0.1:47821`  |
-| **2. Self-Hosted Cloudflare**               | Your Cloudflare account (`$0/mo`) | ~3 min | Remote or VPS agents & web/mobile clients, zero Firebase               |
-| **3. Managed Cloud**                        | Ventrilo OAuth                    |  ~60s  | Web, mobile, and desktop MCP clients — no terminal or Cloudflare setup |
-
-### Mode 1: Local Zero-Auth (Chrome Native Messaging — Zero Open TCP Ports)
-
-Requires **Node.js `>=22.12.0`** and **Chrome**. No accounts, no OAuth, no local
-server, and no open TCP ports. Works both for fresh installs and side-by-side
-with an existing Ventrilo Cloud extension install in the same Chrome profile.
-
-1. **Install the local Native Messaging bridge** (macOS, Linux, Windows — no
-   `sudo`):
+1. Run this once. Add `--no-open` to choose the Chrome profile yourself. On
+   Linux with Chromium, launch Chromium first.
 
    ```bash
    npx -y @ventrilo-ai/browser-control init
    ```
 
-   This opens `https://mcp.ventrilo.ai/local-cli` in Chrome. _(If you use
-   multiple Chrome profiles, run with `--no-open` and open that URL in the
-   profile you want to control.)_
+2. On the [Local CLI](https://mcp.ventrilo.ai/local-cli) page, install the
+   [Chrome extension](https://chromewebstore.google.com/detail/lmpoohfhlmpcnkhajlomnblkdaanncip)
+   (1.0.7+) if needed. Choose **Enable Local CLI** and allow access in just one
+   Chrome profile. Programs running as you can now control that profile. Press
+   **Stop** in a tab to pause.
 
-2. **Install (or reuse) the Chrome extension and enable Local CLI:**
-   - Install **Ventrilo Browser Control** (`v1.0.7`+) from the
-     [Chrome Web Store](https://chromewebstore.google.com/detail/lmpoohfhlmpcnkhajlomnblkdaanncip)
-     if you don't already have it — it returns you straight to the Local CLI
-     tab. _(If you already have the extension installed, skip straight to the
-     next bullet.)_
-   - Click **Enable Local CLI** and approve Chrome’s permission prompt (if a
-     confirmation tab opens, click **Enable Local CLI** → **Allow** there). The
-     page flips to **Enabled & connected** automatically.
-   - The in-tab **Stop** button pauses local control at any time; use **Resume
-     Local CLI** on the same page to re-enable it.
+3. When you see **Enabled & connected**, open [example.com](https://example.com)
+   in that profile and ask your agent
 
-3. **Teach your AI agent the CLI commands** ([`SKILL.md`](SKILL.md), ~100 tokens
-   startup):
+   > Use `npx -y @ventrilo-ai/browser-control tabs` to find my example.com tab
+   > and `see <tab> --mode text` to quote its first sentence. Leave my tabs
+   > unchanged.
 
-   ```bash
-   npx skills add Ventrilo-ai/ventrilo-browser-control
-   ```
+[Connection help](SELF-HOSTING.md#troubleshooting-local-setup) ·
+[Remove access](SELF-HOSTING.md#removing-local-access)
 
-   Choose **Global** for your agent(s) (and decline `find-skills` if prompted
-   afterward).
+<details>
+<summary>Try it by hand or install the optional agent skill</summary>
 
-That's it — open a new chat in Claude Code, Antigravity, Codex, or Cursor and
-try asking:
+Run `npx -y @ventrilo-ai/browser-control tabs`. Find your page and replace `123`
+with its tab number.
 
-> _"List my open Chrome tabs and summarize the page I'm looking at."_
+```bash
+npx -y @ventrilo-ai/browser-control see 123 --mode text
+```
 
-_(Optional: you can also test directly from your terminal with
-`npx -y @ventrilo-ai/browser-control tabs`.)_
+The [CLI skill](skills/ventrilo-browser-control/SKILL.md) has examples for
+clicking, typing and running several steps together. To install it for Codex
+across projects, run the command below and start a new chat.
+
+```bash
+npx skills add Ventrilo-ai/ventrilo-browser-control --skill ventrilo-browser-control --global --agent codex
+```
+
+</details>
 
 <details>
 <summary>Supported extension IDs &amp; custom builds</summary>
+
+For a local unpacked extension without a store install, run `init` and `setup`.
+Load the printed extension directory in **Developer mode** at
+`chrome://extensions` in a separate profile. This build grants Native Messaging
+at install time. For direct CLI only, close any sign-in tab, skip `start` and
+`pair`, and check `tabs`. Keep only one profile connected.
 
 Works out of the box with the official Chrome Web Store extension
 (`lmpoohfhlmpcnkhajlomnblkdaanncip`), the self-hosted community build
@@ -127,56 +93,49 @@ Messaging manifest.
 
 </details>
 
-<details>
-<summary>Mode 1b (Advanced): Offline Monitor UI &amp; Local Loopback MCP (Miniflare)</summary>
+### 1b. Local MCP
 
-Runs the exact same Cloudflare Worker locally on `http://127.0.0.1:47821` inside
-Miniflare (zero Cloudflare account, zero Firebase, full Monitor + Replay + OAuth
-2.1):
+Use a desktop or terminal MCP client on this computer. Skip `init` and the Web
+Store extension.
 
-```bash
-npx -y @ventrilo-ai/browser-control setup
-# Load unpacked ~/.ventrilo/extension in chrome://extensions (Developer mode)
-npx -y @ventrilo-ai/browser-control start
-npx -y @ventrilo-ai/browser-control pair
-```
+1. Prepare the local extension.
 
-Or use the bootstrap script (checks Node `>=22.12.0` and invokes pinned `npx`
-without `sudo`):
+   ```bash
+   npx -y @ventrilo-ai/browser-control setup
+   ```
 
-```bash
-# macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.sh | bash
+2. In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**
+   and select the printed folder. On Mac, press **⌘⇧G** to paste the path.
+   Switching from 1a? Disable the Store extension in this profile. An installed
+   CLI host can still control the unpacked build independently of MCP approvals.
 
-# Windows PowerShell
-irm https://raw.githubusercontent.com/Ventrilo-ai/ventrilo-browser-control/main/install.ps1 | iex
-```
+3. Pair Chrome on this computer. Run the printed `start --pair` command and
+   leave it running. For a different Chrome profile, add `--no-open` and open
+   the link there. Choose **Connect this browser** if prompted.
 
-Connect any MCP client to the local Miniflare server:
+4. Choose **HTTP** for separate app approvals and Replay after your app quits.
+   Choose **stdio** to let your app start the server. Stdio clients using the
+   same Ventrilo home share one approval. Click **Connect** in the same Chrome
+   profile when prompted.
 
-- **Stdio MCP (`mcpServers` JSON):**
-  ```json
-  {
-    "mcpServers": {
-      "ventrilo": {
-        "command": "npx",
-        "args": ["-y", "@ventrilo-ai/browser-control", "mcp-stdio"]
-      }
-    }
-  }
-  ```
-  _(On Windows, use `"command": "npx.cmd"`. HTTP MCP clients can also connect
-  directly to `http://127.0.0.1:47821/mcp` over OAuth 2.1.)_
-- **CLI registration example (Claude Code):**
-  ```bash
-  claude mcp add --scope user ventrilo -- npx -y @ventrilo-ai/browser-control mcp-stdio
-  ```
+   - **HTTP** · Keep the terminal open. Use `http://127.0.0.1:47821/mcp`. For
+     Codex, run this in another shell.
 
-See
-[SELF-HOSTING.md](SELF-HOSTING.md#option-b-local-loopback-server-http12700147821)
-for loopback security notes.
+     ```bash
+     codex mcp add ventrilo --url http://127.0.0.1:47821/mcp
+     ```
 
-</details>
+   - **stdio** · Use the printed Codex stdio command or paste the JSON into your
+     client's MCP settings. Close the `start` terminal after quitting the app.
+     Next time, open the app to use Ventrilo or view Replay.
+
+Ask your agent “Use Ventrilo to open example.com in a new tab, quote the first
+sentence and close just that tab.” Replay the task in
+[Monitor](http://127.0.0.1:47821/monitor/). If you stop the HTTP server, restart
+it without `--pair`.
+
+[Connection help](SELF-HOSTING.md#troubleshooting-local-mcp) ·
+[Revoke access](SELF-HOSTING.md#removing-local-access)
 
 ### Mode 2: Self-Hosted Remote MCP on Cloudflare (Zero Firebase, Zero Telemetry)
 
@@ -222,6 +181,45 @@ Full deployment guide and emergency key rotation:
 
 ---
 
+## How it works
+
+The Chrome extension captures background tabs synthetically without requesting
+`chrome.debugger` (no yellow debugging banner, no DevTools lock). Monitor stores
+replay screenshots and task files in the Chrome profile's IndexedDB. The direct
+CLI also writes PNG files to `~/.ventrilo/captures/` or your chosen `--out`
+path. Sensitive fields are masked before captures leave the page, incognito tabs
+are blocked (`"incognito": "not_allowed"`), and you can block domains, watch
+live, scrub step replays, or press **Stop** at any time.
+
+In local Zero-Auth mode, the CLI talks to Chrome directly over Chrome Native
+Messaging (`0600` Unix socket / Windows named pipe, zero open TCP ports). In
+local Miniflare, self-hosted Cloudflare, or managed Cloud mode, the exact same
+Cloudflare Worker relays commands and keeps only task metadata in SQLite Durable
+Objects — never persistent screenshot or file bytes.
+
+| Folder                   | Responsibility                                                                                       |
+| :----------------------- | :--------------------------------------------------------------------------------------------------- |
+| `extension/`             | MV3 service worker, background tab control, Native Messaging client, local IndexedDB storage         |
+| `extension/dom-capture/` | Synthetic background DOM capture, sandboxed offscreen rasterizer, private-network fetch restrictions |
+| `extension/agents/`      | Live Monitor, step Replay player, Settings, blocked sites, and Connected apps UI                     |
+| `cli/`                   | `@ventrilo-ai/browser-control` CLI, Native Messaging host, local Miniflare server, stdio MCP         |
+| `src/`                   | Cloudflare Worker: OAuth 2.1 MCP server (`src/mcp/`), relay (`src/browser-bridge/`), sign-in         |
+| `tests/`                 | Unit and onboarding tests (`node:test`) mirroring each zone                                          |
+
+---
+
+## Works with
+
+Any MCP client or CLI agent can drive Ventrilo Browser Control:
+
+- **Local CLI & IDE agents:** Claude Code, Antigravity, Codex, Cursor, Windsurf,
+  Cline, OpenCode, Pi, or any local agent that can run a CLI or connect to a
+  stdio MCP server
+- **Remote, web & mobile clients:** Claude, ChatGPT, OpenClaw, Hermes, or any
+  hosted, desktop, mobile, or VPS agent that speaks OAuth 2.1 HTTP MCP
+
+---
+
 ## Updating
 
 - **Chrome Web Store build:** Updates itself automatically.
@@ -229,9 +227,11 @@ Full deployment guide and emergency key rotation:
   then toggle the extension off and on in `chrome://extensions` (or restart
   Chrome) to start the updated host. The packaged CLI copies its host into the
   Ventrilo home directory so it survives npm cache cleanup.
-- **Local unpacked build (`setup`):** Re-run
+- **Local unpacked build (`setup`):** Stop the server and stdio clients. Re-run
   `npx -y @ventrilo-ai/browser-control@latest setup` and click **Reload** on
-  **Ventrilo Browser Control (Local)** in `chrome://extensions`.
+  **Ventrilo Browser Control (Local)** in `chrome://extensions`. For stdio,
+  replace the pinned JSON with the new output. Restart the server for HTTP and
+  reopen your client.
 - **Self-hosted build:** `git pull && pnpm install --frozen-lockfile`, re-run
   `pnpm self-host --origin https://<your-host>` (preserves your existing key
   unless `--rotate-key` is passed), deploy with

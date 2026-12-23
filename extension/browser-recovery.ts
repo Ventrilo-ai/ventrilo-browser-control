@@ -1,5 +1,23 @@
 import { z } from 'zod';
 
+const localHealthSchema = z.object({
+  status: z.literal('ok'),
+  authMode: z.literal('access-key'),
+  origin: z.literal('http://127.0.0.1:47821'),
+  checks: z.object({ extensionOrigin: z.object({ extensionId: z.string() }) }),
+});
+
+export function matchesLocalServer(
+  value: unknown,
+  extensionId: string,
+): boolean {
+  const parsed = localHealthSchema.safeParse(value);
+  return (
+    parsed.success &&
+    parsed.data.checks.extensionOrigin.extensionId === extensionId
+  );
+}
+
 export const browserWatchdogAlarm = 'ventrilo-browser-recovery';
 
 const retryDelaysMs = [1_000, 5_000, 25_000, 60_000, 120_000, 240_000];
@@ -54,8 +72,9 @@ export const healthyConnection: EnabledRecovery = {
 
 interface RecoveryStorage {
   read(): Promise<unknown>;
-  write(recovery: BrowserRecovery): Promise<void>;
+  write(recovery: BrowserRecovery, localStart?: string): Promise<void>;
   hasEnabledAccount(): Promise<boolean>;
+  probeLocalServer?(): Promise<'offline' | 'same' | { started: string }>;
 }
 
 /** Backoff is fixed for the fast attempts and jittered for prolonged outages. */
@@ -72,7 +91,9 @@ export function retryAfter(attempts: number, now: number): BrowserRecovery {
 }
 
 type Attempt =
-  { readonly state: 'attempt'; readonly attempts: number } | BrowserRecovery;
+  | { readonly state: 'attempt'; readonly attempts: number }
+  | { readonly state: 'waiting-for-server' }
+  | BrowserRecovery;
 
 async function readRecovery(
   storage: RecoveryStorage,
@@ -121,10 +142,26 @@ export async function reserveConnection(
     return saved;
   const stop = await enrollmentStop(storage, saved, trigger);
   if (stop !== undefined) return stop;
-  const prior =
+  let localStart: string | undefined;
+  let prior =
     trigger === 'background' && saved?.state !== 'update-required'
       ? saved
       : undefined;
+  // A local client can stop Miniflare between calls. Spend retries only on
+  // a running server, once per launch, and never turn a stop into consent.
+  if (
+    trigger === 'background' &&
+    storage.probeLocalServer !== undefined &&
+    (prior?.state !== 'stopped' || prior.reason === 'exhausted') &&
+    (await storage.hasEnabledAccount())
+  ) {
+    const server = await storage.probeLocalServer();
+    if (server === 'offline') return { state: 'waiting-for-server' };
+    if (server !== 'same') {
+      prior = undefined;
+      localStart = server.started;
+    }
+  }
   if (prior !== undefined) {
     if (prior.state === 'stopped' || prior.retryAt > now) return prior;
     if (prior.attempts === retryLimit) {
@@ -140,6 +177,7 @@ export async function reserveConnection(
     fallback.state === 'enabled'
       ? fallback
       : { ...healthyConnection, attempts },
+    localStart,
   );
   return { state: 'attempt', attempts };
 }

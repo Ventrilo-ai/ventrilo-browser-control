@@ -136,22 +136,23 @@ export function accessKeySignInPage(options: {
 }): string {
   const { returnTo, loopback, sessionStamp, browser } = options;
   const hasRecentSession = sessionStamp !== undefined;
-  const title = browser ? 'Connect this browser' : 'Sign in to Ventrilo';
+  let title = loopback ? 'Pair Chrome on this computer' : 'Sign in to Ventrilo';
   let intro = loopback
-    ? 'Run <code>ventrilo pair</code> in your terminal to sign in, or enter your local access key below.'
+    ? 'Run <code>npx -y @ventrilo-ai/browser-control pair --no-open</code> and open the link in this Chrome profile, or enter your local access key.'
     : 'Enter your self-hosted access key to sign in.';
   if (browser) {
+    title = 'Connect this browser';
     if (hasRecentSession)
       intro =
         'You’re signed in. AI apps you approve can see and use pages in this Chrome profile.';
     else if (loopback)
       intro =
-        'AI apps you approve can see and use pages in this Chrome profile. Run <code>ventrilo pair</code> or enter your local access key to continue.';
+        'AI apps you approve can see and use pages in this Chrome profile. Run <code>npx -y @ventrilo-ai/browser-control pair --no-open</code> and open the link here, or enter your local access key.';
     else
       intro =
         'AI apps you approve can see and use pages in this Chrome profile. Enter your access key to continue.';
   }
-  const label = browser ? 'Connect this browser' : 'Sign in';
+  const label = browser || loopback ? title : 'Sign in';
   const keyField = hasRecentSession
     ? ''
     : `<div class="field"><label for="access-key">Access key</label><input id="access-key" name="accessKey" type="password" autocomplete="current-password" placeholder="vnt_sk_…" required></div>`;
@@ -210,7 +211,7 @@ function update() {
 async function finishSignIn(payload) {
   busy = true;
   update();
-  status.textContent = 'Signing in…';
+  status.textContent = loopback ? 'Pairing Chrome…' : 'Signing in…';
   try {
     let stamp = sessionStamp;
     if (!stamp) {
@@ -238,7 +239,7 @@ async function finishSignIn(payload) {
     if (connectingBrowser && next.pathname === '/authorize') next.hash = 'review';
     location.replace(next);
   } catch (error) {
-    status.textContent = 'Sign-in did not finish: ' + (error instanceof Error ? error.message : String(error));
+    status.textContent = (loopback ? 'Pairing did not finish: ' : 'Sign-in did not finish: ') + (error instanceof Error ? error.message : String(error));
     busy = false;
     update();
   }

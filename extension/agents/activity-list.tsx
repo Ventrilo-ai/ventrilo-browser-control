@@ -149,6 +149,7 @@ export function ActivityList({
   reveal,
   open,
   onToggle,
+  footer,
 }: {
   readonly chat: string;
   readonly calls: MonitorClient['calls'];
@@ -159,6 +160,8 @@ export function ActivityList({
   readonly open: boolean;
   /** Absent when the list always stays open. */
   readonly onToggle?: (() => void) | undefined;
+  /** Optional footer docked at the bottom of the open panel (e.g. steering composer). */
+  readonly footer?: ReactElement | undefined;
 }): ReactElement {
   const { frames, index, jumpCount, loading } = playback;
   const heading = useId();
@@ -321,6 +324,7 @@ export function ActivityList({
           ))}
         </ol>
       </div>
+      {open && footer !== undefined ? footer : null}
     </section>
   );
 }
